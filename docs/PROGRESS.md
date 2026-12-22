@@ -7,7 +7,7 @@
 | trace | merged |
 | claude-cli (with workspace) | merged; both live isolation tests pass on 99767c6 |
 | runner-jobs | merged after two review rounds; last five fixes checked by the lead; 1420 tests pass |
-| handrun | built (3ac1c1f); review round 1 running. One test failed now and then because of Apple's python launcher, not the hook; being fixed |
+| handrun | review round 1: seven findings, all accepted; tests for the fixes being written |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
 | grader | round-1 tests committed (ec976b4); fixes being written. The reviewer must look at the 29 deliberate breaks that were not tried |

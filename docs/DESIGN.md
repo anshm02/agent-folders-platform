@@ -74,11 +74,14 @@ runs/<run_id>/raw.jsonl     stream-json, or the session transcript for hand runs
               meta.json     prompt, argv, model, versions, timing, exit code
 case_files/<sha256>         test input files
 inbox/<session_id>/         written by the hook
+inbox_taken/, inbox_damaged/   entries being read in, and ones that can't be read
+registry.json               what the hook looks for: folders, skills, agents, content hashes
+handrun_errors.log          one line per hook failure, without naming the session
 ```
 
 ### Tables
 `folders(id, name, path, description, layout, created_at)` ·
-`folder_versions(id, folder_id, number, hash, created_at, note, files_changed)` ·
+`folder_versions(id, folder_id, number, hash, created_at, note, files_changed, from_copy)` ·
 `cases(id, folder_id, slug, status, source, source_ref, current_version, approved_by, approved_at)` ·
 `case_versions(case_id, version, doc_json, hash, created_at)` ·
 `batches(id, folder_id, version_id, models_json, tries, selection, status, created_at, finished_at, error)` ·
