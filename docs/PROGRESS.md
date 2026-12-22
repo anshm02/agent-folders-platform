@@ -85,5 +85,5 @@ To resume: read `DESIGN.md`, `PLAN.md`, `SAMPLES.md`, this file and `git log --a
 On Sonnet, Compare lists exactly the two expected tests under "broke". On Haiku both fail every time too, but one of them had already failed once on v1 and is listed under "still fails" (decision 78).
 
 ## Next, in this order
-1. `sample-approved` on the corrected data, then the live suite on the final code (running; `data/suite_logs/live-final.log`).
-2. `ARCHITECTURE.md` (blocked, decision 76), `DONE.md`, final report.
+1. Done: `sample-approved` on the corrected data is approved in 6 of 6 tries; all four suites pass on the final code (see `DONE.md`).
+2. `ARCHITECTURE.md` (blocked, decision 76).
