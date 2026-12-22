@@ -155,7 +155,7 @@ def split_front_matter(text: str) -> tuple[dict, str]:
         return {}, text
     try:
         meta = yaml.safe_load(match[1])
-    except (yaml.YAMLError, ValueError):
+    except (yaml.YAMLError, ValueError, RecursionError):
         meta = None
     if not isinstance(meta, dict):
         pairs = (line.split(":", 1) for line in match[1].splitlines() if re.match(r"[\w-]+:", line))

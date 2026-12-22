@@ -49,8 +49,8 @@ def one_test(
         chosen = results.latest_version_of_test(store, folder_id, case["id"])
     else:
         chosen = lookup.version(store, folder_id, version)
-    if model is not None and model not in results.models_used(store, folder_id):
-        raise lookup.not_found("No test of this folder has run with that model.")
+    if model is not None:
+        lookup.tested_model(store, folder_id, model)
     by_model = results.results_by_model(store, chosen["id"], case["id"])
     model = model or next(iter(by_model), None)
     result = by_model.pop(model, None)

@@ -5,13 +5,12 @@
 <p class="way"><a href="/">Folders</a> / <a href="{{ to.folder(folder.id) }}">{{ folder.name }}</a> / <a href="{{ to.tests(folder.id, version.number) }}">Tests</a></p>
 <div class="headline">
 <h1>{{ doc.title }}</h1>
-{% if result %}{{ parts.result(result.result) }}{% endif %}
+{% if result %}{{ parts.result(result.shown_as) }}{% endif %}
 </div>
 {% if case.status == "draft" %}<p class="note">This is a draft. It waits for approval and can't run before that.</p>{% endif %}
 {% if case.status == "retired" %}<p class="note">This test was deleted. Its results are kept.</p>{% endif %}
 {% if result %}
-<p><strong>{{ result|tries }}</strong> on {{ model|model }} · v{{ version.number }}
-{% if result.counted and result.not_counted %} · {{ count(result.not_counted, "try", "tries") }} without a result{% endif %}</p>
+<p><strong>{{ result|tries }}</strong> on {{ model|model }} · v{{ version.number }}</p>
 {% if result.outdated %}<p class="note">The test changed since this ran. This page shows it as it was then.</p>{% endif %}
 {% else %}
 <p>Not run yet with v{{ version.number }}{% if model %} on {{ model|model }}{% endif %}.</p>

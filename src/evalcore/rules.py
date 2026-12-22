@@ -147,7 +147,9 @@ def args_cover(rule, bundle):
     what = f"{rule['arg']} of {rule['tool']}"
     if missing:
         return Verdict(False, f"Never given as {what}: {', '.join(missing)}.", cite_calls(calls))
-    return Verdict(True, f"All {len(rule['values'])} expected values were given as {what}.", cite_calls(used.values()))
+    count = len(rule["values"])
+    given = "The expected value was" if count == 1 else f"All {count} expected values were"
+    return Verdict(True, f"{given} given as {what}.", cite_calls(used.values()))
 
 
 def step_order(rule, bundle):

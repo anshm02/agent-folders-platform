@@ -5,12 +5,16 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from evalcore import cases, folders
+from evalcore import cases, folders, measures, results
 from evalcore.store import Store
 
 
 def not_found(what: str) -> HTTPException:
     return HTTPException(404, what)
+
+
+def no_permission(what: str) -> HTTPException:
+    return HTTPException(403, f"{what} can't be read, because this app has no permission to open it.")
 
 
 def folder(store: Store, folder_id: str) -> dict:
@@ -45,8 +49,14 @@ def case(store: Store, folder_id: str, slug: str) -> dict:
     return found
 
 
+def tested_model(store: Store, folder_id: str, name: str) -> str:
+    if name not in results.models_used(store, folder_id):
+        raise not_found("No test of this folder has run with that model.")
+    return name
+
+
 def run(store: Store, run_id: str) -> dict:
     found = store.one("SELECT * FROM runs WHERE id = ?", (run_id,))
     if found is None:
         raise not_found("There is no run at this address.")
-    return found
+    return measures.usable(found)

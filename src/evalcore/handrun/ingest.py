@@ -7,7 +7,7 @@ import shutil
 import sqlite3
 from pathlib import Path
 
-from evalcore import folders, trace
+from evalcore import folders, measures, trace
 from evalcore.handrun import hook, write_atomic
 from evalcore.runqueue import new_run_id
 from evalcore.store import Store
@@ -88,7 +88,7 @@ def _store_run(store: Store, entry: Path, meta: dict, parsed: Trace) -> tuple[st
     last = store.one(
         "SELECT * FROM runs WHERE kind = 'hand' AND session_id = ? ORDER BY rowid DESC LIMIT 1", (meta["session_id"],)
     )
-    measured = {"cost_usd": parsed.cost_usd, "duration_ms": parsed.duration_ms}
+    measured = {name: measures.amount(getattr(parsed, name)) for name in ("cost_usd", "duration_ms")}
     if last:
         run_dir = store.path("runs", last["id"])
         stored = hook.read_json(run_dir / "meta.json")
@@ -109,7 +109,7 @@ def _store_run(store: Store, entry: Path, meta: dict, parsed: Trace) -> tuple[st
         "version_id": _version_id(store, used),
         "model": parsed.model,
         "status": "error" if parsed.error else "done",
-        "started_at": meta.get("started_at"),
+        "started_at": measures.time(meta.get("started_at")),
         "tokens_in": parsed.tokens_in,
         "tokens_out": parsed.tokens_out,
         "cli_version": parsed.cli_version,

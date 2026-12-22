@@ -1,10 +1,11 @@
 """One run in detail: what a test's page shows for a try, and a run's own page. Read from the run's files."""
 
 import json
+import os
 import re
 from dataclasses import dataclass
 from functools import cached_property
-from itertools import groupby
+from itertools import groupby, islice
 from pathlib import Path
 
 from markupsafe import Markup
@@ -16,8 +17,9 @@ from evalcore.trace import DENIED, Step
 from evalcore.web import content, markdown, words
 
 MAX_STEP_TEXT = 20_000  # of one input or answer; the full log has all
+MAX_FILES, MAX_FILES_TEXT = 20, 1_000_000  # what is shown of the files that a run made
 STEP_NUMBER = re.compile(r"step (\d{1,6})\b")
-MARKS = re.compile(r"\*\*|`|^#+ ")  # of Markdown
+MARKS = re.compile(r"(?<!/)\*\*(?!/)|`|^#+ ", re.MULTILINE)  # of Markdown; the ** of a path isn't one
 DONE_WITH = {  # the built-in tools, in words
     "Bash": "Ran a command",
     "Edit": "Changed a file",
@@ -90,10 +92,10 @@ class RunView:
 
     @cached_property
     def _material(self) -> RunBundle | None:
-        """None if the log can't be read: anything can be in it."""
+        """None if the log can't be read: anything can be in it, or the permission is missing."""
         try:
             return bundle.load(self._dir, self.doc or {}, self._stages)
-        except (AttributeError, KeyError, RecursionError, TypeError, ValueError):
+        except (AttributeError, KeyError, OSError, RecursionError, TypeError, ValueError):
             return None
 
     @property
@@ -102,7 +104,8 @@ class RunView:
 
     @property
     def has_log(self) -> bool:
-        return (self._dir / "raw.jsonl").is_file()
+        """One that can be opened."""
+        return os.access(self._dir / "raw.jsonl", os.R_OK)
 
     @cached_property
     def steps(self) -> list[Step]:
@@ -146,8 +149,24 @@ class RunView:
 
     @cached_property
     def files(self) -> list[content.Content]:
-        """What the run created or changed."""
-        return [content.show(name, path) for name, path in bundle.output_files(self._dir).items()]
+        """What the run created or changed: the first ones, as many as a page can hold."""
+        shown, size = [], 0
+        for name, path in islice(self._output_files.items(), MAX_FILES):
+            file = content.show(name, path)
+            size += len(file.text) + len(file.html or "")
+            if shown and size > MAX_FILES_TEXT:
+                break
+            shown.append(file)
+        return shown
+
+    @property
+    def other_files(self) -> list[str]:
+        """The names of the rest."""
+        return list(self._output_files)[len(self.files) :]
+
+    @cached_property
+    def _output_files(self) -> dict[str, Path]:
+        return bundle.output_files(self._dir)
 
     @cached_property
     def left_out(self) -> list[str]:
@@ -201,9 +220,11 @@ def step_of(where: str) -> int | None:
 
 
 def around(evidence: dict) -> tuple[str, str, str]:
-    """The quote, with what stands before and after it in the run. Two empty texts if nothing more is known."""
+    """The quote, with what stands before and after it in the run, all without the signs of Markdown. Two empty texts if
+    nothing more is known."""
     quote, context = str(evidence.get("quote") or ""), str(evidence.get("context") or "")
     before, found, after = context.partition(quote) if quote else ("", "", "")
+    before, quote, after = (MARKS.sub("", text) for text in (before, quote, after))
     return (before, quote, after) if found else ("", quote, "")
 
 

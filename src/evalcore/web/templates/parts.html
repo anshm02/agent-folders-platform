@@ -27,6 +27,8 @@
 <p class="note">This is a hidden file. It may hold keys, so only its name is shown.</p>
 {% elif shown.kind == "binary" %}
 <p class="note">This is not a text file, so it can't be shown here.</p>
+{% elif shown.kind == "unreadable" %}
+<p class="note">This file can't be read, because this app has no permission to open it.</p>
 {% elif shown.kind == "missing" %}
 <p class="note">This file is missing or damaged.</p>
 {% else %}

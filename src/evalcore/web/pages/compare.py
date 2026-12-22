@@ -17,7 +17,10 @@ def compare(store: StoreOf, folder_id: str, base: int | None = None, new: int | 
     after = lookup.version(store, folder_id, new)
     before = lookup.version(store, folder_id, base) if base is not None else _own_version_before(versions, after)
     models = results.models_used(store, folder_id)
-    model = model or _model_of_both(store, before, after) or next(iter(models), None)
+    if model is None:
+        model = _model_of_both(store, before, after) or next(iter(models), None)
+    else:
+        lookup.tested_model(store, folder_id, model)
     return rendering.page(
         "compare.html",
         folder=folder,

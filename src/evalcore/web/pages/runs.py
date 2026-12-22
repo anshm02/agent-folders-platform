@@ -1,5 +1,7 @@
 """A folder's runs, and one run with its log and files."""
 
+import os
+from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query
@@ -51,7 +53,7 @@ def full_log(store: StoreOf, run_id: str):
     path = store.path("runs", lookup.run(store, run_id)["id"], "raw.jsonl")
     if not path.is_file():
         raise lookup.not_found("There is no log of this run.")
-    return FileResponse(path, media_type="text/plain")
+    return _file(path, "The log of this run", "text/plain")
 
 
 @router.get("/runs/{run_id}/files/{name:path}")
@@ -60,4 +62,10 @@ def run_file(store: StoreOf, run_id: str, name: str):
     path = bundle.output_files(store.path("runs", lookup.run(store, run_id)["id"])).get(name)
     if path is None:
         raise lookup.not_found("This run made no such file.")
-    return FileResponse(path, media_type="application/octet-stream", filename=path.name)
+    return _file(path, "This file", "application/octet-stream", filename=path.name)
+
+
+def _file(path: Path, what: str, media_type: str, filename: str | None = None) -> FileResponse:
+    if not os.access(path, os.R_OK):
+        raise lookup.no_permission(what)
+    return FileResponse(path, media_type=media_type, filename=filename)
