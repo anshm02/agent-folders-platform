@@ -10,7 +10,7 @@
 | handrun | review round 1: tests for seven findings committed (72acf1a); fixes being written |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
-| grader | round-1 tests committed (ec976b4); fixes being written. The reviewer must look at the 29 deliberate breaks that were not tried |
+| grader | round-1 fixes done (cc15332), 1514 tests pass, 3 of 3 real calls judged correctly; review round 2 running |
 | everything after | see `PLAN.md` and `SLICES.md` |
 
 **How the lead works**
