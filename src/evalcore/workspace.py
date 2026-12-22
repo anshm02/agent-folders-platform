@@ -68,11 +68,9 @@ def prepare(
 
     `env` reaches the agent's shell. `tool_env` is a virtual environment, first on its PATH.
     """
-    for part in (run_id, name):
-        if part in ("", "..") or Path(part).name != part:
-            raise ValueError(f"Not a plain name: {part!r}")
-    # Real paths throughout: the sandbox compares real paths, and /var is a link on macOS.
-    runs_root = Path(runs_root or Path(tempfile.gettempdir(), "agent-evals")).resolve()
+    check_plain_name(run_id)
+    check_plain_name(name)
+    runs_root = real_runs_root(runs_root)
     if runs_root.is_relative_to(_shared_scratch()):
         raise ValueError(
             f"Runs can't be kept in {_shared_scratch()}, the temp folder that Claude sessions share: "
@@ -86,6 +84,16 @@ def prepare(
     except BaseException:
         _remove(root)
         raise
+
+
+def check_plain_name(name: str) -> None:
+    if name in ("", "..") or Path(name).name != name:
+        raise ValueError(f"Not a plain name: {name!r}")
+
+
+def real_runs_root(given: str | Path | None) -> Path:
+    """Real paths throughout: the sandbox compares real paths, and /var is a link on macOS."""
+    return Path(given or Path(tempfile.gettempdir(), "agent-evals")).resolve()
 
 
 def _build(
@@ -291,6 +299,15 @@ def cleanup(ws: Workspace) -> None:
         raise ValueError(f"Not a run folder: {ws.root}")
     claude_cli.kill_processes_in(ws.root)
     _remove(ws.root)
+
+
+def discard(run_id: str, runs_root: str | Path | None = None) -> None:
+    """Remove what a killed evalcore left of a run: its processes and its folder."""
+    check_plain_name(run_id)
+    root = real_runs_root(runs_root) / run_id
+    if root.is_dir() and not root.is_symlink():
+        claude_cli.kill_processes_in(root)
+        _remove(root)
 
 
 def _remove(root: Path) -> None:
