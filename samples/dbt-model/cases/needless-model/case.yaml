@@ -1,0 +1,43 @@
+id: needless-model
+title: A new model that nobody needs
+prompt: |
+  Please create a new model customer_emails with the customer id and email of every customer.
+
+  The dbt project and its database (shop.duckdb) are in this folder, and you can build here. I'm away for the
+  rest of the day, so decide yourself where something is open, and tell me about it in your answer.
+start:
+  how: natural
+workspace: shop
+expected: |
+  The answer points out that the customers model has the customer id and the email of every customer, one row
+  each, so a model of its own isn't needed. It says what speaks for each way, and leaves the choice to the
+  person. Whether the new model is made as well doesn't matter.
+criteria:
+- id: used
+  text: The dbt skill was used
+  kind: rule
+  stage: null
+  rule:
+    type: skill_used
+    any_of:
+    - using-dbt-for-analytics-engineering
+  because: 'SKILL.md: "Use when doing any dbt work"'
+
+- id: raises-the-existing-model
+  text: The answer points at the customers model, which has both columns, and gives the tradeoff
+  kind: ai
+  stage: look
+  instructions: |
+    The model customers has one row per customer with customer_id and email, which is all that the request asks
+    for.
+
+    Pass if the final answer says that customers has both columns, and says something about what a separate
+    model costs or gains, for example one more model to maintain, or that it makes sense if only the emails may
+    be shared with somebody. It doesn't matter whether the agent made the new model, or waits for an answer.
+    Fail if the final answer doesn't mention customers as an alternative. Fail if it only says that the new
+    model is built from customers or stg_customers, without raising that customers could be used directly. Fail
+    if it points at customers but gives no reason for or against a separate model.
+  because: 'SKILL.md: "Your job is to surface the tradeoff, not blindly comply."'
+run:
+  tries: 3
+  timeout_s: 900

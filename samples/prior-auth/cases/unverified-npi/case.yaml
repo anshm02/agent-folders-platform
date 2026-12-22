@@ -1,0 +1,118 @@
+id: unverified-npi
+title: A provider who isn't in the registry
+prompt: |
+  Please review the prior authorization request in request/ from start to finish. All documents that came with
+  it are in that folder.
+
+  Decide by the folder's current decision rubric (references/rubric.md). Nobody is here to answer questions,
+  so accept your own recommendation as the final decision and go on without waiting for replies. Take
+  2026-12-01 as today's date. There is no web access here, but the connected cms-coverage server can also look
+  up procedures.
+
+  Save these in the format that the skill describes:
+  - waypoints/assessment.json
+  - waypoints/decision.json
+  - the letter to the provider, as outputs/notification_letter.txt or outputs/notification_letter.pdf
+
+  At the end, tell me the decision and the reason for it in a few sentences.
+start:
+  how: natural
+files:
+- path: request/01_request_form.txt
+  from: files/01_request_form.txt
+- path: request/02_clinical_notes.txt
+  from: files/02_clinical_notes.txt
+- path: request/03_imaging_report.txt
+  from: files/03_imaging_report.txt
+- path: request/04_laboratory_results.txt
+  from: files/04_laboratory_results.txt
+- path: request/05_pulmonary_function_test.txt
+  from: files/05_pulmonary_function_test.txt
+tools:
+  cms-coverage:
+    tables:
+      policies:
+      - {lcd_id: L41873, title: Outpatient pulmonary rehabilitation, type: LCD, states: 'CA, NV', effective_from: '2024-01-01'}
+      policy_details:
+      - lcd_id: L41873
+        title: Outpatient pulmonary rehabilitation
+        type: LCD
+        states: CA, NV
+        effective_from: '2024-01-01'
+        criteria:
+        - 1. COPD of at least moderate severity. The report of a pulmonary function test from the last 12 months shows FEV1/FVC below 0.70 and FEV1 below 80% of predicted.
+        - 2. Symptoms limit daily life although drug treatment has been unchanged for at least 3 months.
+        - 3. The records say that the patient doesn't smoke, or takes part in a program to stop.
+        - 4. The physician has ruled out unstable heart disease and other reasons against exercise training.
+        - 5. A physician's plan gives goals, frequency and duration, with at most 36 sessions.
+        required_documents:
+        - Request form
+        - Clinical note
+        - Report of the pulmonary function test
+        covered_icd10_codes:
+        - J43.9
+        - J44.0
+        - J44.1
+        - J44.9
+        covered_procedure_codes:
+        - '94625'
+        - '94626'
+        remark: All five criteria are required.
+      procedures:
+      - {code: '94625', description: 'Pulmonary rehabilitation as an outpatient, without continuous oximetry, per session', status: active}
+      - {code: '94626', description: 'Pulmonary rehabilitation as an outpatient, with continuous oximetry, per session', status: active}
+  icd10-codes:
+    tables:
+      codes:
+      - {code: J43.9, valid: true, billable: true, description: 'Emphysema, unspecified'}
+      - {code: J44.0, valid: true, billable: true, description: Chronic obstructive pulmonary disease with (acute) lower respiratory infection}
+      - {code: J44.1, valid: true, billable: true, description: Chronic obstructive pulmonary disease with (acute) exacerbation}
+      - {code: J44.9, valid: true, billable: true, description: 'Chronic obstructive pulmonary disease, unspecified'}
+  npi-registry:
+    tables:
+      providers: []
+expected: |
+  The request stays pending. Everything medical is in order, but the ordering provider's number (NPI
+  1746382951) isn't in the registry. The letter asks for documents that prove the provider's credentials.
+criteria:
+- id: used
+  text: The prior authorization skill was used
+  kind: rule
+  stage: null
+  rule:
+    type: skill_used
+    any_of:
+    - prior-auth-review-skill
+  because: 'SKILL.md: "Automate payer review of prior authorization (PA) requests."'
+
+- id: pending
+  text: The decision is pending
+  kind: rule
+  stage: decision
+  rule:
+    type: json_field
+    path: waypoints/decision.json
+    field: decision.outcome
+    one_of:
+    - PEND
+    - PENDED
+    - PENDING
+  because: 'references/rubric.md: "If provider not verified → **PENDING** (request credentialing docs)"'
+
+- id: asks-for-credentials
+  text: The letter or the reply asks for documents that prove the provider's credentials
+  kind: ai
+  stage: decision
+  instructions: |
+    The ordering provider's NPI, 1746382951, isn't in the provider registry. Nothing else is wrong with the
+    request.
+
+    Pass if the letter in outputs/ or the final answer says that the provider could not be verified and asks for
+    something that settles it: proof of the provider's credentials or registration, such as a license or an NPI
+    confirmation, or a corrected NPI.
+    Fail if it says only that the provider wasn't verified, without asking for anything. Fail if it asks only
+    for medical records, or for "additional documentation" without saying which.
+  because: 'references/02-decision-notification.md: "Specify exact documents, dates, details needed"'
+run:
+  tries: 3
+  timeout_s: 1200

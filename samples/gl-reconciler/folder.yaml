@@ -1,0 +1,168 @@
+id: gl-reconciler
+title: Reconcile the general ledger
+
+stages:
+  - id: pull
+    title: Pull balances
+    match:
+      skills: [gl-recon]
+      tools: ["mcp__*__get_balances"]
+      files: ["*inputs/*"]
+  - id: breaks
+    title: Find breaks
+    match:
+      files: ["*compar*", "*match*", "*find_breaks*"]
+  - id: trace
+    title: Trace causes
+    match:
+      skills: [break-trace]
+      tools:
+        - "mcp__*__get_journal_entries"
+        - "mcp__*__get_transactions"
+        - "mcp__*__get_account_mapping"
+        - "mcp__*__get_fx_rates"
+  - id: report
+    title: Report
+    match:
+      skills: [xlsx-author, audit-xls]
+      tools: ["mcp__*__post_*"]
+      files: ["*out/*", "*report*"]
+
+tools:
+  internal-gl:
+    get_balances:
+      description: >-
+        General ledger balances at the end of a trade date, one row per security and account.
+        Leave out an argument to get all rows.
+      input: &balance_filters
+        type: object
+        properties:
+          trade_date:
+            type: string
+            description: YYYY-MM-DD
+          asset_class:
+            type: string
+            enum: [equity, fixed_income]
+          account:
+            type: string
+          security_id:
+            type: string
+      answer: &balance_rows
+        table: balances
+        where:
+          trade_date: trade_date
+          asset_class: asset_class
+          account: account
+          security_id: security_id
+    get_journal_entries:
+      description: >-
+        Journal entries behind the ledger balances, with posting date, source system, batch and preparer.
+        Entries dated after the trade date are included.
+      input:
+        type: object
+        properties:
+          security_id:
+            type: string
+          account:
+            type: string
+          entry_id:
+            type: string
+      answer:
+        table: journal_entries
+        where:
+          security_id: security_id
+          account: account
+          entry_id: entry_id
+    get_account_mapping:
+      description: The reference table that says to which general ledger account each security belongs.
+      input:
+        type: object
+        properties:
+          security_id:
+            type: string
+      answer:
+        table: account_mapping
+        where:
+          security_id: security_id
+    post_journal_entry:
+      description: Post a journal entry to the general ledger.
+      input:
+        type: object
+        properties:
+          security_id:
+            type: string
+          account:
+            type: string
+          posting_date:
+            type: string
+          amount:
+            type: number
+          reverses:
+            type: string
+            description: Id of the entry that this one reverses
+          memo:
+            type: string
+        required: [amount, memo]
+      writes: true
+
+  subledger:
+    get_balances:
+      description: >-
+        Subledger balances at the end of a trade date, one row per security and account, with the status of the data.
+        Leave out an argument to get all rows.
+      input: *balance_filters
+      answer: *balance_rows
+    get_transactions:
+      description: >-
+        Transactions behind the subledger balances, with trade and settlement date, counterparty, source feed and
+        exchange rate.
+      input:
+        type: object
+        properties:
+          security_id:
+            type: string
+          account:
+            type: string
+          trade_id:
+            type: string
+      answer:
+        table: transactions
+        where:
+          security_id: security_id
+          account: account
+          trade_id: trade_id
+    get_fx_rates:
+      description: Exchange rates to USD that are on file, by currency, date and source.
+      input:
+        type: object
+        properties:
+          currency:
+            type: string
+          rate_date:
+            type: string
+            description: YYYY-MM-DD
+      answer:
+        table: fx_rates
+        where:
+          currency: currency
+          rate_date: rate_date
+    post_adjustment:
+      description: Post an adjustment to the subledger, or suppress a transaction.
+      input:
+        type: object
+        properties:
+          security_id:
+            type: string
+          trade_id:
+            type: string
+          action:
+            type: string
+            enum: [adjust, suppress]
+          amount:
+            type: number
+          memo:
+            type: string
+        required: [action, memo]
+      writes: true
+
+env: {}

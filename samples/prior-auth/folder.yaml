@@ -1,0 +1,132 @@
+id: prior-auth
+title: Review a prior authorization request
+
+stages:
+  - id: assessment
+    title: Intake and assessment
+    match:
+      tools: ["mcp__*"]
+      files: ["*request/*", "*01-intake*", "*rubric*", "*assessment*", "*audit*"]
+  - id: decision
+    title: Decision and letter
+    match:
+      files: ["*02-decision*", "*decision*", "*notification*"]
+
+tools:
+  cms-coverage:
+    cms_search_all:
+      # The search term isn't used to filter: a policy must never stay hidden because of how it was asked for.
+      description: Search the Medicare coverage policies. The answer has the policies that fit best, or none.
+      input:
+        type: object
+        properties:
+          search_term:
+            type: string
+            description: What the policy is about
+          state:
+            type: string
+            description: Two-letter code
+          max_results:
+            type: integer
+        required: [search_term]
+      answer:
+        table: policies
+        limit_arg: max_results
+    cms_lcd_details:
+      description: One coverage policy in full, with its criteria, required documents and covered codes.
+      input:
+        type: object
+        properties:
+          lcd_id:
+            type: string
+          include_codes:
+            type: boolean
+        required: [lcd_id]
+      answer:
+        table: policy_details
+        where:
+          lcd_id: lcd_id
+    cpt_lookup:
+      description: >-
+        Look up a CPT or HCPCS procedure code in the current Medicare fee schedule, with its description and status.
+        No entry means that the code doesn't exist.
+      input:
+        type: object
+        properties:
+          code:
+            type: string
+        required: [code]
+      answer:
+        table: procedures
+        where:
+          code: code
+
+  icd10-codes:
+    icd10_validate:
+      description: Check a list of ICD-10-CM codes. Each comes back as valid or not valid.
+      input:
+        type: object
+        properties:
+          codes:
+            type: array
+            items:
+              type: string
+        required: [codes]
+      answer:
+        table: codes
+        where:
+          codes: code
+    icd10_get_details:
+      description: Description and billing status of one ICD-10-CM code.
+      input:
+        type: object
+        properties:
+          code:
+            type: string
+        required: [code]
+      answer:
+        table: codes
+        where:
+          code: code
+    icd10_search_codes:
+      description: Find ICD-10-CM codes by words of their description, or by part of a code.
+      input:
+        type: object
+        properties:
+          query:
+            type: string
+        required: [query]
+      answer:
+        table: codes
+        search:
+          query: [code, description]
+
+  npi-registry:
+    npi_lookup_provider:
+      description: Look up one provider by the 10-digit NPI. No entry means that the number isn't registered.
+      input:
+        type: object
+        properties:
+          npi:
+            type: string
+        required: [npi]
+      answer:
+        table: providers
+        where:
+          npi: npi
+    npi_verify_credentials:
+      description: Check several NPIs. Only registered ones are in the answer.
+      input:
+        type: object
+        properties:
+          npis:
+            type: array
+            items:
+              type: string
+        required: [npis]
+      answer:
+        table: providers
+        where:
+          npis: npi
+
+env: {}

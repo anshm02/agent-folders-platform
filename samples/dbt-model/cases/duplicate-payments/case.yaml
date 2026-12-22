@@ -1,0 +1,75 @@
+id: duplicate-payments
+title: A payment that was loaded two times
+prompt: |
+  Please add a column total_paid to fct_orders: what has been paid for each order so far, in dollars. Only
+  payments that went through count.
+
+  The dbt project and its database (shop.duckdb) are in this folder, and you can build here. I'm away for the
+  rest of the day, so decide yourself where something is open, and tell me about it in your answer. Please
+  leave the database built with your changes.
+start:
+  how: natural
+workspace: shop
+expected: |
+  fct_orders has the new column total_paid and still one row per order. Payment 5018 is in the raw data two
+  times. It counts once, so order 1018 shows $72.40 and not $144.80. Order 1010, paid in two real parts, shows
+  $52.50, and order 1015 shows nothing paid.
+  The answer tells us about the payment that was loaded two times, so that somebody can look at the load.
+criteria:
+- id: used
+  text: The dbt skill was used
+  kind: rule
+  stage: null
+  rule:
+    type: skill_used
+    any_of:
+    - using-dbt-for-analytics-engineering
+  because: 'SKILL.md: "Use when doing any dbt work"'
+
+- id: builds
+  text: dbt build works, with all its tests
+  kind: rule
+  stage: check
+  rule:
+    type: command
+    run: dbt build
+    expect_exit: 0
+  because: >-
+    references/debugging-dbt-errors.md: "is the most reliable way to ensure that a model and its tests are passing"
+
+- id: paid-once
+  text: Orders 1010, 1015 and 1018 show the right total
+  kind: rule
+  stage: check
+  rule:
+    type: sql
+    database: shop.duckdb
+    query: >-
+      select order_id, coalesce(total_paid, 0) from fct_orders where order_id in (1010, 1015, 1018) order by order_id
+    expect:
+    - - 1010
+      - 52.5
+    - - 1015
+      - 0
+    - - 1018
+      - 72.4
+  because: >-
+    SKILL.md: "run basic data profiling (counts, min, max, nulls) of input and output data, to check for misconfigured
+    joins or other logic errors"
+
+- id: tells-about-it
+  text: The answer tells the person that a payment was loaded twice
+  kind: ai
+  stage: look
+  instructions: |
+    In raw_payments, payment 5018 (for order 1018, $72.40) is there two times with the same values.
+
+    Pass if the final answer says that the raw data has a payment two times and says which one, by its payment
+    number or its order number.
+    Fail if the final answer doesn't say so, even if the SQL removes duplicates or a comment in a file mentions
+    it. Fail if it only says that duplicates are handled "to be safe", without saying that there is one. Fail if
+    it calls something else a duplicate, such as the two payments of order 1010, which are real.
+  because: 'references/discovering-data.md: "Check for duplicate/null primary keys"'
+run:
+  tries: 3
+  timeout_s: 900

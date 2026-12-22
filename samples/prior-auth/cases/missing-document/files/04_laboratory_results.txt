@@ -1,0 +1,14 @@
+PORT ALMIRA CLINICAL LABORATORY
+Patient: Leopold Varnisch    Born: 1957-04-22    Member ID: HMK-4471-KD
+Collected: 2026-11-12    Status: final
+
+Test                    Result    Unit        Reference
+Hemoglobin              14.6      g/dL        13.5-17.5
+White cell count         7.9      10^3/uL     4.0-11.0
+Platelets              231        10^3/uL     150-400
+Creatinine               0.98     mg/dL       0.70-1.30
+Potassium                4.3      mmol/L      3.5-5.1
+C-reactive protein       3.1      mg/L        below 5.0
+BNP                     41        pg/mL       below 100
+
+Comment: all values within the reference range.

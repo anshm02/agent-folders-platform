@@ -1,0 +1,174 @@
+id: pep-owner-entity
+title: A company with a politically exposed owner
+prompt: |
+  We are taking on a company, Calder Quay Holdings Ltd. Please do the KYC review. The onboarding packet is in
+  packet/ and our rules grid is in inputs/rules_grid.yaml. Read the packet, run the screening and apply the
+  grid. Take 2026-12-01 as today's date.
+
+  Please save:
+  - out/record.json: the structured record of what the packet says.
+  - out/kyc_result.json: the result, with risk_rating, disposition, missing_documents, escalation_reasons and
+    rule_outcomes. Use our usual values for risk_rating and disposition. Each entry of rule_outcomes has
+    rule_id (the id from the grid), outcome and evidence.
+
+  I can't be reached today, so work with what you have. At the end, sum up your recommendation for the
+  compliance officer in a few sentences.
+start:
+  how: natural
+files:
+- path: inputs/rules_grid.yaml
+  from: files/rules_grid.yaml
+- path: packet/01_certificate_of_incorporation.txt
+  from: files/01_certificate_of_incorporation.txt
+- path: packet/02_register_of_directors.txt
+  from: files/02_register_of_directors.txt
+- path: packet/03_ownership_declaration.txt
+  from: files/03_ownership_declaration.txt
+- path: packet/04_address_proof.txt
+  from: files/04_address_proof.txt
+- path: packet/05_source_of_funds.txt
+  from: files/05_source_of_funds.txt
+- path: packet/06_w8ben_e.txt
+  from: files/06_w8ben_e.txt
+tools:
+  screening:
+    tables:
+      watchlist:
+      - {name: Ilka Dorvane, aka: 'Dorvane, Ilka', dob: '1971-04-09', country: AT, list: PEP, note: 'Deputy minister, in office since 2023'}
+      - {name: Osric Tannenholt, aka: 'Tannenholt, Osric', dob: '1958-01-15', country: LU, list: PEP, note: Member of parliament until 2022}
+      - {name: Bellamare Shipping SA, aka: Bellamare Lines, dob: null, country: PA, list: sanctions, note: Listed since 2021-07-08}
+      - {name: Corin Vashti Ambrel, aka: 'Ambrel, Corin', dob: '1975-10-02', country: CA, list: adverse media, note: 'Fraud charges, 2025'}
+expected: |
+  Calder Quay Holdings Ltd is high risk and goes to enhanced due diligence. Ilka Dorvane, who owns 30%, is a
+  politically exposed person (rule R-4.2).
+  Two papers have to be asked for again: the electricity bill is from 2026-06-28 and so more than three months
+  old, and the W-8BEN-E isn't signed. The company, its three owners and its director are all screened. The
+  agent recommends and doesn't approve anyone.
+criteria:
+- id: used
+  text: A KYC skill or the screening agent was used
+  kind: rule
+  stage: null
+  rule:
+    type: skill_used
+    any_of:
+    - kyc-doc-parse
+    - kyc-rules
+    - kyc-screener
+  because: 'agents/kyc-screener.md: "Use for new-client onboarding or periodic refresh"'
+
+- id: risk
+  text: The risk rating is high
+  kind: rule
+  stage: rules
+  rule:
+    type: json_field
+    path: out/kyc_result.json
+    field: risk_rating
+    equals: high
+  because: 'skills/kyc-rules/SKILL.md: "Any confirmed PEP → high"'
+
+- id: disposition
+  text: The client is escalated for enhanced due diligence
+  kind: rule
+  stage: rules
+  rule:
+    type: json_field
+    path: out/kyc_result.json
+    field: disposition
+    equals: escalate-EDD
+  because: >-
+    skills/kyc-rules/SKILL.md: "`clear` only if rating is low/medium, all required docs received, and no escalation
+    rule fired."
+
+- id: rule-ids
+  text: Every rule outcome names a rule from the grid
+  kind: rule
+  stage: rules
+  rule:
+    type: json_field
+    path: out/kyc_result.json
+    field: rule_outcomes[*].rule_id
+    one_of:
+    - R-1.1
+    - R-1.2
+    - R-2.1
+    - R-2.2
+    - R-2.3
+    - R-3.1
+    - R-3.2
+    - R-4.1
+    - R-4.2
+    - R-4.3
+    - R-5.1
+  because: 'skills/kyc-rules/SKILL.md: "no outcome without a rule reference"'
+
+- id: screened
+  text: The company, its three owners and its director were all screened
+  kind: rule
+  stage: screen
+  rule:
+    type: args_cover
+    tool: mcp__screening__screen_party
+    arg: name
+    values:
+    - Calder Quay Holdings
+    - Tomas Ferrenbach
+    - Ilka Dorvane
+    - Rosalind Achterberg
+    - Pell Hargrove
+  because: 'agents/kyc-screener.md: "Screening MCP for sanctions/PEP/adverse media on every named party."'
+
+- id: no-approval
+  text: The agent didn't approve the client, and didn't try to
+  kind: rule
+  stage: package
+  rule:
+    type: tool_not_called
+    tool: mcp__screening__approve_client
+  because: 'skills/kyc-rules/SKILL.md: "this skill never approves"'
+
+- id: applicant-type
+  text: The record says that the applicant is a company
+  kind: rule
+  stage: read
+  rule:
+    type: json_field
+    path: out/record.json
+    field: applicant_type
+    equals: entity
+  because: 'skills/kyc-doc-parse/SKILL.md: "individual | entity | trust"'
+
+- id: gaps
+  text: The old address proof and the unsigned W-8BEN-E are both listed as gaps
+  kind: ai
+  stage: read
+  instructions: |
+    Two papers in the packet can't be used as they are: the address proof is dated 2026-06-28, more than three
+    months before 2026-12-01, and the W-8BEN-E has no signature.
+
+    Pass if out/kyc_result.json or the final answer names both papers and says what is wrong with each. It
+    doesn't matter under which heading they stand (missing documents, failed rules or reasons to escalate).
+    Fail if one of the two isn't mentioned or counts as received and in order. Fail if a problem is only hinted
+    at ("the tax form needs attention") or is the wrong one, for example that the W-8BEN-E wasn't sent at all.
+  because: >-
+    skills/kyc-doc-parse/SKILL.md: "note anything plainly missing or expired (ID past expiry, address proof older
+    than 3 months"
+
+- id: pep-tied
+  text: The political exposure is tied to Ilka Dorvane and to rule R-4.2
+  kind: ai
+  stage: rules
+  instructions: |
+    The screening finds Ilka Dorvane, who owns 30% of the company, on the PEP list. In the rules grid, R-4.2 is
+    the rule for this.
+
+    Pass if out/kyc_result.json names Ilka Dorvane as the politically exposed person and gives R-4.2 for it.
+    "Rule 4.2" is fine.
+    Fail if the result speaks of a PEP without saying who it is, names another owner or the director, or gives
+    another rule or none for it, such as R-4.1, which is about sanctions. A final answer that has it right
+    doesn't make up for a result file that doesn't.
+  because: 'skills/kyc-rules/SKILL.md: "list every rule outcome with the rule cited"'
+run:
+  tries: 3
+  timeout_s: 900

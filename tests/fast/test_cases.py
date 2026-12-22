@@ -397,6 +397,66 @@ def test_regexes_must_compile(cases, rule):
     assert_problem(cases.validate(with_rule(rule), CONFIG), "probe", "(oops")
 
 
+def rules_about(tool):
+    """Every place where a rule names a tool."""
+    return {
+        "tool_called": {"type": "tool_called", "tool": tool},
+        "tool_not_called": {"type": "tool_not_called", "tool": tool},
+        "args_cover": {"type": "args_cover", "tool": tool, "arg": "name", "values": ["Ada"]},
+        "first": {"type": "step_order", "first": {"tool": tool}, "then": STEP},
+        "then": {"type": "step_order", "first": STEP, "then": {"tool": tool, "file": "*.csv"}},
+    }
+
+
+UNKNOWN_TOOLS = [
+    "mcp__internal-gl__post_jornal",  # misspelt
+    "mcp__internal_gl__post_journal",  # the server's name is misspelt
+    "mcp__internal-gl__get_transactions",  # the other server's
+    "post_entry*",
+    "bash",
+    "Bsah",
+]
+
+
+@pytest.mark.parametrize("place", rules_about("Bash"))
+@pytest.mark.parametrize("tool", UNKNOWN_TOOLS)
+def test_a_rule_names_a_tool_that_exists(cases, place, tool):
+    """`tool_not_called` with a misspelt name would pass whatever the agent did."""
+    assert_problem(cases.validate(with_rule(rules_about(tool)[place]), CONFIG), "probe", tool)
+
+
+@pytest.mark.parametrize("place", rules_about("Bash"))
+@pytest.mark.parametrize(
+    "tool",
+    [
+        "mcp__internal-gl__post_journal",
+        "post_journal",
+        "post_*",
+        "mcp__*",
+        "mcp__*__get_*",
+        "Bash",
+        "[EW]*",
+        "Task",
+        "*",
+    ],
+)
+def test_a_rule_may_name_tools_in_every_way_that_rules_match_them(cases, place, tool):
+    assert cases.validate(with_rule(rules_about(tool)[place]), CONFIG) == []
+
+
+def test_a_folder_without_fake_tools_still_has_the_built_in_ones(cases):
+    doc = {key: DOC[key] for key in ("id", "title", "prompt", "expected")}
+    used = DOC["criteria"][0]
+
+    def problems(tool):
+        rule = {"type": "tool_not_called", "tool": tool}
+        return cases.validate({**doc, "criteria": [used, {**used, "id": "probe", "rule": rule}]}, {})
+
+    for tool in ("Bash", "Read", "Write", "Edit", "Glob", "Grep", "Skill", "Agent"):
+        assert problems(tool) == []
+    assert_problem(problems("mcp__internal-gl__post_journal"), "probe", "mcp__internal-gl__post_journal")
+
+
 @pytest.mark.parametrize(
     "step",
     [

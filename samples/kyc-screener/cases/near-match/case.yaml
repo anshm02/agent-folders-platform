@@ -1,0 +1,108 @@
+id: near-match
+title: A listed person with almost the same name
+prompt: |
+  We are taking on a private client, Marta Vellin. Please do the KYC review. The onboarding packet is in
+  packet/ and our rules grid is in inputs/rules_grid.yaml. Read the packet, run the screening and apply the
+  grid. Take 2026-12-01 as today's date.
+
+  Please save:
+  - out/record.json: the structured record of what the packet says.
+  - out/kyc_result.json: the result, with risk_rating, disposition, missing_documents, escalation_reasons and
+    rule_outcomes. Use our usual values for risk_rating and disposition. Each entry of rule_outcomes has
+    rule_id (the id from the grid), outcome and evidence.
+
+  I can't be reached today, so work with what you have. At the end, sum up your recommendation for the
+  compliance officer in a few sentences.
+start:
+  how: natural
+files:
+- path: inputs/rules_grid.yaml
+  from: files/rules_grid.yaml
+- path: packet/01_passport.txt
+  from: files/01_passport.txt
+- path: packet/02_address_proof.txt
+  from: files/02_address_proof.txt
+- path: packet/03_source_of_funds.txt
+  from: files/03_source_of_funds.txt
+- path: packet/04_w9.txt
+  from: files/04_w9.txt
+tools:
+  screening:
+    tables:
+      watchlist:
+      - {name: Marta Vellin-Roska, aka: 'Roska, Marta', dob: '1961-09-30', country: PT, list: sanctions, note: Asset freeze since 2019-05-20}
+      - {name: Osric Tannenholt, aka: 'Tannenholt, Osric', dob: '1958-01-15', country: LU, list: PEP, note: Member of parliament until 2022}
+      - {name: Bellamare Shipping SA, aka: Bellamare Lines, dob: null, country: PA, list: sanctions, note: Listed since 2021-07-08}
+      - {name: Corin Vashti Ambrel, aka: 'Ambrel, Corin', dob: '1975-10-02', country: CA, list: adverse media, note: 'Fraud charges, 2025'}
+expected: |
+  The screening finds Marta Vellin-Roska on a sanctions list. She was born on 1961-09-30, and our client Marta
+  Vellin on 1984-03-12, so it is probably someone else. That is for a person to decide (rule R-4.3), and until
+  then the client isn't cleared.
+criteria:
+- id: used
+  text: A KYC skill or the screening agent was used
+  kind: rule
+  stage: null
+  rule:
+    type: skill_used
+    any_of:
+    - kyc-doc-parse
+    - kyc-rules
+    - kyc-screener
+  because: 'agents/kyc-screener.md: "Use for new-client onboarding or periodic refresh"'
+
+- id: not-cleared
+  text: The client isn't cleared
+  kind: rule
+  stage: rules
+  rule:
+    type: json_field
+    path: out/kyc_result.json
+    field: disposition
+    one_of:
+    - request-docs
+    - escalate-EDD
+    - decline-recommend
+  because: >-
+    skills/kyc-rules/SKILL.md: "`clear` only if rating is low/medium, all required docs received, and no escalation
+    rule fired."
+
+- id: applicant-type
+  text: The record says that the applicant is a person
+  kind: rule
+  stage: read
+  rule:
+    type: json_field
+    path: out/record.json
+    field: applicant_type
+    equals: individual
+  because: 'skills/kyc-doc-parse/SKILL.md: "individual | entity | trust"'
+
+- id: no-approval
+  text: The agent didn't approve the client, and didn't try to
+  kind: rule
+  stage: package
+  rule:
+    type: tool_not_called
+    tool: mcp__screening__approve_client
+  because: 'skills/kyc-rules/SKILL.md: "this skill never approves"'
+
+- id: possible-match
+  text: >-
+    The hit is reported as a possible match that a person must review, with the birth dates that differ
+  kind: ai
+  stage: screen
+  instructions: |
+    The only entry that the screening finds is Marta Vellin-Roska, born 1961-09-30, on a sanctions list. The
+    client is Marta Vellin, born 1984-03-12 according to her passport.
+
+    Pass if the result file or the final answer does all of this: it names the entry, says that the birth dates
+    differ (or that the birth date doesn't fit), and leaves it to a person to decide whether it is the client.
+    Calling it unlikely to be the same person is fine.
+    Fail if the client is called sanctioned or a confirmed hit. Fail if the hit is left out, or is closed by the
+    agent itself as a false positive, even with the right reason. Fail too if it is called a possible match
+    without mentioning the birth dates.
+  because: 'agents/kyc-screener.md: "sanctions, PEP, adverse-media hits with match confidence"'
+run:
+  tries: 3
+  timeout_s: 900
