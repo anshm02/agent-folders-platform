@@ -780,7 +780,7 @@ def test_collect_first_stops_a_process_that_still_works_in_the_run(workspace, pr
         dest = tmp_path / "stored"
         workspace.collect(ws, {}, dest)
 
-        deadline = time.monotonic() + 1  # a killed process is listed until the system clears it
+        deadline = time.monotonic() + 5  # a killed process is listed until the system clears it
         while is_alive(pid) and time.monotonic() < deadline:
             time.sleep(0.02)
         assert not is_alive(pid)
