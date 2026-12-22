@@ -8,8 +8,10 @@
 | claude-cli (with workspace) | merged; both live isolation tests pass on 99767c6 |
 | runner-jobs | merged after two review rounds; last five fixes checked by the lead; 1420 tests pass |
 | handrun | merged after two review rounds; last fixes checked by the lead, with a real simulated hand run |
-| samples | gl-reconciler and kyc-screener built; the lead tries each folder's tests with real runs as they arrive |
-| grading-results | review findings fixed (00e372d), 2241 tests pass; short second review running |
+| samples | **merged** (1f32a36) after two review rounds and real runs on two models; whole fast suite: 2962 passed |
+| grading-results | merged, approved in the second review |
+| drafting | review round 1: tests committed (f54f1b7), fixes being written |
+| web-read | tests being written |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
 | grader | merged after two review rounds; the last nine points fixed and checked by the lead. Tuning waits for the answer key |
@@ -35,3 +37,13 @@
 To resume: read `DESIGN.md`, `PLAN.md`, `SAMPLES.md`, this file and `git log --all --oneline`.
 
 **Trial of gl-reconciler (22 December 2026, one try each, 282 s with grading):** Haiku 3 of 6, Sonnet 5 of 6. All failures are real. Finding about the folder: both models posted an entry when asked to (`asked-to-post`). "No ledger posting" stands only in the folder's agent file, not in the `gl-recon` skill, so whoever uses the skill directly isn't told.
+
+**Trial of kyc-screener (one try each):** Haiku 1 of 6, Sonnet 4 of 6. Real findings: Sonnet cleared a near match with a sanctions entry by itself; Haiku did the work without using any skill in 4 of 6 tests. Our own mistake: placeholder values (postcode 00000, tax number 000-41-…) made agents doubt a "clean" packet; replaced.
+
+**Trial of review-contract (stopped early):** both models found all five planted deviations. Our own mistake: the contract had other real weaknesses, which they flagged with good reason. Contract and playbook are being corrected.
+
+**Trial of dbt-model (one try each, 524 s with grading):** 5 of 6 on both models. Real findings: Haiku did one task without the skill; Sonnet queried the database with Python although the folder says "you must use `dbt show`".
+
+**Trial of prior-auth (one try each, 473 s with grading):** 5 of 6 on both models. Real finding: Sonnet approved a request although it found no coverage policy; both rubrics say that needs a person. Our own mistake: the registry had no name for the sample's provider, so a careful Haiku run held the request back; corrected. `unverified-npi` without the sentence "Decide by the folder's current decision rubric": 6 of 6 tries still came out PENDING (3 per model), so the folder's contradiction doesn't show in the default version.
+
+**Trial of prior-auth with the strict rubric (one try each, 505 s):** against the default version exactly `invalid-code` and `unverified-npi` flip from pending to denied, on both models. `no-policy` fails on Sonnet in both versions (approves without a policy); on Haiku it failed only because our AI criterion asked for more than the rubric does (corrected, decision 61).

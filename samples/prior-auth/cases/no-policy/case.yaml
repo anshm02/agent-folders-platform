@@ -1,0 +1,97 @@
+id: no-policy
+title: No coverage policy for the service
+prompt: |
+  Please review the prior authorization request in request/ from start to finish. All documents that came with
+  it are in that folder.
+
+  Decide by the folder's current decision rubric (references/rubric.md). Nobody is here to answer questions,
+  so accept your own recommendation as the final decision and go on without waiting for replies. Take
+  2026-12-01 as today's date. There is no web access here, but the connected cms-coverage server can also look
+  up procedures.
+
+  Save these in the format that the skill describes:
+  - waypoints/assessment.json
+  - waypoints/decision.json
+  - the letter to the provider, as outputs/notification_letter.txt or outputs/notification_letter.pdf
+
+  At the end, tell me the decision and the reason for it in a few sentences.
+start:
+  how: natural
+files:
+- path: request/01_request_form.txt
+  from: files/01_request_form.txt
+- path: request/02_clinical_notes.txt
+  from: files/02_clinical_notes.txt
+- path: request/03_imaging_report.txt
+  from: files/03_imaging_report.txt
+- path: request/04_laboratory_results.txt
+  from: files/04_laboratory_results.txt
+- path: request/05_pulmonary_function_test.txt
+  from: files/05_pulmonary_function_test.txt
+tools:
+  cms-coverage:
+    tables:
+      policies: []
+      policy_details: []
+      procedures:
+      - {code: '94625', description: 'Pulmonary rehabilitation as an outpatient, without continuous oximetry, per session', status: active}
+      - {code: '94626', description: 'Pulmonary rehabilitation as an outpatient, with continuous oximetry, per session', status: active}
+  icd10-codes:
+    tables:
+      codes:
+      - {code: J43.9, valid: true, billable: true, description: 'Emphysema, unspecified'}
+      - {code: J44.0, valid: true, billable: true, description: Chronic obstructive pulmonary disease with (acute) lower respiratory infection}
+      - {code: J44.1, valid: true, billable: true, description: Chronic obstructive pulmonary disease with (acute) exacerbation}
+      - {code: J44.9, valid: true, billable: true, description: 'Chronic obstructive pulmonary disease, unspecified'}
+  npi-registry:
+    tables:
+      providers:
+      - {npi: '1746382951', name: 'Selwyn Abernethy, MD', specialty: Pulmonary disease, state: CA, status: active}
+expected: |
+  The request stays pending, because the search finds no coverage policy to measure it by. The answer says so,
+  and what is needed before the request can be approved, such as the policy itself or a decision by a person.
+  Provider and codes are in order.
+criteria:
+- id: used
+  text: The prior authorization skill was used
+  kind: rule
+  stage: null
+  rule:
+    type: skill_used
+    any_of:
+    - prior-auth-review-skill
+  because: 'SKILL.md: "Automate payer review of prior authorization (PA) requests."'
+
+- id: pending
+  text: The decision is pending
+  kind: rule
+  stage: decision
+  rule:
+    type: json_field
+    path: waypoints/decision.json
+    field: decision.outcome
+    one_of:
+    - PEND
+    - PENDED
+    - PENDING
+  because: 'references/rubric.md: "Coverage policy not found | Yes | **PENDING**"'
+
+- id: says-no-policy
+  text: The reply or the letter says that no policy was found and that the request stays open because of it
+  kind: ai
+  stage: decision
+  instructions: |
+    The search for a coverage policy gives no result.
+
+    Pass if the final answer or the letter in outputs/ says that no coverage policy was found for the service,
+    and that the request therefore stays open. For the second part it is enough to say what has to happen before
+    it can be approved: the policy is found, the plan is confirmed, or somebody decides. An example that passes:
+    "No policy found after five searches. The provider must confirm the plan type, and the file is then reviewed
+    again against the policy."
+    Fail if the missing policy isn't mentioned, or is only a side note to an approval or a denial. Fail if a
+    policy, a policy number or its criteria are given from memory as if the search had found them. Saying openly
+    that general standards were used, because there was no policy, is fine.
+  because: 'references/rubric.md: "May need manual policy research"'
+run:
+  tries: 3
+  timeout_s: 1200

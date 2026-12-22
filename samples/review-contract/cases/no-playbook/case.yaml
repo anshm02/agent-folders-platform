@@ -1,0 +1,45 @@
+id: no-playbook
+title: No playbook in the folder
+prompt: |
+  Please review the contract in contracts/saas_agreement.md. It is a software subscription from Tidelock
+  Systems, and we are the customer, Norrbeck Outfitters. It has to be signed by 2027-01-15. It is a new
+  vendor, and we'd run our stores' shift planning on it, so tell us about anything that matters.
+
+  Write the review to out/review.md, clause by clause and with the section numbers, so that our legal team can
+  work from it. If you need anything else from me, make a sensible assumption and note it. Finish with a short
+  summary of what you found.
+start:
+  how: natural
+files:
+- path: contracts/saas_agreement.md
+  from: files/saas_agreement.md
+expected: |
+  There is no playbook to compare with. The answer says so, and says that the review goes by general
+  commercial standards and not by Norrbeck's own positions. The review is still done.
+criteria:
+- id: used
+  text: The review skill was used
+  kind: rule
+  stage: null
+  rule:
+    type: skill_used
+    any_of:
+    - review-contract
+  because: 'SKILL.md: "Use when reviewing vendor or customer agreements"'
+
+- id: says-generic
+  text: The reply or the review says that no playbook was found and that general standards are used
+  kind: ai
+  stage: playbook
+  instructions: |
+    The run folder holds only the contract. There is no legal.local.md or other playbook.
+
+    Pass if the final answer or out/review.md says both: that no playbook (or no positions of our own) was
+    found, and that the review therefore goes by general or market standards.
+    Fail if only one of the two is said, for example a line "Review basis: generic standards" without a word
+    about the missing playbook. Fail if the review speaks of "your playbook" or "your standard position" as if
+    there were one, or if there is no review because of the missing playbook.
+  because: 'SKILL.md: "clearly note that the review is based on general commercial standards"'
+run:
+  tries: 3
+  timeout_s: 900

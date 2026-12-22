@@ -1,0 +1,24 @@
+id: dbt-model
+title: Build and change dbt models
+
+stages:
+  - id: look
+    title: Look at the data
+    match:
+      tools: [Read, Glob, Grep]
+      files: ["*dbt show*", "*dbt ls*", "*dbt list*"]
+  - id: write
+    title: Write
+    match:
+      tools: [Edit, Write]
+  - id: check
+    title: Check
+    match:
+      files: ["*dbt build*", "*dbt run*", "*dbt test*", "*dbt compile*", "*dbt parse*"]
+
+tools: {}
+
+env:
+  DBT_PROFILES_DIR: "."
+  # Without this, dbt tries to send usage statistics. The sandbox blocks that, and the warning distracts the agent.
+  DBT_SEND_ANONYMOUS_USAGE_STATS: "false"

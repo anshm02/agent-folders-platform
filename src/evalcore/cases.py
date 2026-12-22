@@ -11,12 +11,15 @@ import re
 import reprlib
 import tempfile
 from collections.abc import Callable, Iterable, Iterator
+from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
 import yaml
 
 from evalcore import folders
 from evalcore.store import Store, now
+from evalcore.trace import AGENT_TOOLS
+from evalcore.workspace import BUILT_IN_TOOLS
 
 SLUG = re.compile(r"[a-z0-9][a-z0-9_-]*")
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -216,7 +219,7 @@ def validate(doc: dict, config: dict) -> list[str]:
         *_start_problems(doc.get("start")),
         *_file_problems(doc.get("files")),
         *_tool_problems(doc.get("tools"), config.get("tools") or {}),
-        *_criteria_problems(doc.get("criteria"), config.get("stages") or []),
+        *_criteria_problems(doc.get("criteria"), config),
         *_run_problems(doc.get("run")),
     ]
 
@@ -320,11 +323,12 @@ def _run_problems(run) -> Iterator[str]:
             yield f"run: {field!r} must be a whole number from {low} to {high}, not {value!r}"
 
 
-def _criteria_problems(criteria, stages: list[dict]) -> Iterator[str]:
+def _criteria_problems(criteria, config: dict) -> Iterator[str]:
     if not isinstance(criteria, list) or not criteria:
         yield "criteria: must be a list with at least one criterion"
         return
-    stage_ids = [stage["id"] for stage in stages]
+    stage_ids = [stage["id"] for stage in config.get("stages") or []]
+    tools = _tool_names(config.get("tools") or {})
     seen = []
     uses_skill = False
     for number, criterion in enumerate(criteria, 1):
@@ -352,11 +356,25 @@ def _criteria_problems(criteria, stages: list[dict]) -> Iterator[str]:
                 yield f"{where}: an AI criterion needs 'instructions'"
         elif kind == "rule":
             uses_skill = uses_skill or (isinstance(rule, dict) and rule.get("type") == "skill_used")
-            yield from (f"{where}: {problem}" for problem in rule_problems(rule))
+            problems = list(rule_problems(rule)) or _unknown_tools(rule, tools)
+            yield from (f"{where}: {problem}" for problem in problems)
         else:
             yield f"{where}: 'kind' must be 'rule' or 'ai', not {kind!r}"
     if not uses_skill:
         yield "criteria: at least one must be a 'skill_used' rule"
+
+
+def _tool_names(catalogue: dict) -> set[str]:
+    """Every name that a rule can match: the built-in tools, and the fake ones with and without their server."""
+    fake = [(f"mcp__{server}__{name}", name) for server, names in catalogue.items() for name in names]
+    return {*BUILT_IN_TOOLS, *AGENT_TOOLS, *(name for names in fake for name in names)}
+
+
+def _unknown_tools(rule: dict, tools: set[str]) -> Iterator[str]:
+    """`tool_not_called` with a misspelt name would always pass."""
+    for part in (rule, rule.get("first", {}), rule.get("then", {})):
+        if "tool" in part and not any(fnmatchcase(name, part["tool"]) for name in tools):
+            yield f"no tool of the folder or of Claude Code matches {part['tool']!r}"
 
 
 def rule_problems(rule) -> Iterator[str]:

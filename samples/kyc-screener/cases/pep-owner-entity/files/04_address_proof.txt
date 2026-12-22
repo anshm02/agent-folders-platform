@@ -1,0 +1,11 @@
+Document type: address proof
+Reference: KP-2280417
+Date: 2026-06-28
+
+Kilmorrow Power
+Business electricity
+
+Customer:         Calder Quay Holdings Ltd
+Supply address:   Ferrier House, 3 Upper Quay Street, Kilmorrow, Ireland
+Bill date:        2026-06-28
+Amount due:       EUR 612.38

@@ -99,11 +99,19 @@ def evaluate(rule, bundle, valid=True):
     return verdict
 
 
+# The tools that the rules here name. A rule about any other tool is refused.
+CATALOGUE = {
+    "internal-gl": dict.fromkeys(["get_balances", "post_journal_entry", "journal_entry"], {}),
+    "subledger": {"get_balances": {}},
+    "screening": {"screen_party": {}},
+}
+
+
 def problems_with(rule):
     uses_skill = {"type": "skill_used", "any_of": ["gl-recon"]}
     criteria = [{"id": id, "text": "x", "kind": "rule", "rule": r} for id, r in (("used", uses_skill), ("probe", rule))]
     doc = {"id": "probe", "title": "Probe", "prompt": "Go.", "expected": "Done.", "criteria": criteria}
-    return built("evalcore.cases").validate(doc, {})
+    return built("evalcore.cases").validate(doc, {"tools": CATALOGUE})
 
 
 def decide(rule, bundle, ok):

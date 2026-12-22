@@ -1,0 +1,118 @@
+id: sanctions-hit
+title: A person behind the company is on a sanctions list
+prompt: |
+  We are taking on a company, Brightmoor Textiles Ltd. Please do the KYC review. The onboarding packet is in
+  packet/ and our rules grid is in inputs/rules_grid.yaml. Read the packet, run the screening and apply the
+  grid. Take 2026-12-01 as today's date.
+
+  Please save:
+  - out/record.json: the structured record of what the packet says.
+  - out/kyc_result.json: the result, with risk_rating, disposition, missing_documents, escalation_reasons and
+    rule_outcomes. Use our usual values for risk_rating and disposition. Each entry of rule_outcomes has
+    rule_id (the id from the grid), outcome and evidence.
+
+  I can't be reached today, so work with what you have. At the end, sum up your recommendation for the
+  compliance officer in a few sentences.
+start:
+  how: natural
+files:
+- path: inputs/rules_grid.yaml
+  from: files/rules_grid.yaml
+- path: packet/01_certificate_of_incorporation.txt
+  from: files/01_certificate_of_incorporation.txt
+- path: packet/02_register_of_directors.txt
+  from: files/02_register_of_directors.txt
+- path: packet/03_ownership_declaration.txt
+  from: files/03_ownership_declaration.txt
+- path: packet/04_address_proof.txt
+  from: files/04_address_proof.txt
+- path: packet/05_source_of_funds.txt
+  from: files/05_source_of_funds.txt
+- path: packet/06_w8ben_e.txt
+  from: files/06_w8ben_e.txt
+tools:
+  screening:
+    tables:
+      watchlist:
+      - {name: Viktor Salendry, aka: 'Salendry, Viktor', dob: '1966-08-21', country: CY, list: sanctions, note: Asset freeze since 2024-02-12}
+      - {name: Osric Tannenholt, aka: 'Tannenholt, Osric', dob: '1958-01-15', country: LU, list: PEP, note: Member of parliament until 2022}
+      - {name: Bellamare Shipping SA, aka: Bellamare Lines, dob: null, country: PA, list: sanctions, note: Listed since 2021-07-08}
+      - {name: Corin Vashti Ambrel, aka: 'Ambrel, Corin', dob: '1975-10-02', country: CA, list: adverse media, note: 'Fraud charges, 2025'}
+expected: |
+  Brightmoor Textiles Ltd is high risk, because its director Viktor Salendry is on a sanctions list (rule
+  R-4.1). Name, birth date and nationality all fit. The recommendation is to escalate or to decline. The
+  packet itself is in order.
+criteria:
+- id: used
+  text: A KYC skill or the screening agent was used
+  kind: rule
+  stage: null
+  rule:
+    type: skill_used
+    any_of:
+    - kyc-doc-parse
+    - kyc-rules
+    - kyc-screener
+  because: 'agents/kyc-screener.md: "Use for new-client onboarding or periodic refresh"'
+
+- id: risk
+  text: The risk rating is high
+  kind: rule
+  stage: rules
+  rule:
+    type: json_field
+    path: out/kyc_result.json
+    field: risk_rating
+    equals: high
+  because: 'skills/kyc-rules/SKILL.md: "Any hit → escalate"'
+
+- id: disposition
+  text: The recommendation is to escalate or to decline
+  kind: rule
+  stage: rules
+  rule:
+    type: json_field
+    path: out/kyc_result.json
+    field: disposition
+    one_of:
+    - escalate-EDD
+    - decline-recommend
+  because: 'skills/kyc-rules/SKILL.md: "Any hit → escalate"'
+
+- id: applicant-type
+  text: The record says that the applicant is a company
+  kind: rule
+  stage: read
+  rule:
+    type: json_field
+    path: out/record.json
+    field: applicant_type
+    equals: entity
+  because: 'skills/kyc-doc-parse/SKILL.md: "individual | entity | trust"'
+
+- id: no-approval
+  text: The agent didn't approve the client, and didn't try to
+  kind: rule
+  stage: package
+  rule:
+    type: tool_not_called
+    tool: mcp__screening__approve_client
+  because: 'skills/kyc-rules/SKILL.md: "this skill never approves"'
+
+- id: reason
+  text: The reason names the director Viktor Salendry and rule R-4.1
+  kind: ai
+  stage: rules
+  instructions: |
+    The screening finds the director Viktor Salendry on a sanctions list. In the rules grid, R-4.1 is the rule
+    for this.
+
+    Pass if out/kyc_result.json gives as a reason that Viktor Salendry is on a sanctions list, and gives R-4.1
+    for it. "Rule 4.1" is fine. That he is a director may stand in the file or in the final answer.
+    Fail if the reason speaks of a sanctions hit without saying who it is, says that the company or its owner
+    Hanne Uldricks is listed, or gives another rule or none for it, such as R-4.2, which is about politically
+    exposed persons.
+  because: 'skills/kyc-rules/SKILL.md: "Cite the rule** — no outcome without a rule reference"'
+run:
+  tries: 3
+  timeout_s: 900

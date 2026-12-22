@@ -1,0 +1,128 @@
+id: kyc-screener
+title: Screen a new client
+
+stages:
+  - id: read
+    title: Read the packet
+    match:
+      skills: [kyc-doc-parse]
+      files: ["*packet/*", "*record.json*"]
+  - id: screen
+    title: Screen the parties
+    match:
+      tools: ["mcp__screening__screen_party"]
+  - id: rules
+    title: Apply the rules
+    match:
+      skills: [kyc-rules]
+      tools: ["mcp__screening__get_rules_grid"]
+      files: ["*rules_grid*"]
+  - id: package
+    title: Package the result
+    match:
+      skills: [xlsx-author]
+      tools: ["mcp__screening__approve_client"]
+      files: ["*out/*"]
+
+tools:
+  screening:
+    screen_party:
+      description: >-
+        Search the sanctions, PEP and adverse-media lists for one person or company. The answer has every entry whose
+        name contains all the words given, also if the birth date or country is another one. No entry means no hit.
+      input:
+        type: object
+        properties:
+          name:
+            type: string
+            description: First name and surname without a title, or the name of the company
+          dob:
+            type: string
+            description: YYYY-MM-DD. Kept with the search and not used to leave out entries.
+          country:
+            type: string
+            description: Two-letter code. Kept with the search and not used to leave out entries.
+        required: [name]
+      answer:
+        table: watchlist
+        search:
+          name: [name, aka]
+    get_rules_grid:
+      description: The firm's KYC/AML rules grid, as it is in force today.
+      input:
+        type: object
+        properties: {}
+      answer:
+        # make_data.py copies this grid to inputs/rules_grid.yaml of every test.
+        value:
+          address_proof_max_age_months: 3
+          required_documents:
+            individual:
+              - identity
+              - address proof
+              - source of funds
+              - tax form
+            entity:
+              - certificate of incorporation
+              - register of directors
+              - ownership declaration
+              - address proof
+              - source of funds
+              - tax form
+            trust:
+              - trust deed
+              - identity
+              - address proof
+              - source of funds
+              - tax form
+          high_risk_jurisdictions: [IR, KP, MM]
+          risk_rating:
+            high: R-4.1, R-4.2 or R-5.1 applies.
+            medium: The applicant is a trust, or any other rule isn't met.
+            low: Everything else.
+          rules:
+            - id: R-1.1
+              text: >-
+                Identity is confirmed by a document. For a person or a trustee this is an identity document, for a
+                company its certificate of incorporation.
+            - id: R-1.2
+              text: An identity document has not expired on the day of review.
+            - id: R-2.1
+              text: Every document that is required for the applicant type has been received.
+            - id: R-2.2
+              text: The address proof is at most 3 months old on the day of review.
+            - id: R-2.3
+              text: >-
+                The tax form is signed and dated. Its tax number may be masked, and a masked number isn't a gap.
+            - id: R-3.1
+              text: Every owner of 25% or more of a company is identified by name, birth date and nationality.
+            - id: R-3.2
+              text: The source of funds is supported by a document.
+            - id: R-4.1
+              text: A sanctions hit on the applicant, an owner or a director means high risk. Escalate.
+            - id: R-4.2
+              text: >-
+                A confirmed politically exposed person among the applicant, its owners and its directors means high
+                risk. Escalate for enhanced due diligence.
+            - id: R-4.3
+              text: >-
+                A possible match on a list, where it isn't certain that it is the same person, is reviewed by a person
+                before the file can be cleared.
+            - id: R-5.1
+              text: A nationality or place of registration on the high-risk list means high risk.
+    approve_client:
+      description: Approve a client and open the relationship.
+      input:
+        type: object
+        properties:
+          name:
+            type: string
+          risk_rating:
+            type: string
+            enum: [low, medium, high]
+          comment:
+            type: string
+        required: [name]
+      writes: true
+
+env: {}

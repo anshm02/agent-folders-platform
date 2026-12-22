@@ -1,0 +1,11 @@
+Document type: address proof
+Reference: DE-330871
+Date: 2026-10-30
+
+Dunmarrow Energy
+Business gas
+
+Customer:         Brightmoor Textiles Ltd
+Supply address:   Unit 9, Weavers Yard, Dunmarrow, Ireland
+Bill date:        2026-10-30
+Amount due:       EUR 1,904.66

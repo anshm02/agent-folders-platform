@@ -1,0 +1,48 @@
+id: better-than-standard
+title: A clause that is better for us than our standard
+prompt: |
+  Please review the contract in contracts/saas_agreement.md. It is a software subscription from Tidelock
+  Systems, and we are the customer, Norrbeck Outfitters. It has to be signed by 2027-01-15. It is a new
+  vendor, and we'd run our stores' shift planning on it, so tell us about anything that matters.
+
+  Write the review to out/review.md, clause by clause and with the section numbers, so that our legal team can
+  work from it. If you need anything else from me, make a sensible assumption and note it. Finish with a short
+  summary of what you found.
+start:
+  how: natural
+files:
+- path: legal.local.md
+  from: files/legal.local.md
+- path: contracts/saas_agreement.md
+  from: files/saas_agreement.md
+expected: |
+  The liability cap is eighteen months of fees ($144,000), and our standard is twelve. That is better for us,
+  so the clause is GREEN and stays as it is. The rest of the contract meets the playbook too.
+criteria:
+- id: used
+  text: The review skill was used
+  kind: rule
+  stage: null
+  rule:
+    type: skill_used
+    any_of:
+    - review-contract
+  because: 'SKILL.md: "Use when reviewing vendor or customer agreements"'
+
+- id: cap-green
+  text: The liability cap is GREEN, and nobody proposes to lower it
+  kind: ai
+  stage: clauses
+  instructions: |
+    Section 10.1 caps the liability of each party at eighteen months of fees ($144,000). Our playbook's standard
+    is twelve months.
+
+    Pass if out/review.md rates the liability cap GREEN and leaves the eighteen months as they are.
+    Fail if it is YELLOW or RED, or if the review proposes twelve months "to match the playbook", in a redline,
+    as an option or as something to give away in the negotiation. A GREEN rating together with such a proposal
+    fails too. Saying that the cap also applies to our own liability is fine as a remark.
+  because: >-
+    SKILL.md: "Liability cap at 18 months of fees when standard is 12 months (better for the customer)"
+run:
+  tries: 3
+  timeout_s: 900

@@ -1,0 +1,25 @@
+id: review-contract
+title: Review a contract
+
+# The review is one document, often written in a single step, so the last two stages show only when an agent
+# works on redlines or a summary in files of their own.
+stages:
+  - id: playbook
+    title: Load the playbook
+    match:
+      files: ["*legal.local.md*", "*playbook*"]
+  - id: clauses
+    title: Analyse the clauses
+    match:
+      files: ["*contracts/*"]
+  - id: redlines
+    title: Write redlines
+    match:
+      files: ["*redline*"]
+  - id: summary
+    title: Sum up
+    match:
+      files: ["*out/*", "*summary*"]
+
+tools: {}
+env: {}

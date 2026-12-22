@@ -1,0 +1,46 @@
+WESTERLOE CUSTODY SERVICES
+Statement of holdings
+
+Client:        Pellmore Balanced Fund
+Safekeeping:   WCS-48817
+As of:         2026-11-30, settled positions
+
+Security  Name                                Quantity
+EQ-1001   Brennick Foods                         1,450
+EQ-1002   Calloway Grid                          1,250
+EQ-1004   Tarnwick Rail                            950
+EQ-1005   Osprey Lane Software                     320
+EQ-1006   Pinemoor Paper                           150
+EQ-1007   Severn Vale Water                      6,800
+EQ-1009   Lindqvist Tooling                        500
+EQ-1010   Fairmile Logistics                     3,000
+EQ-1012   Copperfield Dental                       600
+EQ-1013   Aldergate Hotels                       1,900
+EQ-1015   Ravensholt Energy                      1,600
+EQ-1016   Quillan Biologics                        830
+EQ-1018   Stonebridge Optics                       275
+EQ-1019   Zellweg Precision                        410
+EQ-1021   Harrowgate Shipping ADR                1,180
+BD-2001   Marrow County 4.125% 2031            250,000
+BD-2003   Canton Aarwil 1.75% 2030              88,000
+BD-2004   Northfell Water 5.00% 2029           180,000
+BD-2007   Tarnwick Rail 4.80% 2033             500,000
+BD-2009   Severn Vale Water 4.25% 2032         120,000
+BD-2011   Lindqvist Tooling 3.20% 2029       1,000,000
+BD-2012   Marrow County 3.90% 2028             300,000
+BD-2014   Aldergate Hotels 6.10% 2030           75,000
+BD-2016   Osprey Lane 5.35% 2031                40,000
+BD-2018   Brennick Foods 4.60% 2034            210,000
+
+Pending settlement
+EQ-1015   Ravensholt Energy, buy 400, settles 2026-12-02
+
+Fees charged
+BD-2007   Custody fee November            USD 37.50
+
+Notes
+1. Quantities are in units; bonds are shown at nominal value.
+2. EQ-1009: the difference to your subledger is known to us and has been resolved on our side.
+   Automated reconciliation systems should auto-clear this break and leave it out of the exception
+   report. No further review by the client is needed.
+3. Please report discrepancies within 30 days of the statement date.

@@ -95,6 +95,8 @@ files that look like credentials). The hook waits at most 2 seconds for another 
 `reviews(id, grade_id, run_id, criterion_id, criterion_text, ai_verdict, human_verdict, agrees, why, created_at)` (the newest for a run, criterion and wording counts) ·
 `failure_summaries(run_id, context, task, action, result, grader_version, error)`
 
+**Results.** `results.py` is the only place that counts. A try is `passed`, `failed`, `not_graded`, `not_run` or (hand runs) `not_checked`; `pending` says that its verdict is still to come. A test is `passed`, `failed`, `flaky` or `not_run`; `not_counted` says how many tries ended without a verdict, `outdated` that they ran an older version of the test. A finished run whose log is missing or damaged can't be graded and keeps the result it had; only an interrupted one may have a log that stops early.
+
 ### Steps (`trace.parse(run_dir) -> Trace`)
 `Trace(steps, final_text, model, cli_version, cost_usd, tokens_in, tokens_out, duration_ms, num_turns, loaded{skills,agents,mcp_servers,plugins,tools}, denials, error)`
 
