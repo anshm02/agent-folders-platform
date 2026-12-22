@@ -13,13 +13,17 @@ test_web_start.py.
   ids and sources of its criteria) stays as it is, and so does a file that nobody changed, to the byte.
 - A refused save shows the version that somebody else saved. Saving once more then replaces it, now knowingly; the
   other version stays in the history.
-- A draft that was approved meanwhile isn't deleted by an old page.
+- A draft that was approved or edited meanwhile isn't deleted by an old page.
+- An old page is about the test that it showed. A new test with the same address, and even with the same number in the
+  database, is another one.
+- "Approve all and run" on an old page may run the version that it named or refuse; both are fine.
+- A test that was deleted while somebody edited it isn't written again. The form comes back with the reason.
 """
 
 import json
 
 import pytest
-from form_kit import Form, dies_after, job_states, opened, sent_together, settled, snapshot
+from form_kit import Form, dies_after, job_states, opened, sent_together, settled, snapshot, told
 from grading_kit import CAUSE, LIMITED, OUT_OF_ORDER, USED, WROTE_REPORT, passed
 from sample_folder import MODEL
 from test_drafting import draft, drafts
@@ -375,6 +379,60 @@ def test_a_mistake_does_not_hide_that_the_test_was_changed_meanwhile(site):
     assert stored(site)["doc"]["title"] == "Their title"
 
 
+OTHER_STATEMENT = b"date,amount\n2026-12-05,88.41\n"
+
+
+@pytest.mark.parametrize("part, shown", [
+    ("files", ["inputs/december.csv", "88.41"]), ("tools", ["balances", "7319.55"]), ("rule", ["other-report.md"]),
+    ("instructions", ["Only the second day counts."]), ("run", [words(r"\b7\b"), words(r"\b1[,.]?234\b")]),
+])  # fmt: skip
+def test_a_conflict_shows_every_part_that_the_other_person_changed(site, part, shown):
+    """Saving once more replaces it, so nobody may have to guess what is lost."""
+    site.lab.case("november", [USED, WROTE_REPORT, CAUSE], run={"tries": 3, "timeout_s": 600})
+    mine = edit_form(site).fill(title="My title")
+    december = cases.add_file(site.store, "december.csv", OTHER_STATEMENT)
+    other_rule = {"type": "file_exists", "path": "other-report.md"}
+    change = {
+        "files": {"files": [{"path": "inputs/december.csv", **december}]},
+        "tools": {"tools": {"internal-gl": {"tables": {"balances": [{"account": "1000", "amount": 7319.55}]}}}},
+        "rule": {"criteria": [USED, {**WROTE_REPORT, "rule": other_rule}, CAUSE]},
+        "instructions": {"criteria": [USED, WROTE_REPORT, {**CAUSE, "instructions": "Only the second day counts."}]},
+        "run": {"run": {"tries": 7, "timeout_s": 1234}},
+    }[part]  # fmt: skip
+    edited(site, **change)
+
+    says(mine.refused().page.hook("newer"), *shown)
+
+
+def test_a_change_after_going_back_is_not_dropped(site):
+    """The browser's Back brings the form as it was filled in, with its key."""
+    site.lab.case("november")
+    form = edit_form(site).fill(title="First title")
+    form.submit()
+
+    again = form.fill(title="Second title").sent_before()
+
+    assert stored(site)["doc"]["title"] == "First title"
+    if again.send().status_code != 303:  # the version that was saved before may be shown first
+        again = again.refused()
+        says(again.page.hook("newer"), "First title")
+        again.submit()
+    assert [doc["title"] for doc in versions_of(site)] == ["Reconcile November", "First title", "Second title"]
+
+
+@pytest.mark.parametrize("is_retired", [False, True], ids=["deleted", "retired"])
+def test_what_was_typed_outlives_the_deletion_of_the_test(site, is_retired):
+    case_id = site.lab.sample.add_case("november", approved=is_retired)
+    form = edit_form(site)
+    before = form.page
+    form.fill(title="My title", expected="Typed with care.")
+    if is_retired:
+        site.batch({case_id: [passed()]})
+    cases.delete(site.store, case_id)
+
+    told(form.refused().page, before)
+
+
 def test_of_edits_at_the_same_moment_one_is_saved(site):
     site.lab.case("november")
     forms = [edit_form(site).fill(title=f"Title {number}") for number in range(5)]
@@ -420,6 +478,18 @@ def test_a_double_click_writes_one_test(site):
     form = new_form(site).fill(title="Once", prompt="Do it.", expected="Done.")
     sent_together([form] * 3)
     assert len(cases.list_cases(site.store, "gl-reconciler")) == 1
+
+
+def test_a_change_after_going_back_is_another_test(site):
+    form = new_form(site).fill(title="The first", prompt="Do it.", expected="Done.")
+    form.submit()
+
+    again = form.fill(title="The second", expected="Done twice.").sent_before()
+
+    assert len(cases.list_cases(site.store, "gl-reconciler")) == 1
+    again.submit()
+    titles = [case["doc"]["title"] for case in cases.list_cases(site.store, "gl-reconciler")]
+    assert sorted(titles) == ["The first", "The second"]
 
 
 def test_an_unfinished_test_is_not_stored(site):
@@ -696,6 +766,87 @@ def test_an_old_page_does_not_delete_an_approved_test(three_drafts):
     says(form.outcome(), "approved")
 
     assert statuses(site)["fees"] == "approved"
+
+
+def test_an_old_page_does_not_delete_a_draft_that_was_edited(three_drafts):
+    site = three_drafts
+    form = form_of(site, "The fees case", "delete-draft")
+    edited(site, "fees", prompt="Work that nobody wants to lose")
+
+    told(form.outcome(), form.page)
+
+    assert stored(site, "fees")["doc"]["prompt"] == "Work that nobody wants to lose"
+
+
+OLD_FORMS = {
+    "approve": lambda site: form_of(site, "The fees case", "approve"),
+    "approve-all": lambda site: Form(site, site.get(DRAFTS), "approve-all"),
+    "approve-and-run": lambda site: Form(site, site.get(DRAFTS), "approve-and-run").fill(models=[MODEL], tries=1),
+    "delete-draft": lambda site: form_of(site, "The fees case", "delete-draft"),
+    "test-form": lambda site: edit_form(site, "fees"),
+}
+
+
+def tests_and_runs(site):
+    return {table: rows for table, rows in snapshot(site.store).items()
+            if table in ("cases", "case_versions", "batches", "runs")}  # fmt: skip
+
+
+@pytest.mark.parametrize("has_same_id", [True, False], ids=["the same id", "another id"])
+@pytest.mark.parametrize("hook", OLD_FORMS)
+def test_an_old_page_does_nothing_to_another_test_of_the_same_name(site, hook, has_same_id):
+    """SQLite gives the id of the last row again after it was deleted."""
+    fees = site.lab.sample.add_case("fees", approved=False, title="The fees case")
+    if not has_same_id:
+        site.lab.case("later", title="Written after it")
+    form = OLD_FORMS[hook](site)
+    before = form.page
+    cases.delete_draft(site.store, fees)
+    new = site.lab.sample.add_case("fees", approved=False, title="Other fees", prompt="Nobody has read this.")
+    assert (new == fees) == has_same_id and stored(site, "fees")["version"] == 1
+    was = tests_and_runs(site)
+
+    if hook == "test-form":
+        page = form.fill(title="My title", expected="Typed with care.").refused().page
+    else:
+        page = form.outcome()
+
+    assert tests_and_runs(site) == was
+    told(page, before)
+
+
+@pytest.mark.parametrize("hook", ["approve", "approve-all", "approve-and-run"])
+def test_an_old_page_does_not_bring_a_deleted_test_back(site, hook):
+    """It was approved, has run and was then deleted. Its runs keep it as retired."""
+    fees = site.lab.sample.add_case("fees", approved=False, title="The fees case")
+    form = OLD_FORMS[hook](site)
+    cases.approve(site.store, fees, "Ansh", 1)
+    site.batch({fees: [passed()]})
+    cases.delete(site.store, fees)
+    was = tests_and_runs(site)
+    assert statuses(site) == {"fees": "retired"}
+
+    page = form.outcome()
+
+    assert tests_and_runs(site) == was
+    told(page, form.page)
+
+
+def test_approve_all_and_run_never_runs_another_version_than_it_said(three_drafts):
+    site = three_drafts
+    form = OLD_FORMS["approve-and-run"](site)
+    says(form, words(r"\bv1\b"))
+    before = statuses(site)
+    site.edit_folder({"assets/policy.txt": "Tolerance: 0.75\n"})
+
+    page = form.outcome()
+
+    ran = site.store.all("SELECT DISTINCT v.number FROM runs r JOIN folder_versions v ON v.id = r.version_id")
+    if ran:
+        assert [row["number"] for row in ran] == [1], "it ran a version that the page didn't name"
+    else:
+        told(page, form.page)
+        assert statuses(site) == before
 
 
 def test_without_drafts_the_page_says_so(site):

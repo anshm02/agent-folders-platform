@@ -253,6 +253,29 @@ def test_two_processes_start_one_batch(site, two_tests):
     assert len(batches(site)) == 1
 
 
+def test_only_what_failed_starts_once_too(site, two_tests):
+    """After the first click nothing counts as failed any more, because it runs again."""
+    site.batch({two_tests["fees"]: [failed()], two_tests["freight"]: [passed()]})
+    form = run_form(site).fill(tests="failed", models=[MODEL], tries=1)
+
+    places = [form.landing(response) for response in [form.send(), form.send(), *sent_together([form] * 3)]]
+
+    assert len(set(places)) == 1
+    assert queued(site) == [(1, "fees", MODEL, 1)] and len(batches(site)) == 2
+
+
+def test_other_choices_in_a_form_that_was_sent_are_not_dropped(site, two_tests):
+    """The browser's Back, another choice, and the same button."""
+    form = run_form(site).fill(tests="one", test="fees", models=[MODEL], tries=1)
+    form.submit()
+
+    again = form.fill(test="freight", models=[OPUS]).sent_before()
+
+    assert queued(site) == [(1, "fees", MODEL, 1)]
+    again.submit()
+    assert queued(site) == [(1, "fees", MODEL, 1), (1, "freight", OPUS, 1)]
+
+
 def test_a_form_that_is_opened_again_starts_another_batch(site, two_tests):
     for _ in range(2):
         run_form(site).fill(tests="one", test="fees", models=[MODEL], tries=1).submit()
@@ -366,6 +389,7 @@ def test_an_estimate_of_nothing_says_what_is_missing(site, two_tests):
 def test_cancel_stops_this_batch_only(site, two_tests):
     first = site.batch({two_tests["fees"]: [RUNNING, QUEUED, QUEUED]})
     second = site.batch({two_tests["freight"]: [QUEUED]}, model=OPUS)
+    [*_, before] = batches(site)
     section = site.get(TESTS).entry("progress", "of 3")
 
     page = Form(site, _page_of(section), "cancel", inside=section).submit()
@@ -373,7 +397,7 @@ def test_cancel_stops_this_batch_only(site, two_tests):
     assert page.address.partition("?")[0].endswith(TESTS)
     says(page.entry("progress", "of 3"), "cancel")
     status = {batch["id"]: batch["status"] for batch in batches(site)}
-    assert (status[first], status[second]) == ("cancelled", "queued")
+    assert (status[first], status[second]) == ("cancelled", before["status"])
     assert [run["status"] for run in site.lab.runs(first)] == ["running", "infra_error", "infra_error"]
     assert queued(site) == [(1, "freight", OPUS, 1)]
 
@@ -382,6 +406,25 @@ def _page_of(element):
     while element.parent:
         element = element.parent
     return element
+
+
+def test_cancelling_at_once_brings_the_earlier_results_back(site):
+    """Decision 68. On every page, and they can be graded again."""
+    case_id = site.lab.case("fees", title="The fees case")
+    site.batch({case_id: [failed()] * 3})
+    site.edit_folder({"assets/policy.txt": "Tolerance: 0.75\n"})
+    site.batch({case_id: [passed()] * 3})
+    site.batch({case_id: [QUEUED] * 3})
+
+    Form(site, site.get(TESTS), "cancel").submit()
+
+    for address in (TESTS, "/", FOLDER):
+        says(site.get(address), "1 of 1 passed")
+    says(site.get(f"{FOLDER}/history").entry("version", "v2"), "1 of 1 passed")
+    says(site.get(f"{FOLDER}/compare?base=1&new=2&model={MODEL}").hook("fixed"), "The fees case")
+    page = site.get(f"{TESTS}/fees?model={MODEL}&version=2&try=1")
+    says(page, "Passed all 3 tries")
+    assert page.hooks("regrade-form")
 
 
 def test_a_batch_that_waits_for_a_limit_can_be_cancelled(site, two_tests):

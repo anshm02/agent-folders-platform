@@ -20,7 +20,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
 
 from fake_programs import FAKE_CLAUDE
-from web_kit import HOME, Page
+from web_kit import HOME, Page, says, words
 
 import evalcore
 
@@ -248,6 +248,13 @@ class Form:
         again.has_all_of(self)
         return again
 
+    def sent_before(self):
+        """The form again, because it was already sent with something else in it: the browser's Back, a change, and
+        the same button. Sending what comes back does it."""
+        again = self.refused()
+        says(again.page, words(r"already (been )?sent|sent (already|before|once)"), "again")
+        return again
+
     def refused_or_forged(self, name):
         """What the page says beside this field, if its value could have been typed. A select doesn't offer it."""
         if self.controls(name)[0].tag != "select":
@@ -281,6 +288,18 @@ def opened(site, address, link, hook):
     """Follow the link with this hook, and take the form on the page that it leads to."""
     page = site.get(address)
     return Form(site, site.get(urljoin(page.address, page.hook(link).attrs["href"])), hook)
+
+
+# What tells that something isn't any more as it was on the page.
+MEANWHILE = words(
+    r"\bmeanwhile\b|\bchanged\b|\bnewer\b|\bno longer\b|\banother (test|draft)\b|\bnot the (same )?(test|draft)\b"
+    r"|\b(was|been|is) (edited|deleted|replaced|retired)\b"
+)
+
+
+def told(page, before):
+    """The page says that something has changed, in words that the page `before` didn't have."""
+    says("\n".join(line for line in page.lines if line not in before.lines), MEANWHILE)
 
 
 def sent_together(forms, button=None):

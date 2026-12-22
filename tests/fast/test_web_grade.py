@@ -31,7 +31,7 @@ from grading_kit import (
 )
 from grading_kit import says as answers
 from run_dirs import answering, call, skill
-from sample_folder import MODEL
+from sample_folder import MODEL, wait_for
 from test_drafting import checks
 from web_kit import FOLDER, OPUS, says, says_not, story, words
 
@@ -155,6 +155,19 @@ def test_a_double_click_is_one_review(site):
     for response in sent_together([form] * 3):
         form.landing(response)
     assert len(said_by_people(site)) == 1
+
+
+def test_a_change_after_going_back_is_another_review(site):
+    story(site)
+    form = review_form(site, test_page()).fill(verdict="passed", why="First thought")
+    form.submit()
+
+    again = form.fill(verdict="failed", why="Second thought").sent_before()
+
+    assert [row["why"] for row in said_by_people(site)] == ["First thought"]
+    page = again.submit()
+    assert verdict(page) == "Failed"
+    says(page, "Second thought")
 
 
 def test_without_a_grade_there_is_nothing_to_correct(site):
@@ -514,6 +527,22 @@ def test_grading_again_twice_at_once_happens_once(site, ai, second_grader):
         form.landing(response)
     settled(site, test_page())
     assert len(ai.calls) == 2, "one for each try"
+
+
+@pytest.mark.parametrize("first, second", [("/grader", test_page()), (test_page(), "/grader")],
+                         ids=["Grader page first", "test's page first"])  # fmt: skip
+def test_a_try_is_not_graded_twice_at_once_from_two_pages(site, ai, second_grader, first, second):
+    gradable(site, "november", 1)
+    ai.answers(answers("cause", "passed", sleep_s=1))
+    forms = [Form(site, site.get(address), "regrade-form") for address in (first, second)]
+
+    forms[0].submit()
+    wait_for(lambda: ai.calls, "the grader is asked")
+    forms[1].outcome()
+
+    for address in (first, second):
+        settled(site, address)
+    assert len(ai.calls) == 1
 
 
 def test_a_limit_leaves_the_old_grades(site, ai, second_grader):
