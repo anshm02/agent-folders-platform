@@ -16,7 +16,8 @@ fix beyond SLICES.md:
 - The `expected` of `checks_for_run` doesn't hold the run's own answer. The grader reads it as the expected result, so
   every run would agree with itself.
 - What `checks_for_run` makes has the source `run_checks`. It is for one session and can never be approved, so it may
-  come from the person's real data. For `case_from_run` the model never sees what a real connector answered.
+  come from the person's real data. For `case_from_run` the model sees which tools a session used and what for, but of
+  the answers only those of fake tools: a real one can come back through any other tool, such as Read or Bash.
 - Checks that can't be used are named in `expected`: "Left out, because they couldn't be used: ...".
 - A session has no whole workspace and no budget, so `checks_for_run` refuses `command`, `sql`, `file_unchanged` and
   `limits`: they "can't be checked on a session".
@@ -681,6 +682,9 @@ def hand_run(lab, talk, *, final=FINAL, log=None):
     if final:
         session.say(final)
     write_rows(folder / "raw.jsonl", session.rows)
+    for id, (about, rows) in session.agents.items():
+        write(folder / "subagents" / f"agent-{id}.meta.json", json.dumps(about))
+        write_rows(folder / "subagents" / f"agent-{id}.jsonl", rows)
     if log is not None:
         write_rows(folder / "tool_calls.jsonl", log)
     (folder / "meta.json").write_text(json.dumps({"session_id": session.id, "cwd": str(project), "folders": []}))
@@ -815,17 +819,23 @@ def test_real_data_is_not_copied_from_a_hand_run(drafting, lab, ai):
 
 
 def asked_the_real_ledger(session):
-    """Also through a subagent. The answers hold what nobody typed."""
+    """A big answer is saved to a file and read from there, so real data comes back through other tools as well."""
     used_the_skill(session)
-    session.call("mcp__internal-gl__get_balances", output='{"results": [{"holder": "REAL-7781"}]}', account="1000")
-    session.agent("gl:reviewer", lambda sub: sub.call("mcp__crm__get_client", output="REAL-9902 lives in Basel"))
+    session.call("mcp__internal-gl__get_balances", output='{"results": [{"holder": "REAL-1"}]}', account="1000")
+    session.call("Read", output="1  holder: REAL-2", file_path="/saved/balances.txt")
+    session.call("Bash", output="REAL-3", command="jq .holder /saved/balances.txt")
+    session.call("ReadMcpResourceTool", output="holder: REAL-4", server="internal-gl", uri="ledger://holders")
+
+    def inside(sub):
+        sub.call("mcp__crm__get_client", output="REAL-5 lives in Basel")
+        sub.call("Read", output="1  client: REAL-6", file_path="/saved/client.txt")
+
+    session.agent("gl:reviewer", inside)
 
 
 @pytest.mark.parametrize("function", ["case_from_run", "checks_for_run"])
 def test_only_checks_for_one_session_are_drafted_from_real_data(drafting, lab, ai, function):
     run = hand_run(lab, asked_the_real_ledger)
-    session = [json.loads(line) for line in (lab.store.path("runs", run) / "raw.jsonl").read_text().splitlines()]
-    assert "REAL-7781" in json.dumps(session)
     ai.answers(checks({**CAUSE, "stage": "nowhere"}, times=1), checks(CAUSE))
 
     if function == "case_from_run":
@@ -835,16 +845,28 @@ def test_only_checks_for_one_session_are_drafted_from_real_data(drafting, lab, a
 
     assert len(ai.calls) == 2
     for asked in ai.calls:
+        everything = [f"REAL-{number}" for number in range(1, 7)]
+        assert sorted(set(re.findall(r"REAL-\d", asked["prompt"]))) == (
+            everything if function == "checks_for_run" else []
+        )
         [shown] = re.findall(r"<run>.*</run>", asked["prompt"], re.DOTALL)
-        assert "mcp__internal-gl__get_balances" in shown, "that the agent asked is no secret"
-        assert ("REAL-7781" in asked["prompt"]) == (function == "checks_for_run")
+        for word in (
+            "mcp__internal-gl__get_balances", "/saved/balances.txt", "jq .holder", "ReadMcpResourceTool",
+            "ledger://holders", "mcp__crm__get_client", "/saved/client.txt",
+        ):  # fmt: skip
+            assert word in shown, "what the agent asked for is no secret"
     assert "REAL-" not in json.dumps(case["doc"])
+    if function == "case_from_run":
+        expected = case["doc"]["expected"]
+        assert "mcp__internal-gl__get_balances" in expected and "mcp__crm__get_client" in expected
+        assert "Bash" not in expected and "ReadMcpResourceTool" not in expected, "nobody has to make up those answers"
 
 
 def test_what_fake_tools_answered_is_shown(drafting, lab, ai):
     def talk(session):
         used_the_skill(session)
         session.call("mcp__internal-gl__get_balances", output="The balance is 4321.17", account="1000")
+        session.call("Read", output="The person's own file", file_path="notes.txt")
 
     ai.answers(checks(CAUSE))
 
@@ -852,6 +874,7 @@ def test_what_fake_tools_answered_is_shown(drafting, lab, ai):
     drafting.case_from_run(lab.store, hand_run(lab, talk, log=log), with_checks=True)
 
     assert "The balance is 4321.17" in ai.calls[0]["prompt"]
+    assert "The person's own file" not in ai.calls[0]["prompt"]
 
 
 def test_a_draft_from_a_run_is_approved_only_after_somebody_checked_it(drafting, lab, ai):
