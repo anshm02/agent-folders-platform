@@ -90,10 +90,10 @@ files that look like credentials). The hook waits at most 2 seconds for another 
 `cases(id, folder_id, slug, status, source, source_ref, current_version, approved_by, approved_at)` ·
 `case_versions(case_id, version, doc_json, hash, created_at)` ·
 `batches(id, folder_id, version_id, models_json, tries, selection, status, created_at, finished_at, error)` ·
-`runs(id, batch_id, folder_id, version_id, case_id, case_version, model, try_no, kind[test|hand], status[queued|running|done|error|infra_error], started_at, duration_ms, cost_usd, tokens_in, tokens_out, cli_version, final_text, error, session_id, title)` ·
-`grades(id, run_id, criterion_id, kind, verdict[passed|failed], reason, evidence_json, stage, grader_version, created_at, is_current)` ·
-`reviews(id, grade_id, run_id, criterion_id, ai_verdict, human_verdict, agrees, why, created_at)` ·
-`failure_summaries(run_id, context, task, action, result, grader_version)`
+`runs(id, batch_id, folder_id, version_id, case_id, case_version, model, try_no, kind[test|hand], status[queued|running|done|error|infra_error], started_at, duration_ms, cost_usd, tokens_in, tokens_out, cli_version, final_text, error, session_id, title, checked_case_id, checked_case_version, revision)` (the last three for hand runs) ·
+`grades(id, run_id, criterion_id, kind, verdict[passed|failed], reason, evidence_json, stage, grader_version, fingerprint, grader_model, findings, left_out, cost_usd, duration_ms, created_at, is_current)` ·
+`reviews(id, grade_id, run_id, criterion_id, criterion_text, ai_verdict, human_verdict, agrees, why, created_at)` (the newest for a run, criterion and wording counts) ·
+`failure_summaries(run_id, context, task, action, result, grader_version, error)`
 
 ### Steps (`trace.parse(run_dir) -> Trace`)
 `Trace(steps, final_text, model, cli_version, cost_usd, tokens_in, tokens_out, duration_ms, num_turns, loaded{skills,agents,mcp_servers,plugins,tools}, denials, error)`

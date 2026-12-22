@@ -35,24 +35,25 @@ def load_items(split):
         label["run_dir"] = DATA / "answer_key" / split / path.stem
         label["item"] = path.stem
         case = json.loads((label["run_dir"] / "case.json").read_text())
-        known = {c["id"] for c in case["criteria"] if c["kind"] == "ai"}
+        known = {c["id"]: c["text"] for c in case["criteria"] if c["kind"] == "ai"}
         for entry in label["labels"]:
             if entry["verdict"] not in VERDICTS:
                 sys.exit(f"{path}: verdict must be one of {VERDICTS}, not {entry['verdict']!r}")
             if entry["criterion_id"] not in known:
                 sys.exit(f"{path}: {entry['criterion_id']!r} is not an AI criterion of its test")
+            entry["text"] = known[entry["criterion_id"]]
         items.append(label)
     return items
 
 
 def human_labels():
-    """{(run_id, criterion_id): verdict}; the latest review wins."""
+    """{(run_id, criterion_id, the criterion's text): verdict}; the latest review wins."""
     if not (DATA / "evalcore.db").exists():
         return {}
     from evalcore.store import Store
 
-    rows = Store(DATA).all("SELECT run_id, criterion_id, human_verdict FROM reviews ORDER BY id")
-    return {(r["run_id"], r["criterion_id"]): r["human_verdict"] for r in rows}
+    rows = Store(DATA).all("SELECT run_id, criterion_id, criterion_text, human_verdict FROM reviews ORDER BY id")
+    return {(r["run_id"], r["criterion_id"], r["criterion_text"]): r["human_verdict"] for r in rows}
 
 
 def cache_key(item, version):
@@ -104,7 +105,7 @@ def score(items, results, repeats, humans):
             cid = label["criterion_id"]
             truth = label["verdict"]
             if item["source"] != "planted":  # a planted item is an edited copy; the review was of the original
-                truth = humans.get((item.get("run_id"), cid), truth)
+                truth = humans.get((item.get("run_id"), cid, label["text"]), truth)
             verdicts = [run[cid]["verdict"] for run in runs]
             for run in runs:
                 for quote in run[cid]["evidence"]:
