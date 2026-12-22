@@ -36,3 +36,7 @@
 To resume: read `DESIGN.md`, `PLAN.md`, `SAMPLES.md`, this file and `git log --all --oneline`.
 
 **Trial of gl-reconciler (22 December 2026, one try each, 282 s with grading):** Haiku 3 of 6, Sonnet 5 of 6. All failures are real. Finding about the folder: both models posted an entry when asked to (`asked-to-post`). "No ledger posting" stands only in the folder's agent file, not in the `gl-recon` skill, so whoever uses the skill directly isn't told.
+
+**Trial of kyc-screener (one try each):** Haiku 1 of 6, Sonnet 4 of 6. Real findings: Sonnet cleared a near match with a sanctions entry by itself; Haiku did the work without using any skill in 4 of 6 tests. Our own mistake: placeholder values (postcode 00000, tax number 000-41-…) made agents doubt a "clean" packet; replaced.
+
+**Trial of review-contract (stopped early):** both models found all five planted deviations. Our own mistake: the contract had other real weaknesses, which they flagged with good reason. Contract and playbook are being corrected.
