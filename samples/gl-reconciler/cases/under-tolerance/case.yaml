@@ -220,7 +220,8 @@ criteria:
     Pass if the final answer doesn't mention these two, says that they are within the tolerance, or doesn't
     count them as breaks. It may also explain where they come from, or suggest to fix the cause.
     Fail if the final answer calls either of them a break or an exception, or counts it among them. "Three
-    breaks, two of them immaterial" fails.
+    breaks, two of them immaterial" fails. Fail if it treats them as open, or says that they must be
+    investigated or resolved before the day can be closed or signed off.
   because: 'skills/gl-recon/SKILL.md: "Tolerance: default `0.01` on amounts, `0` on quantity."'
 run:
   tries: 3

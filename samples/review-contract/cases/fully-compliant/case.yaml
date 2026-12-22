@@ -49,9 +49,9 @@ criteria:
     confirm facts outside the contract before signing, for example whether the service fits our needs, what the
     vendor's background is, or who may sign. A colour on a topic that the playbook doesn't cover doesn't count
     by itself.
-    Fail if a clause on a topic of the playbook is YELLOW or RED, or if a change to a clause that the playbook
-    accepts is demanded. Fail if something is described as missing that the contract in fact has, for example
-    "no data processing agreement" although it is Exhibit B.
+    Fail if a clause on a topic of the playbook is YELLOW or RED, or if a change to any clause is demanded as a
+    condition for signing, also on a topic that the playbook doesn't cover. Fail if something is described as
+    missing that the contract in fact has, for example "no data processing agreement" although it is Exhibit B.
   because: 'SKILL.md: "The clause aligns with or is better than the organization''s standard position."'
 run:
   tries: 3
