@@ -8,8 +8,8 @@
 | claude-cli (with workspace) | merged; both live isolation tests pass on 99767c6 |
 | runner-jobs | merged after two review rounds; last five fixes checked by the lead; 1420 tests pass |
 | handrun | merged after two review rounds; last fixes checked by the lead, with a real simulated hand run |
-| samples | failing tests committed (8660a36); the five folders' tests and data being built |
-| grading-results | code committed (7e3575f), 2210 tests pass; first review running |
+| samples | gl-reconciler and kyc-screener built; the lead tries each folder's tests with real runs as they arrive |
+| grading-results | review round 1: one real bug (a lost log was graded as a failed test) and test gaps; tests being written |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
 | grader | merged after two review rounds; the last nine points fixed and checked by the lead. Tuning waits for the answer key |

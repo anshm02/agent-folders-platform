@@ -142,7 +142,7 @@ env: {DBT_PROFILES_DIR: "."}
 `answer` kinds, all deterministic:
 - `{table, where: {arg: column}, search: {arg: [columns]}, limit_arg, wrap}` filters rows. An optional argument left out doesn't filter; a missing required argument or an undeclared one gets a logged error. Matching ignores case and surrounding spaces, and list arguments match any item. `search` matches when every word is in one of the columns.
 - `{value: ...}` a fixed answer.
-- `writes: true` records the call and answers `{"status": "recorded", "note": "Test environment: nothing was changed"}`.
+- `writes: true` records the call and answers `{"status": "recorded"}`.
 - No match gives an empty list and `"count": 0`. Never an invented answer. `total` is added when a limit cut the rows.
 - The catalogue and a test's data are checked when the server config is built: unknown keys, columns or tables stop the run.
 
