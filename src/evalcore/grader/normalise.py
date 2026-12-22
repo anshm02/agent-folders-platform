@@ -13,7 +13,8 @@ from evalcore.matching import PLAIN
 
 CELL = "\t"  # between two cells of a table row; an empty cell leaves two in a row
 LINE = "\v"  # a line break that isn't just a wrapped sentence: nothing may be left out across it
-ROW = "\n"  # between table rows, list items and paragraphs: a quote must copy this line break
+ROW = "\n"  # between table rows and list items: a quote must copy this line break
+PARAGRAPH = "\n\n"  # an empty line; for a quote it is the same as ROW
 
 LINE_BREAK = re.compile(r"\r\n?|[\v\f\x1c-\x1e\x85\u2028\u2029]")
 EMPHASIS = re.compile(r"(?<![\w*])[*_]++(?=\S)|(?<=[^\s*_])[*_]++(?!\w)|`")
@@ -47,7 +48,9 @@ def uniform(text: str, only_rows: bool = False) -> str:
             continue
         row = only_rows or TABLE_ROW.search(line) is not None
         if parts:
-            if blank or (row and row_before) or ITEM.match(line):
+            if blank and not only_rows:
+                parts.append(PARAGRAPH)
+            elif blank or (row and row_before) or ITEM.match(line):
                 parts.append(ROW)
             else:
                 parts.append(" " if CONTINUATION.match(line) else LINE)

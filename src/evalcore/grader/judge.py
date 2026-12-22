@@ -95,7 +95,9 @@ def rejected_quotes(answer: dict, evidence: list[Evidence]) -> str | None:
     """The quotes to repair as text, or None if the answer can stand."""
     unproven = answer["verdict"] == PASSED and not any(item.is_proof for item in evidence)
     rejected = [item.quote for item in evidence if unproven or not item.verified]
-    return "\n\n".join(rejected) or "No quote." if unproven or rejected else None
+    if not unproven and not rejected:
+        return None
+    return "\n\n".join(rejected) or "No quote."
 
 
 def ask_for_verdict(prompt: str, criterion_id: str, version: Version) -> tuple[dict, float]:

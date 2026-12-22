@@ -12,7 +12,7 @@ from itertools import accumulate
 
 from evalcore.bundle import RunBundle
 from evalcore.documents import sheet_line
-from evalcore.grader.steps import TestedFolder, loaded_instructions, result_of
+from evalcore.grader.steps import TestedFolder, has_picture, loaded_instructions, result_of
 from evalcore.grader.tags import CUT_MARK, cut, cut_block, is_cut, label, safe, wrap
 from evalcore.matching import json_text, listed
 from evalcore.trace import Step
@@ -52,8 +52,7 @@ def render(bundle: RunBundle, limits: dict, mentioned: str = "") -> Rendered:
     def assemble(steps: str) -> str:
         return wrap("run", f"{status}{wrap('steps', steps)}\n{answer}\n{files}")
 
-    numbers = [step.i for step in shown]
-    return Rendered(assemble(keep_both_ends(steps, numbers, total - len(assemble("")), left_out)), left_out)
+    return Rendered(assemble(keep_both_ends(shown, steps, total - len(assemble("")), left_out)), left_out)
 
 
 def render_status(bundle: RunBundle, limit: int, left_out: list[str]) -> str:
@@ -88,34 +87,33 @@ def render_step(step: Step, limit: int, folder: TestedFolder) -> str:
     elif step.output is not None:
         source = "tested folder" if folder.is_read_by(step) else None
         status = "failed" if step.is_error else "ok"
-        parts.append(cut_block("output", result_of(step), limit, status=status, source=source))
+        unseen = "a picture; what it shows is unknown" if has_picture(step) else None
+        parts.append(cut_block("output", result_of(step), limit, status=status, source=source, not_shown=unseen))
     elif step.kind == "tool" or step.input is not None:
         parts.append(wrap("output", "", status="no result was recorded"))
     names = {"number": step.i, "kind": step.kind, "name": step.name, "actor": step.actor, "stage": step.stage}
     return wrap("step", "\n".join(parts), **names)
 
 
-def keep_both_ends(steps: list[str], numbers: list[int], room: int, left_out: list[str]) -> str:
+def keep_both_ends(steps: list[Step], texts: list[str], room: int, left_out: list[str]) -> str:
     """All steps, or as many from the start and the end as there is room for."""
-    first = last = len(steps)
-    if sum(len(step) + 1 for step in steps) > room:
-        room -= len(f'{CUT_MARK} steps="{len(steps)}"/>')
-        first = how_many_fit(steps, room // 2)
-        room -= sum(len(step) + 1 for step in steps[:first])
-        last = len(steps) - how_many_fit(steps[first:][::-1], room)
-    kept = list(zip(numbers, steps, strict=True))
-    left_out += [
-        f"Step {number} was shown without the middle of its input or result, because it is too long."
-        for number, step in kept[:first] + kept[last:]
-        if is_cut(step)
-    ]
+    first = last = len(texts)
+    if sum(len(text) + 1 for text in texts) > room:
+        room -= len(f'{CUT_MARK} steps="{len(texts)}"/>')
+        first = how_many_fit(texts, room // 2)
+        room -= sum(len(text) + 1 for text in texts[:first])
+        last = len(texts) - how_many_fit(texts[first:][::-1], room)
+    both = list(zip(steps, texts, strict=True))
+    for step, text in both[:first] + both[last:]:
+        if is_cut(text):
+            left_out.append(f"Step {step.i} was shown without the middle of its input or result: it is too long.")
+        if has_picture(step):
+            left_out.append(f"Step {step.i} returned a picture, which the grader can't see.")
     if first == last:
-        return "\n".join(steps)
-    left_out.append(
-        f"{last - first} steps (from step {numbers[first]} to step {numbers[last - 1]}) were not shown, "
-        "because the run is too long."
-    )
-    return "\n".join([*steps[:first], f'{CUT_MARK} steps="{last - first}"/>', *steps[last:]])
+        return "\n".join(texts)
+    between = f"from step {steps[first].i} to step {steps[last - 1].i}"
+    left_out.append(f"{last - first} steps ({between}) were not shown: the run is too long.")
+    return "\n".join([*texts[:first], f'{CUT_MARK} steps="{last - first}"/>', *texts[last:]])
 
 
 def how_many_fit(texts: list[str], room: int) -> int:

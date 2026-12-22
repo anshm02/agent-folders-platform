@@ -1,7 +1,7 @@
 """Is a quote really in the run, and does it prove something?
 
 A quote may differ from the run in spacing, quote marks, dashes, Markdown emphasis and the spaces of JSON, may join
-neighbouring table cells with " | " or ", ", and may leave out words with "...". Everything else must be the same.
+neighbouring table cells with " | ", ", " or ",", and may leave out words with "...". Everything else must be the same.
 When in doubt a quote is refused, because a false pass is the worst error.
 """
 
@@ -11,17 +11,22 @@ from dataclasses import dataclass
 from evalcore.bundle import RunBundle
 from evalcore.grader.context import context_of
 from evalcore.grader.meaning import MAX_OMISSION, may_end_at, may_leave_out, may_start_at
-from evalcore.grader.normalise import CELL, LINE, ROW, tight, uniform
+from evalcore.grader.normalise import CELL, LINE, PARAGRAPH, ROW, tight, uniform
 from evalcore.grader.passages import MIN_LENGTH, Passage, passages_of, task_passages
+from evalcore.matching import as_number
 
 LETTER_OR_DIGIT = re.compile(r"[^\W_]")
 ELLIPSIS = re.compile(r"[\[(]\.{3}[\])]|\.{3,}|[\[(]…[\])]|…")
 IN_QUOTATION_MARKS = re.compile(r"\s*[\"“„«](.*)[\"”“»]\s*", re.DOTALL)
 SPACING = {  # in a quote: what it may stand for in the run
     " ": f"[ {CELL}{LINE}]",
-    ROW: f"[ {CELL}{LINE}{ROW}]",
+    ROW: f"(?:[ {CELL}{LINE}]|{ROW}{{1,2}})",
     ", ": f"(?:, |,{LINE}|{CELL})",
+    ",": f"(?:,|{CELL})",
 }
+PIECES = re.compile(rf"(, |,(?!\d{{3}}(?!\d))| |{ROW})")  # a comma that groups a number stays as it is
+ONE_WORD = re.compile(r"\W*(?:[\w./:'+$€£¥%-]|,(?=\d{3}(?!\d)))+\W*")
+DATE = re.compile(r"\W*(?:\d\d?\.? [^\W\d]+|[^\W\d]+ \d\d?,?) \d{4}\W*")  # 21 December 2026, December 21, 2026
 
 
 @dataclass
@@ -29,7 +34,7 @@ class Evidence:
     quote: str
     where: str = ""  # empty if the quote isn't in the run
     context: str = ""
-    is_proof: bool = False  # False for a bare short value and for the tested folder's own text
+    is_proof: bool = False  # verified, and enough for a pass on its own
 
     @property
     def verified(self) -> bool:
@@ -66,12 +71,17 @@ def look_up_one(quote: str, passages: list[Passage], task: list[Passage]) -> Evi
         found = next(filter(None, (form.find_in(passage) for form in forms)), None)
         if found:
             text, start, end, is_bare = found
-            is_proof = not is_bare and not passage.is_folder
+            is_proof = passage.can_prove and (passage.is_call or not (is_bare or is_bare_value(quote)))
             if is_proof or not best.verified:
                 best = Evidence(quote, passage.where, context_of(text, start, end), is_proof)
             if is_proof:
                 break
     return best
+
+
+def is_bare_value(quote: str) -> bool:
+    """One word, number or date: without its name, label or row it doesn't say what it is about."""
+    return bool(ONE_WORD.fullmatch(quote) or DATE.fullmatch(quote)) or as_number(quote) is not None
 
 
 class Form:
@@ -107,7 +117,7 @@ def length_of(part: str) -> int:
 
 
 def pattern(part: str) -> re.Pattern:
-    pieces = re.split(f"(, | |{ROW})", part)
+    pieces = PIECES.split(part.replace(PARAGRAPH, ROW))
     return re.compile("".join(SPACING.get(piece) or re.escape(piece) for piece in pieces))
 
 

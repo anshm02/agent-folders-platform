@@ -9,10 +9,16 @@ from evalcore.trace import FILE_INPUTS, SKILL_BODY, Step
 
 NUMBERED_LINE = re.compile(r" *(\d+)[\t→]")  # how the Read tool shows a line
 PATH = re.compile(r"[^\s\"'`=;|&()<>]+")
-# What stands before a path in a command that runs the file instead of reading it.
-STARTS_PROGRAM = re.compile(
-    r"(?:^|[;&|(\n]) *(?:(?:\S*/)?(?:python[\d.]*|bash|sh|zsh|node|uv|run|env|-\w+|\w+=\S*) +)*$"
+RUNS_SCRIPT = re.compile(
+    r"""(?:^|[;&|(\n])\ *+                                                      # where a command starts
+    (?:(?:\w+=\S*|env|time|nice|timeout|-\S+|[\d.]+[smh]?)\ ++)*+              # LANG=C timeout -k 5 60
+    (?:(?:\S*/)?(?:python[\d.]*|uv|bash|sh|zsh|node|ruby|perl)\ ++             # python3, uv run python
+       (?:(?!-c\ |-\ )[^\s;&|<>]++\ ++)*?)?                                     # its options, but no code of its own
+    ["']?(?P<script>[^\s;&|<>()"']+\.(?:py|sh|bash|js|mjs|ts|rb|pl))(?![\w.])  # scripts/check.py
+    """,
+    re.VERBOSE,
 )
+PICTURE = re.compile(r"^\[(?:image|document)(?:: [^\]\n]*)?\]$", re.MULTILINE)  # how the trace shows one
 
 
 def loaded_instructions(step: Step) -> bool:
@@ -36,6 +42,10 @@ def result_of(step: Step) -> str:
     return "\n".join(lines)
 
 
+def has_picture(step: Step) -> bool:
+    return PICTURE.search(step.output or "") is not None
+
+
 class TestedFolder:
     """Knows where the folder under test was during the run."""
 
@@ -47,19 +57,14 @@ class TestedFolder:
             self.roots.add(str(skill.parent if skill.parent.name == "skills" else skill))
 
     def is_read_by(self, step: Step) -> bool:
-        """Running a script of the folder isn't reading: what it prints is the agent's work."""
-        given = {key: value for key, value in (step.input or {}).items() if key in FILE_INPUTS}
-        for key, value in given.items():
-            if not isinstance(value, str):
-                continue
-            if key != "command" and self.holds(value):
-                return True
-            if key == "command" and any(
-                self.holds(path[0]) and not STARTS_PROGRAM.search(value[max(0, path.start() - 200) : path.start()])
-                for path in PATH.finditer(value)
-            ):
-                return True
-        return False
+        """What a script prints is the agent's work, even if the script or its input is in the folder."""
+        given = {
+            key: value for key, value in (step.input or {}).items() if key in FILE_INPUTS and isinstance(value, str)
+        }
+        command = given.pop("command", "")
+        if any(self.holds(path) for path in given.values()):
+            return True
+        return any(self.holds(path[0]) for path in PATH.finditer(command)) and not RUNS_SCRIPT.search(command)
 
     def holds(self, path: str) -> bool:
         if "/" not in path:

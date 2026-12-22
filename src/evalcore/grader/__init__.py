@@ -5,9 +5,10 @@ from evalcore.grader.judge import AIGrade, grade
 from evalcore.grader.quotes import check_quotes
 from evalcore.grader.render import render_run
 from evalcore.grader.summary import summarise_failure
-from evalcore.grader.version_store import GraderError, current, new_version, set_current, versions
+from evalcore.grader.version_store import SHARED_CODE, GraderError, current, new_version, set_current, versions
 
 __all__ = [
+    "SHARED_CODE",
     "AIGrade",
     "GraderError",
     "RateLimited",

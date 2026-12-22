@@ -32,7 +32,8 @@ class Passage:
     compact: str = ""  # only for JSON: the text without the spaces between its parts
     is_table: bool = False
     is_input: bool = False
-    is_folder: bool = False  # text of the tested folder
+    is_call: bool = False  # the name of a tool, which proves that it was called
+    can_prove: bool = True  # False: true to the run, but not enough for a pass on its own
 
     @cached_property
     def values(self) -> dict[str, Place]:
@@ -78,7 +79,7 @@ def add_short(found: dict[str, Place], text: str, start: int, end: int) -> None:
 
 
 def passages_of(bundle: RunBundle) -> list[Passage]:
-    """What the agent produced, then what it did and saw, then the tested folder's own text.
+    """What the agent produced, then what it did and saw, then what can't prove a pass on its own.
 
     The user's words and the skill's instructions prove nothing.
     """
@@ -87,7 +88,7 @@ def passages_of(bundle: RunBundle) -> list[Passage]:
     steps = [step for step in bundle.trace.steps if step.kind != "prompt"]
     for step in sorted(steps, key=lambda step: step.kind != "final"):
         passages += of_step(step, folder.is_read_by(step))
-    return sorted(passages, key=lambda passage: passage.is_folder)
+    return sorted(passages, key=lambda passage: not passage.can_prove)
 
 
 def task_passages(bundle: RunBundle) -> list[Passage]:
@@ -100,8 +101,8 @@ def of_file(bundle: RunBundle, name: str) -> Iterator[Passage]:
     if document is None:
         return
     if document.sheets is not None:
-        for rows in document.sheets:
-            yield of_table(name, rows)
+        for sheet, rows in zip(document.sheet_names, document.sheets, strict=True):
+            yield of_table(f"{name}, sheet {sheet}", rows)
     elif name.lower().endswith((".csv", ".tsv")):
         yield of_table(name, csv_rows(document.text, "\t" if name.lower().endswith(".tsv") else ","))
         yield Passage(name, uniform(document.text, only_rows=True))
@@ -127,15 +128,18 @@ def of_step(step: Step, reads_folder: bool) -> Iterator[Passage]:
         return
     if step.text is not None:
         yield from of_text(f"step {step.i}, message", step.text)
+    worked = step.output is not None and not step.is_error
+    input_of = "" if worked else " of a failed call" if step.is_error else " of a call without a result"
     if step.name:
-        yield Passage(f"step {step.i}, input", uniform(step.name))
+        yield Passage(f"step {step.i}, input{input_of}", uniform(step.name), is_call=True, can_prove=worked)
     # What was written counts as it stands in the final file: a draft may have been replaced.
     if step.input is not None and step.name not in WRITERS:
-        yield from of_text(f"step {step.i}, input", json_text(step.input), is_input=True)
+        where = f"step {step.i}, input{input_of}"
+        yield from of_text(where, json_text(step.input), is_input=True, can_prove=worked)
     if step.output is not None and not loaded_instructions(step):
         where = f"step {step.i}, {'failed result' if step.is_error else 'result'}"
         where += " (the tested folder's own text)" if reads_folder else ""
-        yield from of_text(where, result_of(step), is_folder=reads_folder)
+        yield from of_text(where, result_of(step), can_prove=not reads_folder)
 
 
 def of_text(where: str, text: str, **kind: bool) -> Iterator[Passage]:

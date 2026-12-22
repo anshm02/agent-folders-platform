@@ -12,7 +12,7 @@ from pathlib import Path
 
 PACKAGE = Path(__file__).parents[1]
 SHIPPED = Path(__file__).parent / "versions"
-SHARED_CODE = ("bundle.py", "trace.py", "matching.py", "documents.py")  # what else decides a grade
+SHARED_CODE = ("bundle", "claude_cli", "documents", "matching", "trace")  # the other modules that decide a grade
 PROMPTS = {  # each prompt and the blocks it must have a place for
     "grade_system": (),
     "grade": ("task", "expected_result", "run", "criterion", "instructions"),
@@ -69,7 +69,13 @@ def ids() -> list[str]:
 
 
 def read_files(folder: Path) -> dict[str, bytes]:
-    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+    """By name. Hidden files, such as macOS's .DS_Store, are not part of a version."""
+    paths = {path.relative_to(folder): path for path in folder.rglob("*") if path.is_file()}
+    return {
+        name.as_posix(): path.read_bytes()
+        for name, path in paths.items()
+        if not any(part.startswith(".") for part in name.parts)
+    }
 
 
 def problem_with(files: dict[str, bytes]) -> str | None:
@@ -111,7 +117,7 @@ def digest(files: dict[str, bytes]) -> str:
 # Read once, at the start: that is the code this process runs, even if a file is edited later.
 CODE = {
     path.relative_to(PACKAGE).as_posix(): path.read_bytes()
-    for path in (*(PACKAGE / "grader").glob("*.py"), *(PACKAGE / name for name in SHARED_CODE))
+    for path in (*(PACKAGE / "grader").glob("*.py"), *(PACKAGE / f"{name}.py" for name in SHARED_CODE))
 }
 
 
