@@ -65,6 +65,12 @@ def probed(runner, sample):
     return Tries(runner, sample, claude_bin=str(sample.probe))
 
 
+@pytest.fixture(scope="session")
+def stand_in(tmp_path_factory):
+    """A `claude` that runs the shell code in $STAND_IN. One for all tests: macOS scans every new executable."""
+    return executable(tmp_path_factory.mktemp("stand-in") / "claude", '#!/bin/sh\nexec /bin/sh "$STAND_IN"\n')
+
+
 def sha(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -327,6 +333,76 @@ def test_an_agent_that_only_writes_about_logging_in_is_not_affected(attempt, sam
     assert (outcome.status, outcome.login_required) == (status, False)
 
 
+NO_MODEL = (
+    "There's an issue with the selected model (claude-haiku-9-9). It may not exist or you may not have access to it. "
+    "Run --model to pick a different model."
+)
+
+
+def refusal(text, status):
+    """The end of a run that the API refused, as Claude Code 2.1.355 reports it."""
+    return {
+        "type": "result", "subtype": "success", "is_error": True, "api_error_status": status, "result": text,
+        "terminal_reason": "api_error", "total_cost_usd": 0,
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "text, status",
+    [
+        (NO_MODEL, 404),
+        (NO_MODEL, None),
+        ("API Error: 404 model: claude-haiku-9-9", 404),
+        ("API Error: 402 Payment required", 402),
+        ("API Error: 403 Your account does not have access to this", 403),
+        ("Credit balance is too low", None),
+        ("API Error: 400 Your credit balance is too low to access the Anthropic API.", 400),
+    ],
+)
+def test_a_refusal_about_the_account_or_model_is_an_infrastructure_error(attempt, sample, text, status):
+    message = {"role": "assistant", "content": [{"type": "text", "text": text}]}
+    said = {"type": "assistant", "error": "model_not_found", "message": message}
+    sample.script({"stream": stream(sample, INIT, said, refusal(text, status)), "exit_code": 1})
+    outcome = attempt()
+
+    assert (outcome.status, outcome.login_required, outcome.rate_limit) == ("infra_error", False, None)
+    assert text in outcome.error
+    attempt.assert_cleaned_up()
+
+
+@pytest.mark.parametrize(
+    "last, exit_code, status",
+    [
+        (refusal("API Error: 400 messages: text content blocks must be non-empty", 400), 1, "error"),
+        (refusal("API Error: 413 Prompt is too long", 413), 1, "error"),
+        (result(f"The guide says: {NO_MODEL} Or: Credit balance is too low.", False), 0, "done"),
+    ],
+    ids=["400", "413", "an answer about refusals"],
+)
+def test_what_the_agent_itself_caused_or_wrote_is_no_refusal(attempt, sample, last, exit_code, status):
+    sample.script({"stream": stream(sample, INIT, SAID, last), "exit_code": exit_code})
+    assert attempt().status == status
+
+
+@pytest.mark.parametrize("last", [result("All reconciled.", False), result("Tool loop broke", True)], ids=["good", "bad"])
+def test_a_fake_tool_server_that_failed_to_start_is_an_infrastructure_error(attempt, sample, last):
+    """The agent then works without its tools, which says nothing about the folder."""
+    init = {**INIT, "mcp_servers": [{"name": "internal-gl", "status": "failed", "source": "dynamic"}]}
+    sample.script({"stream": stream(sample, init, SAID, last)})
+    outcome = attempt()
+
+    assert outcome.status == "infra_error"
+    assert "internal-gl" in outcome.error
+    attempt.assert_cleaned_up()
+
+
+@pytest.mark.parametrize("state", ["pending", "connected"])
+def test_a_server_that_is_still_starting_is_no_failure(attempt, sample, state):
+    init = {**INIT, "mcp_servers": [{"name": "internal-gl", "status": state, "source": "dynamic"}]}
+    sample.script({"stream": stream(sample, init, SAID, result("All reconciled.", False))})
+    assert attempt().status == "done"
+
+
 def test_a_missing_sandbox_is_an_infrastructure_error(attempt, sample):
     """`claude` refuses before its first event, so no agent ever ran."""
     message = "Error: sandbox required but unavailable"
@@ -379,21 +455,36 @@ def test_a_credential_in_the_folders_variables_stops_the_run(attempt, sample):
     assert "sk-secret" not in outcome.error + (attempt.dest() / "meta.json").read_text()
 
 
-def test_an_agent_that_replaces_its_work_folder_is_still_cleaned_up(runner, sample, tmp_path):
+@pytest.mark.parametrize(
+    "change",
+    ['mv "$work" "$work-moved"; ln -s "$PRECIOUS" "$work"', 'mv "$work" "$work-moved"; echo x > "$work"', 'rm -rf "$work"'],
+    ids=["link", "file", "removed"],
+)
+def test_an_agent_that_destroys_its_work_folder_has_failed(runner, sample, stand_in, tmp_path, change):
+    """Even if it says that all went well."""
     precious = write(tmp_path / "precious" / "keep.txt", "keep")
-    swap = executable(
-        tmp_path / "swap",
-        '#!/bin/sh\nwork=$(pwd)\necho \'{"type":"system","subtype":"init"}\'\n'
-        f'mv "$work" "$work-moved"\nln -s "{precious.parent}" "$work"\n',
-    )
-    attempt = Tries(runner, sample, claude_bin=str(swap))
-    outcome = attempt()
+    log = stream(sample, INIT, result("All reconciled.", False))
+    code = write(tmp_path / "destroy.sh", f'work=$(pwd)\ncat "{log}"\n{change}\n')
+    env = {"STAND_IN": str(code), "PRECIOUS": str(precious.parent)}
+    folder = {**sample.folder, "config": {**sample.folder["config"], "env": env}}
+    attempt = Tries(runner, sample, claude_bin=str(stand_in))
+    outcome = attempt(folder=folder)
 
-    assert outcome.status in ("error", "infra_error") and outcome.error
+    assert outcome.status == "error"
+    assert "work folder" in outcome.error
     assert "init" in (attempt.dest() / "raw.jsonl").read_text()
     assert attempt.kept("meta.json")["prompt"]
     attempt.assert_cleaned_up()
     assert precious.read_text() == "keep"
+
+
+def test_files_that_we_could_not_store_are_an_infrastructure_error(attempt):
+    (attempt.dest() / "workspace.tar").mkdir(parents=True)  # so the archive can't be written
+    outcome = attempt()
+
+    assert outcome.status == "infra_error"
+    assert "workspace.tar" in outcome.error
+    attempt.assert_cleaned_up()
 
 
 # --- discarding what a killed evalcore left behind ----------------------------------------
@@ -463,6 +554,12 @@ def shop(sample):
     return sample.workspaces / "shop"
 
 
+@pytest.fixture
+def trusted(runner, sample):
+    """A runner that may run the build scripts of the sample folder."""
+    return Tries(runner, sample, trusted_roots=[sample.root / "sample"])
+
+
 def files_in(folder):
     return {path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
 
@@ -475,14 +572,14 @@ def test_a_template_without_a_script_is_copied_with_the_input_files_on_top(probe
     assert sample.seen()[0]["work"] == {"README.md": "The shop", "models/orders.sql": "select 2"}
 
 
-def test_a_template_is_built_once_and_every_run_gets_a_fresh_copy(attempt, sample, shop):
+def test_a_template_is_built_once_and_every_run_gets_a_fresh_copy(trusted, sample, shop):
     write(shop / "build.py", BUILD)
     source = files_in(shop)
     sample.script({"files": {"built.txt": "changed by the agent"}, "result": "ok"})
-    assert attempt("run-1", workspace="shop").error is None
-    assert attempt("run-2", workspace="shop").error is None
+    assert trusted("run-1", workspace="shop").error is None
+    assert trusted("run-2", workspace="shop").error is None
 
-    first, second = (attempt.kept("before.json", run_id) for run_id in ("run-1", "run-2"))
+    first, second = (trusted.kept("before.json", run_id) for run_id in ("run-1", "run-2"))
     assert set(first) == {"built.txt", "copied.txt", "models/orders.sql"}, "the agent must not see build.py"
     assert first["copied.txt"] == sha("select 1")
     assert second == first
@@ -490,26 +587,26 @@ def test_a_template_is_built_once_and_every_run_gets_a_fresh_copy(attempt, sampl
 
 
 @pytest.mark.parametrize("changed", ["build.py", "models/orders.sql"])
-def test_a_template_is_rebuilt_when_the_script_or_its_files_change(attempt, shop, changed):
+def test_a_template_is_rebuilt_when_the_script_or_its_files_change(trusted, shop, changed):
     write(shop / "build.py", BUILD)
-    attempt("run-1", workspace="shop")
+    trusted("run-1", workspace="shop")
     write(shop / changed, (shop / changed).read_text() + "\n# changed")
-    attempt("run-2", workspace="shop")
+    trusted("run-2", workspace="shop")
 
-    first, second = (attempt.kept("before.json", run_id) for run_id in ("run-1", "run-2"))
+    first, second = (trusted.kept("before.json", run_id) for run_id in ("run-1", "run-2"))
     assert first["built.txt"] != second["built.txt"]
 
 
-def test_two_runs_that_need_the_same_template_at_once_both_get_all_of_it(attempt, shop):
+def test_two_runs_that_need_the_same_template_at_once_both_get_all_of_it(trusted, shop):
     write(shop / "build.py", "import time\nopen('a', 'w').close()\ntime.sleep(0.4)\nopen('b', 'w').close()\n")
-    threads = [threading.Thread(target=attempt, args=(name,), kwargs={"workspace": "shop"}) for name in ("x", "y")]
+    threads = [threading.Thread(target=trusted, args=(name,), kwargs={"workspace": "shop"}) for name in ("x", "y")]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join(20)
 
     for name in ("x", "y"):
-        assert {"a", "b"} <= set(attempt.kept("before.json", name))
+        assert {"a", "b"} <= set(trusted.kept("before.json", name))
 
 
 def test_the_script_runs_with_the_tool_environments_python_and_no_credentials(
@@ -521,21 +618,105 @@ def test_the_script_runs_with_the_tool_environments_python_and_no_credentials(
         shop / "build.py",
         "import os\nopen('env.txt', 'w').write(f\"{os.environ.get('TOOL_ENV')} {os.environ.get('ANTHROPIC_API_KEY')}\")",
     )
-    attempt = Tries(runner, sample, tool_env=tmp_path / "env")
+    attempt = Tries(runner, sample, tool_env=tmp_path / "env", trusted_roots=[sample.root / "sample"])
     attempt(workspace="shop")
 
     assert attempt.kept("before.json")["env.txt"] == sha("yes None")
 
 
-def test_a_failing_script_is_an_infrastructure_error_with_its_output(attempt, sample, shop):
+def test_a_failing_script_is_an_infrastructure_error_with_its_output(trusted, sample, shop):
     write(
         shop / "build.py",
         "import sys\nopen('half.txt', 'w').close()\nprint('loading payments')\nsys.exit('duckdb is not installed')",
     )
     for run_id in ("run-1", "run-2"):  # twice: a half-built template must not be used later
-        outcome = attempt(run_id, workspace="shop")
+        outcome = trusted(run_id, workspace="shop")
         assert outcome.status == "infra_error"
         assert "loading payments" in outcome.error and "duckdb is not installed" in outcome.error
         assert outcome.rate_limit is None
-        attempt.assert_cleaned_up(run_id)
+        trusted.assert_cleaned_up(run_id)
     assert sample.calls() == []
+
+
+def test_a_template_is_rebuilt_when_the_tool_environments_packages_change(runner, sample, shop, tmp_path):
+    """Another duckdb can write another database."""
+    env = tmp_path / "env"
+    (env / "bin").mkdir(parents=True)
+    (env / "bin" / "python").symlink_to(sys.executable)
+    packages = env / "lib" / "python3.12" / "site-packages"
+    write(packages / "duckdb-1.0.0.dist-info" / "METADATA", "Name: duckdb\nVersion: 1.0.0\n")
+    write(shop / "build.py", BUILD)
+    attempt = Tries(runner, sample, tool_env=env, trusted_roots=[sample.root / "sample"])
+
+    def built(run_id):
+        assert attempt(run_id, workspace="shop").error is None
+        return attempt.kept("before.json", run_id)["built.txt"]
+
+    first = built("run-1")
+    write(packages / "duckdb" / "__pycache__" / "x.pyc", "compiled on first use")
+    assert built("run-2") == first, "only the installed packages count"
+    (packages / "duckdb-1.0.0.dist-info").rename(packages / "duckdb-1.1.0.dist-info")
+    second = built("run-3")
+    assert second != first
+    write(packages / "dbt_core-1.9.0.dist-info" / "METADATA", "Name: dbt-core\nVersion: 1.9.0\n")
+    assert built("run-4") not in (first, second)
+
+
+# --- whose build scripts may run ----------------------------------------------------------
+
+
+@pytest.fixture
+def noted(tmp_path):
+    """A build script that leaves a mark outside its folder: it runs with the owner's rights."""
+    mark = tmp_path / "the-script-ran"
+    return mark, f"open({str(mark)!r}, 'w').close()\n"
+
+
+def assert_not_run(outcome, sample, mark):
+    assert not mark.exists(), "the script ran"
+    assert outcome.status == "infra_error"
+    assert "build.py" in outcome.error and "outside" in outcome.error
+    assert sample.calls() == []
+
+
+def test_a_build_script_of_a_folder_from_outside_is_not_run(attempt, sample, shop, noted):
+    mark, script = noted
+    write(shop / "build.py", script)
+    assert_not_run(attempt(workspace="shop"), sample, mark)
+
+
+def test_a_trusted_root_can_be_given_through_a_link(runner, sample, shop, noted, tmp_path):
+    mark, script = noted
+    write(shop / "build.py", script)
+    (tmp_path / "link").symlink_to(sample.root / "sample")
+    outcome = Tries(runner, sample, trusted_roots=[tmp_path / "link"])(workspace="shop")
+
+    assert (outcome.status, mark.exists()) == ("done", True)
+
+
+@pytest.mark.parametrize("trick", ["linked sample", "linked workspaces", "linked template", "linked script", "similar name"])
+def test_a_folder_from_outside_cannot_appear_trusted(runner, sample, shop, noted, tmp_path, trick):
+    mark, script = noted
+    root, outside = tmp_path / "samples", tmp_path / ("samples-evil" if trick == "similar name" else "evil")
+    root.mkdir()
+    (sample.root / "sample").rename(outside)
+    write(outside / "workspaces" / "shop" / "build.py", script)
+    seen_at = root / "shop-sample"
+    if trick == "similar name":
+        seen_at = outside
+    elif trick == "linked sample":
+        seen_at.symlink_to(outside)
+    else:
+        (seen_at / "folder").mkdir(parents=True)
+        if trick == "linked workspaces":
+            (seen_at / "workspaces").symlink_to(outside / "workspaces")
+        elif trick == "linked template":
+            (seen_at / "workspaces").mkdir()
+            (seen_at / "workspaces" / "shop").symlink_to(outside / "workspaces" / "shop")
+        else:
+            write(seen_at / "workspaces" / "shop" / "README.md", "The shop")
+            (seen_at / "workspaces" / "shop" / "build.py").symlink_to(outside / "workspaces" / "shop" / "build.py")
+    folder = {**sample.folder, "path": str(seen_at / "folder")}
+    outcome = Tries(runner, sample, trusted_roots=[root])(workspace="shop", folder=folder)
+
+    assert_not_run(outcome, sample, mark)

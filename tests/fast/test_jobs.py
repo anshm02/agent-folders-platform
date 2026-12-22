@@ -5,6 +5,7 @@ test controls. The tests at the end use the real runner with the fake `claude`.
 """
 
 import json
+import logging
 import os
 import signal
 import subprocess
@@ -540,6 +541,94 @@ def test_a_grader_that_crashes_does_not_lose_the_run_or_stop_the_worker(
     assert "the grader gave no valid answer" in error
 
 
+HALF_AN_EMOJI = "\ud83d"  # models can emit one; it isn't valid text, so SQLite refuses it
+
+
+@pytest.fixture
+def quiet():
+    """A log or warning with half an emoji in it would crash pytest-xdist, which sends them as UTF-8."""
+    logging.disable()
+    yield
+    logging.disable(logging.NOTSET)
+
+
+@pytest.mark.usefixtures("quiet")
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+@pytest.mark.parametrize("place", ["final text", "error", "grading problem"])
+def test_text_that_sqlite_refuses_is_stored_in_a_clean_form(
+    jobs, sample, start, new_worker, drain, grader, outcome, place
+):
+    text = f"before {HALF_AN_EMOJI} after"
+    result = {
+        "final text": outcome(final_text=text), "error": outcome("error", error=text), "grading problem": outcome(),
+    }[place]  # fmt: skip
+    if place == "grading problem":
+        grader.problems = [RuntimeError(text)]
+    batch = start()
+    runner = Scripted(result)
+    drain(new_worker(runner), seconds=5)
+
+    assert (len(runner.requests), len(grader.attempts)) == (1, 1)
+    [run] = all_runs(sample, batch)
+    assert run["status"] == ("error" if place == "error" else "done")
+    stored = run["final_text"] if place == "final text" else run["error"]
+    assert "before " in stored and " after" in stored
+    assert jobs.progress(sample.store, batch)["status"] == "done"
+
+
+@pytest.mark.usefixtures("quiet")
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_a_reason_that_sqlite_refuses_still_stops_the_batch(sample, start, new_worker, drain, outcome):
+    text = f"Not logged in {HALF_AN_EMOJI}. Start `claude` and log in."
+    batch = start(tries=3)
+    runner = Scripted(outcome("infra_error", error=text, login_required=True))
+    drain(new_worker(runner, concurrency=1), seconds=5)
+
+    assert len(runner.requests) == 1
+    assert statuses(sample, batch) == ["infra_error"] * 3
+    assert "log in" in batch_row(sample, batch)["error"]
+
+
+@pytest.mark.parametrize("kind", ["a number too large", "no outcome"])
+@pytest.mark.parametrize("times", [1, 2])
+def test_a_result_that_cannot_be_recorded_uses_the_retry(
+    jobs, sample, start, new_worker, drain, grader, outcome, kind, times
+):
+    def unstorable(request):
+        return outcome(tokens_in=2**70) if kind == "a number too large" else None
+
+    batch = start()
+    runner = Scripted(outcome(), *[unstorable] * times)
+    drain(new_worker(runner), seconds=5)
+
+    last = "done" if times == 1 else "infra_error"
+    assert statuses(sample, batch) == ["infra_error", last]
+    assert len(runner.requests) == 2
+    assert all_runs(sample, batch)[0]["error"]
+    assert len(grader.graded) == (last == "done")
+    assert jobs.progress(sample.store, batch)["status"] == "done"
+
+
+def test_a_run_that_the_worker_itself_loses_uses_the_retry(jobs, sample, start, new_worker, grader, clock, outcome):
+    """Whatever ends its thread, the agent isn't started again and again."""
+
+    def ends_the_thread(request):
+        raise SystemExit
+
+    batch = start()
+    runner = Scripted(ends_the_thread)
+    new_worker(runner).start()
+
+    def settled():
+        clock.advance(60)  # the worker looks for lost runs only now and then
+        return jobs.progress(sample.store, batch)["status"] == "done" or len(runner.requests) > 3
+
+    wait_for(settled, "the worker gives up")
+    assert len(runner.requests) == 2
+    assert statuses(sample, batch) == ["infra_error", "infra_error"]
+    assert grader.attempts == []
+
+
 def test_a_damaged_input_file_is_an_infrastructure_error(jobs, sample, start, new_worker, drain, grader, outcome):
     entry = {"path": "statement.txt", **cases.add_file(sample.store, "statement.txt", b"4321.17")}
     bad, good = sample.add_case("bad", files=[entry]), sample.add_case("good")
@@ -890,6 +979,7 @@ def other_process(sample, tmp_path):
     def begin(mode="running", claude_bin=FAKE):
         nonlocal process
         note = tmp_path / "stuck-in"
+        note.unlink(missing_ok=True)
         arguments = [mode, sample.store.dir, note, claude_bin, sample.runs_root]
         process = subprocess.Popen([sys.executable, "-c", OTHER_PROCESS, *map(str, arguments)])
         if mode == "real":
@@ -927,6 +1017,27 @@ def test_runs_of_a_dead_process_go_back_to_the_queue(
     assert sorted(grader.graded) == sorted(ran)
     progress = jobs.progress(sample.store, batch)
     assert (progress["status"], progress["total"], progress["done"]) == ("done", 2, 2)
+
+
+@pytest.mark.parametrize("deaths, last", [(2, "done"), (3, "infra_error")])
+def test_a_run_that_takes_evalcore_down_is_given_up_after_three_attempts(
+    jobs, sample, start, new_worker, drain, grader, outcome, other_process, deaths, last
+):
+    batch = start()
+    for _ in range(deaths):
+        process, _ = other_process()
+        process.kill()
+        process.wait()
+    runner = Scripted(outcome())
+    drain(new_worker(runner))
+
+    assert statuses(sample, batch) == ["infra_error", "infra_error", last]
+    assert len(runner.requests) == len(grader.graded) == 3 - deaths
+    progress = jobs.progress(sample.store, batch)
+    assert (progress["status"], progress["total"], progress["done"]) == ("done", 1, 1)
+    if last == "infra_error":
+        [error] = progress["errors"]
+        assert "3 attempts" in error
 
 
 def test_runs_of_a_live_process_are_left_alone(jobs, sample, start, new_worker, drain, outcome, other_process):
@@ -1075,6 +1186,7 @@ def estimate(jobs, sample):
 
 
 def assert_estimate(found, **expected):
+    assert found.pop("includes_grading") is False, "so that the dialog can say it"
     assert set(found) == {"runs", "minutes", "tokens", "cost_usd", "basis"}
     assert found == {key: pytest.approx(value) if key != "basis" else value for key, value in expected.items()}
 
@@ -1116,6 +1228,26 @@ def test_the_basis_is_the_weakest_one_used(estimate, history):
     found = estimate([history["quick"], history["new"]], tries=3)
     assert_estimate(found, runs=6, minutes=2.5, tokens=6800, cost_usd=0.60, basis="folder")
     assert estimate([history["quick"]], models=[MODEL, "claude-sonnet-5-5"])["basis"] == "default"
+
+
+def test_a_run_without_a_cost_does_not_count(estimate, history, past):
+    """A timeout has no result, so no cost, and its length is only that of the limit."""
+    for name in ("slow", "new"):
+        past(history[name], 900, None, 5, 5, status="error")
+
+    found = estimate([history["slow"], history["quick"]], tries=3)
+    assert_estimate(found, runs=6, minutes=3.0, tokens=8400, cost_usd=0.75, basis="case")
+    found = estimate([history["new"]], tries=3)
+    assert_estimate(found, runs=3, minutes=1.75, tokens=5000, cost_usd=0.45, basis="folder")
+
+
+def test_a_history_of_timeouts_alone_is_no_basis(estimate, sample, past):
+    case = sample.add_case("november")
+    before = estimate([case])
+    past(case, 900, None, 5, 5, status="error")
+
+    assert estimate([case]) == before
+    assert before["basis"] == "default"
 
 
 @pytest.mark.parametrize(
@@ -1192,6 +1324,91 @@ def test_a_batch_from_start_to_grades(jobs, sample, start, new_worker, drain, gr
     assert (progress["status"], progress["total"], progress["done"]) == ("done", 4, 4)
     [error] = progress["errors"]
     assert "no sandbox" in error
+
+
+NO_MODEL = "There's an issue with the selected model (claude-haiku-9-9). It may not exist."
+
+
+@pytest.mark.parametrize(
+    "status, text, stops",
+    [
+        (404, NO_MODEL, "the model"),
+        (402, "API Error: 402 Payment required", "the batch"),
+        (403, "API Error: 403 Your account does not have access", "the batch"),
+    ],
+)
+def test_a_refusal_closes_what_would_be_refused_too(
+    jobs, sample, start, new_worker, drain, grader, claude_runner, status, text, stops
+):
+    refused = "claude-haiku-9-9"
+    events = [
+        {"type": "system", "subtype": "init", "model": refused, "claude_code_version": "2.1.355"},
+        {"type": "result", "subtype": "success", "is_error": True, "api_error_status": status, "result": text,
+         "terminal_reason": "api_error", "total_cost_usd": 0},
+    ]  # fmt: skip
+    (sample.root / "fake" / "refused.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events))
+    sample.script({"when": {"model": refused}, "stream": "refused.jsonl", "exit_code": 1}, {"result": "ok"})
+    batch = start([sample.add_case("one"), sample.add_case("two")], models=[refused, MODEL], tries=2)
+    drain(new_worker(claude_runner, concurrency=1))
+
+    open_models = [MODEL] if stops == "the model" else []
+    assert [call["model"] for call in sample.calls()] == [refused] + open_models * 4, "refused once, then not asked again"
+    runs = all_runs(sample, batch)
+    assert len(runs) == 8, "a refusal is not tried again"
+    for run in runs:
+        if run["model"] in open_models:
+            assert run["status"] == "done"
+        else:
+            assert run["status"] == "infra_error" and text in run["error"]
+    assert set(grader.graded) == {run["id"] for run in runs if run["status"] == "done"}
+    progress = jobs.progress(sample.store, batch)
+    assert (progress["status"], progress["done"]) == ("done", 8)
+    assert progress["errors"] and all(text in error for error in progress["errors"])
+
+
+def meta_of(sample, run):
+    return json.loads((sample.store.path("runs", run["id"]) / "meta.json").read_text())
+
+
+@pytest.mark.parametrize("change", ["edited", "added"])
+def test_a_batch_keeps_to_the_templates_it_was_started_with(
+    sample, start, new_worker, drain, grader, claude_runner, change
+):
+    """Otherwise the tries of one batch could start from different files."""
+    shop = sample.workspaces / "shop"
+    (shop / "models").mkdir(parents=True)
+    (shop / "models" / "orders.sql").write_text("select 1")
+    uses_it, plain = sample.add_case("uses-it", workspace="shop"), sample.add_case("plain")
+    batch = start([uses_it, plain])
+    (shop / "models" / ("orders.sql" if change == "edited" else "new.sql")).write_text("select 2")
+    drain(new_worker(claude_runner, concurrency=1))
+
+    runs = all_runs(sample, batch)
+    stopped = [run for run in runs if run["case_id"] == uses_it]
+    assert {run["status"] for run in stopped} == {"infra_error"}
+    assert all("shop" in run["error"] and "new batch" in run["error"] for run in stopped)
+    assert [run["status"] for run in runs if run["case_id"] == plain] == ["done"]
+    assert len(sample.calls()) == len(grader.graded) == 1
+
+    again = start([uses_it])
+    drain(new_worker(claude_runner))
+    assert statuses(sample, again) == ["done"]
+
+
+def test_meta_names_the_versions_of_the_test_and_its_template(sample, start, new_worker, drain, claude_runner):
+    shop = sample.workspaces / "shop"
+    shop.mkdir(parents=True)
+    (shop / "orders.sql").write_text("select 1")
+    case = sample.add_case("uses-it", workspace="shop")
+    doc = case_doc("uses-it", workspace="shop", title="Second")
+    cases.save(sample.store, "gl-reconciler", doc, source="hand", case_id=case)
+    batch = start([case, sample.add_case("plain")])
+    drain(new_worker(claude_runner))
+
+    uses_it, plain = (meta_of(sample, run) for run in all_runs(sample, batch))
+    assert (uses_it["case_version"], plain["case_version"]) == (2, 1)
+    assert uses_it["template"] == {"name": "shop", "hash": folders.hash_folder(shop)}
+    assert plain["template"] is None
 
 
 # Hangs with one child in its process group and one in a new session; answers normally for another model.
