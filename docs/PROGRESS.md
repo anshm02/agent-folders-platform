@@ -18,8 +18,8 @@
 - Worktrees: `scripts/worktree.sh <slice>`; merge an approved slice with `scripts/merge_slice.sh <slice>`.
 - Score the grader with `scripts/score_grader.py`. The tuner gets held-out totals only (`--quiet-misses`).
 
-**Known test problem**
-- `test_a_timeout_leaves_no_grandchild` fails now and then. Cause, measured: macOS scans every new executable on its first run (median 1.4 s, up to 8.5 s), and the tests create many. A fixed launcher is being built. Longer time limits did not fix it.
+**Fixed test problem**
+- Some timeout tests failed now and then because macOS scans every new executable on its first run (1.5 to 8.5 s). Fake programs in tests are now symlinks to one committed launcher (`tests/fixtures/launcher`), and a guard fails a test that starts an executable it made. The fast suite dropped from about 47 s to 22 s.
 
 **First real runs through the queue (22 December 2026, `slice/runner-jobs` at 65f944d)**
 - `gl-reconciler`, Haiku, 2 tries at once: 13 s in total, about $0.005 each (API-equivalent). Both found exactly the two planted breaks; output, tool calls and trace were stored, and a rule judged them.
