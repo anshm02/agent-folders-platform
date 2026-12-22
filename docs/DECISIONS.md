@@ -61,3 +61,5 @@
 | 57 | Checks drafted from a hand run don't show the run's own answer as the expected result | The grader reads the expected result. A run compared with its own answer would always agree with itself. |
 | 58 | Real answers of your connectors are never copied into a test drafted from a hand run; a note names the tool | Test data must be made up, and real records don't belong in a test. |
 | 59 | The samples' placeholder values were corrected in the data (314433e) three minutes before the test commit that asks for it (74e3b9d) | The one place where the order test, then code was broken. The history stays as it is. |
+| 60 | `lifetime-value` counts `dbt show` (at least two) and has no order rule | Every order rule failed some careful way of working (build first to see the state, edits through the shell). The value checks catch work done blind. |
+| 61 | `no-policy`: the answer must say that no policy was found and that the case stays open for this reason; it needn't say that "a person" must look | The rubric only says "May need manual policy research". The stricter wording failed a fair answer in a trial. |
