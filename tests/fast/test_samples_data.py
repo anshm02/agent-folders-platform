@@ -11,6 +11,7 @@ from datetime import date
 
 import pytest
 import yaml
+from pypdf import PdfReader
 from samples_kit import (
     CASES,
     CONTRACTS,
@@ -20,6 +21,7 @@ from samples_kit import (
     case_dir,
     case_doc,
     expected,
+    folder_of,
     own_inputs,
     setup_of,
     tables,
@@ -28,9 +30,11 @@ from samples_kit import (
 from evalcore import cases, faketools
 from evalcore.faketools.server import Server
 
+PRIOR_AUTH = CONTRACTS["prior-auth"]
 GL, KYC, SHOP_DATA = CONTRACTS["gl-reconciler"], CONTRACTS["kyc-screener"], CONTRACTS["dbt-model"]["workspace"]
 each_sample = pytest.mark.parametrize("sample", CONTRACTS)
 each_gl_case = pytest.mark.parametrize("case", GL["cases"])
+each_prior_auth_case = pytest.mark.parametrize("case", PRIOR_AUTH["cases"])
 each_kyc_case = pytest.mark.parametrize("case", KYC["cases"])
 
 
@@ -300,7 +304,114 @@ def test_no_provider_number_can_be_a_real_persons():
     assert ours, "samples/prior-auth/cases isn't there yet"
     for path in ours:
         for number in re.findall(r"(?<!\d)[12]\d{9}(?!\d)", path.read_text("utf-8")):
-            assert not could_be_a_real_npi(number), (path.name, number)
+            if number != PRIOR_AUTH["cases"]["sample-approved"]["facility_npi"]:  # not ours: see the fixture
+                assert not could_be_a_real_npi(number), (path.name, number)
+
+
+def packet_text(case):
+    """All documents of the request. The licensed ones are read where they are."""
+    parts = []
+    for entry in case_doc("prior-auth", case)["files"]:
+        kind, _, inside = entry["from"].partition("folder:")
+        if inside:
+            parts += [page.extract_text() for page in PdfReader(folder_of("prior-auth") / inside).pages]
+        else:
+            parts.append((case_dir("prior-auth", case) / kind).read_text("utf-8"))
+    return "\n".join(parts)
+
+
+def named_in(text):
+    return {
+        "npi": set(re.findall(r"\bNPI:\s*(\d{10})\b", text)),
+        "cpt": set(
+            re.findall(r"^(?:CPT code(?:\(s\))?:\s*)?(\d{5})(?=\s+-\s|\s*$)", text, re.MULTILINE | re.IGNORECASE)
+        ),
+        "icd10": set(re.findall(r"\b[A-Z]\d[\dA-Z]\.[\dA-Z]{1,4}\b", text)),
+    }
+
+
+@pytest.fixture
+def ask(tmp_path):
+    """Asks the fake tools of a prior-auth case, as an agent does, and gives the rows of the answer."""
+
+    def ask(case, server, tool, **arguments):
+        tools = case_doc("prior-auth", case)["tools"]
+        faketools.build_configs(setup_of("prior-auth"), tools, tmp_path, tmp_path / "log.jsonl", "python3")
+        reply = Server(json.loads((tmp_path / f"faketool-{server}.json").read_text()), tmp_path / "log.jsonl").call(
+            tool, arguments
+        )
+        assert not reply["isError"], reply
+        return json.loads(reply["content"][0]["text"])["results"]
+
+    return ask
+
+
+def policies(ask, case):
+    found = ask(case, "cms-coverage", "cms_search_all", search_term="coverage")
+    return [row for p in found for row in ask(case, "cms-coverage", "cms_lcd_details", lcd_id=p["lcd_id"])]
+
+
+@each_prior_auth_case
+def test_the_packet_names_the_numbers_and_codes_that_we_know_of(case):
+    """Else the checks below would look at too little."""
+    ours = {key: [PRIOR_AUTH["packet"][key]] for key in ("npi", "cpt", "icd10")}
+    wanted = expected("prior-auth", case).get("packet_has", ours)
+    assert named_in(packet_text(case)) == {key: set(some) for key, some in wanted.items()}
+
+
+@each_prior_auth_case
+def test_every_code_of_the_packet_and_of_the_policy_is_found_and_fits(case, ask):
+    """A code that the registry doesn't know, or describes as something else, is a good reason not to approve."""
+    wanted, named = expected("prior-auth", case), named_in(packet_text(case))
+    for policy in policies(ask, case):
+        named["icd10"] |= set(policy["covered_icd10_codes"])
+        named["cpt"] |= set(policy["covered_procedure_codes"])
+    named["cpt"] |= set(wanted.get("also_looked_up", []))
+    problems = {}
+    for code in sorted(named["icd10"] | named["cpt"]):
+        if code in named["icd10"]:
+            rows = ask(case, "icd10-codes", "icd10_get_details", code=code)
+            good = [row for row in rows if row["valid"]]
+        else:
+            rows = ask(case, "cms-coverage", "cpt_lookup", code=code)
+            good = [row for row in rows if row["status"] == "active"]
+        if code in wanted.get("not_found", []):
+            assert not good, code
+        elif len(good) != 1:
+            problems[code] = "isn't found"
+        elif lacking := [w for w in PRIOR_AUTH["described"][code] if w not in good[0]["description"].lower()]:
+            problems[code] = f"{good[0]['description']!r} doesn't say {lacking}"
+    assert not problems
+
+
+@each_prior_auth_case
+def test_every_provider_of_the_packet_is_registered_under_its_name(case, ask):
+    wanted, text = expected("prior-auth", case), " ".join(packet_text(case).split()).lower()
+    problems = {}
+    for npi in sorted(named_in(packet_text(case))["npi"]):
+        rows = ask(case, "npi-registry", "npi_lookup_provider", npi=npi)
+        assert rows == ask(case, "npi-registry", "npi_verify_credentials", npis=[npi])
+        if npi in wanted.get("not_found", []):
+            assert not rows, npi
+        elif len(rows) != 1:
+            problems[npi] = "isn't registered"
+        elif rows[0]["status"] != "active" or rows[0]["name"].lower() not in text:
+            problems[npi] = rows[0]
+    assert not problems
+
+
+def test_the_facility_is_an_organisation_under_the_name_in_the_packet(ask):
+    npi, text = expected("prior-auth", "sample-approved")["facility_npi"], packet_text("sample-approved")
+    name = re.search(rf"^Facility: ([^,\n]+),[^\n]*\nFacility NPI: {npi}$", text, re.MULTILINE)[1]
+    rows = ask("sample-approved", "npi-registry", "npi_lookup_provider", npi=npi)
+    assert [(row["name"], row.get("type"), row["status"]) for row in rows] == [(name, "organization", "active")]
+
+
+@pytest.mark.parametrize("case", [case for case, w in PRIOR_AUTH["cases"].items() if "policy_mentions" in w])
+def test_the_policy_speaks_of_what_the_packet_plans_without_a_code(case, ask):
+    (policy,) = policies(ask, case)
+    text = json.dumps(policy).lower()
+    assert not [words for words in expected("prior-auth", case)["policy_mentions"] if words not in text]
 
 
 def test_the_packets_differ_only_in_what_is_planted():

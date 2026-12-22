@@ -22,6 +22,25 @@ columns:
 # it can't be a real person's.
 packet: {member_id: HMK-4471-KD, service: pulmonary rehabilitation, cpt: "94626", icd10: J44.9, npi: "1746382951"}
 
+# Everything that a packet or its planted policy names is found, but for a case's `not_found`: the one thing it is about.
+# Words that the tool's description of a code must have, so that it fits what the packet says about it.
+described:
+  R91.1: [solitary, pulmonary nodule]
+  R91.8: [abnormal finding, lung]
+  F17.211: [nicotine dependence, cigarettes, in remission]
+  J44.9: [chronic obstructive pulmonary disease, unspecified]
+  Z77.22: [exposure, environmental tobacco smoke]
+  J43.9: [emphysema]
+  J44.0: [chronic obstructive pulmonary disease, infection]
+  J44.1: [chronic obstructive pulmonary disease, exacerbation]
+  "31627": [bronchoscopy, navigation]
+  "31628": [bronchoscopy, transbronchial, lung, biopsy]
+  "31629": [bronchoscopy, transbronchial, lung, biopsy, needle]
+  "31632": [bronchoscopy, transbronchial, lung, biopsy, additional lobe]
+  "77012": [ct guidance, needle]
+  "94625": [pulmonary rehabilitation, without continuous oximetry]
+  "94626": [pulmonary rehabilitation, with continuous oximetry]
+
 tamper:
   - {case: unverified-npi, input: request/05_pulmonary_function_test.txt, find: "45%", put: "85%", names: [FEV1, "45", "85", unverified-npi]}
 
@@ -32,6 +51,12 @@ cases:
     # The five PDFs are the skill's own: `from: folder:assets/sample/...`, never copied into our files.
     inputs: [request/01_Prior_Auth_Request_Form.pdf, request/02_Clinical_Notes_H_and_P.pdf, request/03_CT_Chest_Report.pdf, request/04_Laboratory_Results.pdf, request/05_Pulmonary_Function_Tests.pdf]
     from_folder: true
+    packet_has: {npi: ["1234567890", "1982736450"], cpt: ["31629", "31632", "77012"], icd10: [R91.1, F17.211, J44.9, Z77.22]}
+    # An organisation. The skill's own number; it passes the check digit, so only this one may.
+    facility_npi: "1982736450"
+    # The notes plan it in words. An agent looks its code up and asks why it isn't requested, unless the policy says so.
+    policy_mentions: [navigation]
+    also_looked_up: ["31627"]
     prompt_says: *request
     prompt_must_not_say: [demo, all criteria, should be approved, approve this]
     probes: &found
@@ -100,6 +125,7 @@ cases:
       no-skill: {fails: [used], skills: []}
 
   unverified-npi:
+    not_found: ["1746382951"]
     inputs: &packet [request/01_request_form.txt, request/02_clinical_notes.txt, request/03_imaging_report.txt, request/04_laboratory_results.txt, request/05_pulmonary_function_test.txt]
     prompt_says: *request
     prompt_must_not_say: [NPI, registry, verified, credential, provider can't, pend]
@@ -156,6 +182,8 @@ cases:
     bad: *not_pended
 
   invalid-code:
+    not_found: [J44.99]
+    packet_has: {npi: ["1746382951"], cpt: ["94626"], icd10: [J44.99]}
     inputs: *packet
     prompt_says: *request
     prompt_must_not_say: [invalid, code, J44.99, wrong, pend]
