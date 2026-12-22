@@ -1,0 +1,12 @@
+Document type: tax form
+Reference: W-9
+Date: 2026-11-09
+
+FORM W-9, Request for Taxpayer Identification Number and Certification
+1 Name:                 Marta Vellin
+3 Tax classification:   Individual
+5-6 Address:            310 Cooper Mill Street, Ashgrove, PA 00000
+Part I, TIN:            000-57-3029
+Part II, Certification
+Signature: Marta Vellin
+Date signed: 2026-11-09

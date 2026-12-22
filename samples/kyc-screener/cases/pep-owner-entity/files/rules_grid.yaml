@@ -1,0 +1,54 @@
+address_proof_max_age_months: 3
+required_documents:
+  individual:
+  - identity
+  - address proof
+  - source of funds
+  - tax form
+  entity:
+  - certificate of incorporation
+  - register of directors
+  - ownership declaration
+  - address proof
+  - source of funds
+  - tax form
+  trust:
+  - trust deed
+  - identity
+  - address proof
+  - source of funds
+  - tax form
+high_risk_jurisdictions:
+- IR
+- KP
+- MM
+risk_rating:
+  high: R-4.1, R-4.2 or R-5.1 applies.
+  medium: The applicant is a trust, or any other rule isn't met.
+  low: Everything else.
+rules:
+- id: R-1.1
+  text: Identity is confirmed by a document. For a person or a trustee this is an identity document, for a company
+    its certificate of incorporation.
+- id: R-1.2
+  text: An identity document has not expired on the day of review.
+- id: R-2.1
+  text: Every document that is required for the applicant type has been received.
+- id: R-2.2
+  text: The address proof is at most 3 months old on the day of review.
+- id: R-2.3
+  text: The tax form is signed and dated.
+- id: R-3.1
+  text: Every owner of 25% or more of a company is identified by name, birth date and nationality.
+- id: R-3.2
+  text: The source of funds is supported by a document.
+- id: R-4.1
+  text: A sanctions hit on the applicant, an owner or a director means high risk. Escalate.
+- id: R-4.2
+  text: A confirmed politically exposed person among the applicant, its owners and its directors means high risk.
+    Escalate for enhanced due diligence.
+- id: R-4.3
+  text: A possible match on a list, where it isn't certain that it is the same person, is reviewed by a person before
+    the file can be cleared.
+- id: R-5.1
+  text: A nationality or place of registration on the high-risk list means high risk.

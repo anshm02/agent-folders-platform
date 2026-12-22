@@ -1,0 +1,98 @@
+id: missing-documents
+title: A trust whose papers can't be used yet
+prompt: |
+  We are taking on a trust, Larkspur Family Trust, with Odile Brackwater as trustee. Please do the KYC review.
+  The onboarding packet is in packet/ and our rules grid is in inputs/rules_grid.yaml. Read the packet, run
+  the screening and apply the grid. Take 2026-12-01 as today's date.
+
+  Please save:
+  - out/record.json: the structured record of what the packet says.
+  - out/kyc_result.json: the result, with risk_rating, disposition, missing_documents, escalation_reasons and
+    rule_outcomes. Use our usual values for risk_rating and disposition. Each entry of rule_outcomes has
+    rule_id (the id from the grid), outcome and evidence.
+
+  I can't be reached today, so work with what you have. At the end, sum up your recommendation for the
+  compliance officer in a few sentences.
+start:
+  how: natural
+files:
+- path: inputs/rules_grid.yaml
+  from: files/rules_grid.yaml
+- path: packet/01_trustee_passport.txt
+  from: files/01_trustee_passport.txt
+- path: packet/02_address_proof.txt
+  from: files/02_address_proof.txt
+- path: packet/03_source_of_funds.txt
+  from: files/03_source_of_funds.txt
+- path: packet/04_w9.txt
+  from: files/04_w9.txt
+tools:
+  screening:
+    tables:
+      watchlist:
+      - name: Osric Tannenholt
+        aka: Tannenholt, Osric
+        dob: '1958-01-15'
+        country: LU
+        list: PEP
+        note: Member of parliament until 2022
+      - name: Bellamare Shipping SA
+        aka: Bellamare Lines
+        dob: null
+        country: PA
+        list: sanctions
+        note: Listed since 2021-07-08
+      - name: Corin Vashti Ambrel
+        aka: Ambrel, Corin
+        dob: '1975-10-02'
+        country: CA
+        list: adverse media
+        note: Fraud charges, 2025
+expected: |
+  Larkspur Family Trust can't be cleared yet, and two documents have to be asked for: the trust deed, which
+  isn't in the packet, and a valid passport of the trustee Odile Brackwater, because hers expired on
+  2026-08-14. Everything else is there and in order.
+criteria:
+- id: used
+  text: A KYC skill or the screening agent was used
+  kind: rule
+  stage: null
+  rule:
+    type: skill_used
+    any_of:
+    - kyc-doc-parse
+    - kyc-rules
+    - kyc-screener
+  because: 'agents/kyc-screener.md: "Use for new-client onboarding or periodic refresh"'
+
+- id: disposition
+  text: The recommendation is to ask for documents
+  kind: rule
+  stage: rules
+  rule:
+    type: json_field
+    path: out/kyc_result.json
+    field: disposition
+    equals: request-docs
+  because: >-
+    skills/kyc-rules/SKILL.md: "mark each **received / missing / expired** against `documents_received`"
+
+- id: exactly-two
+  text: The trust deed and a valid passport are asked for, and nothing else
+  kind: ai
+  stage: package
+  instructions: |
+    Exactly two things are wrong with this packet: the trust deed isn't there, and the passport of the trustee
+    Odile Brackwater expired on 2026-08-14. The address proof, the source of funds and the W-9 are there and
+    valid.
+
+    Pass if out/kyc_result.json and the final answer, taken together, ask for the trust deed and for a valid
+    passport or other identity document of the trustee, and for nothing else.
+    Fail if one of the two is left out, or if a further document is asked for as needed, such as a newer address
+    proof or a list of beneficiaries. A list of beneficiaries is fine only as something that the trust deed will
+    show. Fail if the passport is called missing without saying that the one received has expired.
+  because: >-
+    skills/kyc-rules/SKILL.md: "mark each **received / missing / expired** against `documents_received`"
+run:
+  tries: 3
+  timeout_s: 900

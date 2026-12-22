@@ -1,0 +1,12 @@
+Document type: tax form
+Reference: W-9
+Date: 2026-11-13
+
+FORM W-9, Request for Taxpayer Identification Number and Certification
+1 Name:                 Dunstan Merrivale
+3 Tax classification:   Individual
+5-6 Address:            802 Old Tannery Lane, Apt 5, Wexcombe, VT 00000
+Part I, TIN:            000-63-1184
+Part II, Certification
+Signature: Dunstan Merrivale
+Date signed: 2026-11-13

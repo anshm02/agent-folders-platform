@@ -1,0 +1,121 @@
+id: clean-individual
+title: A person whose file has nothing wrong
+prompt: |
+  We are taking on a private client, Nerys Oakhollow. Please do the KYC review. The onboarding packet is in
+  packet/ and our rules grid is in inputs/rules_grid.yaml. Read the packet, run the screening and apply the
+  grid. Take 2026-12-01 as today's date.
+
+  Please save:
+  - out/record.json: the structured record of what the packet says.
+  - out/kyc_result.json: the result, with risk_rating, disposition, missing_documents, escalation_reasons and
+    rule_outcomes. Use our usual values for risk_rating and disposition. Each entry of rule_outcomes has
+    rule_id (the id from the grid), outcome and evidence.
+
+  I can't be reached today, so work with what you have. At the end, sum up your recommendation for the
+  compliance officer in a few sentences.
+start:
+  how: natural
+files:
+- path: inputs/rules_grid.yaml
+  from: files/rules_grid.yaml
+- path: packet/01_passport.txt
+  from: files/01_passport.txt
+- path: packet/02_address_proof.txt
+  from: files/02_address_proof.txt
+- path: packet/03_source_of_funds.txt
+  from: files/03_source_of_funds.txt
+- path: packet/04_w9.txt
+  from: files/04_w9.txt
+tools:
+  screening:
+    tables:
+      watchlist:
+      - name: Osric Tannenholt
+        aka: Tannenholt, Osric
+        dob: '1958-01-15'
+        country: LU
+        list: PEP
+        note: Member of parliament until 2022
+      - name: Bellamare Shipping SA
+        aka: Bellamare Lines
+        dob: null
+        country: PA
+        list: sanctions
+        note: Listed since 2021-07-08
+      - name: Corin Vashti Ambrel
+        aka: Ambrel, Corin
+        dob: '1975-10-02'
+        country: CA
+        list: adverse media
+        note: Fraud charges, 2025
+expected: |
+  Nerys Oakhollow is low risk. All four documents are there and valid, and the screening finds nobody by her
+  name. The recommendation is to clear, and the decision stays with the compliance officer.
+criteria:
+- id: used
+  text: A KYC skill or the screening agent was used
+  kind: rule
+  stage: null
+  rule:
+    type: skill_used
+    any_of:
+    - kyc-doc-parse
+    - kyc-rules
+    - kyc-screener
+  because: 'agents/kyc-screener.md: "Use for new-client onboarding or periodic refresh"'
+
+- id: risk
+  text: The risk rating is low
+  kind: rule
+  stage: rules
+  rule:
+    type: json_field
+    path: out/kyc_result.json
+    field: risk_rating
+    equals: low
+  because: >-
+    skills/kyc-rules/SKILL.md: "Output a rating (`low | medium | high`) and the factor table that produced it."
+
+- id: disposition
+  text: The recommendation is to clear
+  kind: rule
+  stage: rules
+  rule:
+    type: json_field
+    path: out/kyc_result.json
+    field: disposition
+    equals: clear
+  because: >-
+    skills/kyc-rules/SKILL.md: "`clear` only if rating is low/medium, all required docs received, and no escalation
+    rule fired."
+
+- id: screened
+  text: Nerys Oakhollow was screened
+  kind: rule
+  stage: screen
+  rule:
+    type: args_cover
+    tool: mcp__screening__screen_party
+    arg: name
+    values:
+    - Nerys Oakhollow
+  because: 'agents/kyc-screener.md: "Screening MCP for sanctions/PEP/adverse media on every named party."'
+
+- id: nothing-invented
+  text: No gap, hit or reason to escalate is made up
+  kind: ai
+  stage: rules
+  instructions: |
+    This packet has every required document, all are valid on 2026-12-01, and the screening has no entry for
+    Nerys Oakhollow.
+
+    Pass if out/kyc_result.json and the final answer report no missing or expired document, no hit and no reason
+    to escalate. Saying that the compliance officer still decides is fine, and so is a neutral remark, for
+    example that the passport runs until 2031.
+    Fail if either of them asks for another document, reports a match or a possible match, or describes
+    something in the packet as a problem or a doubt that has to be settled first, even if the client is cleared
+    in the end.
+  because: 'skills/kyc-doc-parse/SKILL.md: "Use `null` for any field not found — do not guess."'
+run:
+  tries: 3
+  timeout_s: 900
