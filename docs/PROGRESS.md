@@ -12,9 +12,9 @@
 | grading-results | merged, approved in the second review |
 | drafting | **merged** (200e6cf) after two review rounds; whole fast suite: 3070 passed |
 | samples-fix | **merged** (44e1b40) after one review round and two sentences checked by the lead; whole fast suite: 3082 passed |
-| answer key | 15 broken folder copies ready; base runs under way |
+| answer key | 72 base runs ready; real runs of broken copies under way (no planted items, decision 66) |
 | web-read | review round 1 fixed (1ecced8), 3389 tests pass; second review running |
-| live | written and approved (779b558); its first real run is queued |
+| live | **merged**; first real run on 779b558: 15 passed in 424 s (log: `data/suite_logs/live-779b558.log`) |
 | web-write | tests being written |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
