@@ -720,3 +720,367 @@ def test_to_dict_is_plain_json_with_every_field(transcript):
     assert STEP_FIELDS <= data["steps"][0].keys()
     assert data["steps"][1] == trace.steps[1].to_dict()
     assert (data["steps"][1]["kind"], data["steps"][1]["name"]) == ("skill", GL_RECON)
+
+
+# --- background agents report through a notification -----------------------
+
+LAUNCHED = "Async agent launched successfully."
+
+
+def side_row(row):
+    return {**row, "isSidechain": True}
+
+
+def launch_row(id, agent_id):
+    return t_answered(id, LAUNCHED) | {"toolUseResult": {"status": "async_launched", "agentId": agent_id}}
+
+
+def t_notified(id, status, report):
+    note = (
+        f"<task-notification>\n<task-id>x</task-id>\n<tool-use-id>{id}</tool-use-id>\n<status>{status}</status>\n"
+        f"<summary>Agent stopped</summary>\n<result>{report}</result>\n</task-notification>"
+    )
+    return t_user(note, origin={"kind": "task-notification"})
+
+
+@pytest.fixture(params=["stream", "transcript"])
+def background_run(request, run_dir):
+    """A background agent whose last text is 'Last words.', then one notification per (status, report)."""
+
+    def build(*notes):
+        ask = call("a1", "Agent", subagent_type="x:helper", prompt="go")
+        if request.param == "stream":
+            return run_dir([
+                init(),
+                said(ask),
+                answered("a1", LAUNCHED, tool_use_result={"status": "async_launched", "agentId": "aa"}),
+                said(text("Last words."), parent="a1", mid="s1"),
+                *(
+                    {"type": "system", "subtype": "task_notification", "tool_use_id": "a1", "status": s, "summary": r}
+                    for s, r in notes
+                ),
+                said(text("Done."), mid="m2"),
+                result(),
+            ])  # fmt: skip
+        main = [
+            t_user("Start."),
+            t_said(ask, mid="m1"),
+            launch_row("a1", "aa"),
+            *(t_notified("a1", s, r) for s, r in notes),
+            t_said(text("Done."), mid="m2"),
+        ]
+        side = [side_row(t_user("go")), side_row(t_said(text("Last words."), mid="s1"))]
+        return run_dir(main, prompt=None, subagents={"aa": ({"agentType": "x:helper", "toolUseId": "a1"}, side)})
+
+    return build
+
+
+def test_recorded_background_agents_report_their_answer(stream, transcript):
+    from_stream = only(parse(stream("background_subagent")), kind="agent")
+    from_transcript = only(parse(transcript), kind="agent")
+
+    assert from_stream.output.startswith("The GL balances tool returned one line for 2026-05-05:")
+    assert from_transcript.output.startswith("The first workflow step is **Pull balances**.")
+    assert from_transcript.output.endswith("isolates breaks over threshold.")
+    assert not from_stream.is_error and not from_transcript.is_error
+
+
+def test_the_notified_report_wins_over_the_agents_last_text(background_run):
+    step = only(parse(background_run(("completed", "Full report.\nTwo lines."))), kind="agent")
+
+    assert (step.output, step.is_error) == ("Full report.\nTwo lines.", False)
+
+
+@pytest.mark.parametrize("status", ["failed", "killed"])
+def test_an_agent_that_did_not_complete_is_an_error(background_run, status):
+    assert only(parse(background_run((status, "Stopped."))), kind="agent").is_error is True
+
+
+def test_the_last_of_several_notifications_wins(background_run):
+    recovered = background_run(("failed", "First try."), ("completed", "Second try."))
+
+    step = only(parse(recovered), kind="agent")
+
+    assert (step.output, step.is_error) == ("Second try.", False)
+
+
+def test_a_background_agent_that_never_reports_has_no_output(background_run):
+    trace = parse(background_run())
+
+    assert only(trace, kind="agent").output is None
+    assert only(trace, actor="x:helper").text == "Last words."
+
+
+@pytest.fixture
+def nested_run(run_dir):
+    """An outer agent starts an inner one in the background; the inner one reports in the outer's file."""
+
+    def build(with_meta=True):
+        main = [
+            t_user("Start."),
+            t_said(call("a1", "Agent", subagent_type="x:outer", prompt="go"), mid="m1"),
+            launch_row("a1", "zz"),
+            t_notified("a1", "completed", "Outer report."),
+            t_said(text("Done."), mid="m2"),
+        ]
+        outer = [
+            t_user("go"),
+            t_said(call("a2", "Agent", subagent_type="x:inner", prompt="dig"), mid="s1"),
+            launch_row("a2", "aa"),
+            t_notified("a2", "completed", "Inner report."),
+            t_said(text("Outer words."), mid="s2"),
+        ]
+        inner = [t_user("dig"), t_said(text("Inner words."), mid="s3")]
+        path = run_dir(main, prompt=None, subagents={
+            "zz": ({"agentType": "x:outer", "toolUseId": "a1"}, [side_row(r) for r in outer]),
+            "aa": ({"agentType": "x:inner", "toolUseId": "a2"}, [side_row(r) for r in inner]),
+        })  # fmt: skip
+        if not with_meta:
+            for meta in (path / "subagents").glob("*.meta.json"):
+                meta.unlink()
+        return path
+
+    return build
+
+
+def test_a_nested_agent_reports_inside_its_parents_file(nested_run):
+    trace = parse(nested_run())
+
+    assert only(trace, name="x:inner").output == "Inner report."
+    assert only(trace, name="x:outer").output == "Outer report."
+    assert kinds(trace).count("prompt") == 1
+
+
+# --- linking subagent files ------------------------------------------------
+
+
+@pytest.mark.parametrize("damage", ["missing", "half-written"])
+def test_a_subagent_without_usable_meta_is_linked_by_its_launch_row(transcript, damage):
+    intact = [s.to_dict() for s in parse(transcript).steps]
+    meta = next((transcript / "subagents").glob("*.meta.json"))
+    if damage == "missing":
+        meta.unlink()
+    else:
+        meta.write_text(meta.read_text()[:60])
+
+    assert [s.to_dict() for s in parse(transcript).steps] == intact
+
+
+def test_nested_subagents_without_meta_are_linked_by_their_launch_rows(nested_run):
+    trace = parse(nested_run(with_meta=False))
+
+    assert [(s.kind, s.actor) for s in trace.steps] == [
+        ("prompt", "main"),
+        ("agent", "main"),
+        ("agent", "x:outer"),
+        ("text", "x:inner"),
+        ("text", "x:outer"),
+        ("final", "main"),
+    ]
+
+
+def test_sidechain_rows_in_the_main_file_are_not_credited_to_main(run_dir):
+    rows = [
+        t_user("Start."),
+        t_said(call("a1", "Agent", subagent_type="x:helper", prompt="go"), mid="m1"),
+        side_row(t_user("go")),
+        side_row(t_said(call("t1", "Bash", command="ls"), mid="s1")),
+        side_row(t_answered("t1", "a.txt")),
+        t_answered("a1", "Report."),
+        t_said(text("Done."), mid="m2"),
+        side_row(t_said(text("Side words."), mid="s2")),
+    ]
+
+    trace = parse(run_dir(rows, prompt=None))
+
+    assert trace.final_text == "Done."
+    assert [s.kind for s in trace.steps if s.actor == "main"] == ["prompt", "agent", "final"]
+
+
+# --- how a transcript ended ------------------------------------------------
+
+API_ERROR = t_said(text("API Error: 500 overloaded"), mid="e1", isApiErrorMessage=True)
+INTERRUPTED = t_user([text("[Request interrupted by user]")])
+HALF_DONE = [t_user("Start."), t_said(text("Working."), call("t1", "Bash", command="sleep 999"), mid="m1")]
+FINISHED_TURN = [t_user("Start."), t_said(text("First answer."), mid="m1")]
+
+
+def test_a_transcript_ending_in_an_api_error_has_that_error(run_dir):
+    trace = parse(run_dir([t_user("Start."), API_ERROR], prompt=None))
+
+    assert "API Error: 500 overloaded" in (trace.error or "")
+
+
+@pytest.mark.parametrize(
+    "rows", [HALF_DONE, [t_user("Start.")], [*FINISHED_TURN, t_user("And now?")]], ids=["call", "prompt", "second prompt"]
+)
+def test_a_transcript_ending_unanswered_ended_early(run_dir, rows):
+    trace = parse(run_dir(rows, prompt=None))
+
+    assert "ended early" in (trace.error or "")
+    assert trace.final_text == ""
+
+
+def test_an_interruption_is_an_error_and_not_a_prompt(run_dir):
+    trace = parse(run_dir([t_user("Start."), t_said(text("Working."), mid="m1"), INTERRUPTED], prompt=None))
+
+    assert "interrupted" in (trace.error or "").lower()
+    assert [s.text for s in trace.steps if s.kind == "prompt"] == ["Start."]
+
+
+@pytest.mark.parametrize(
+    "trouble", [[t_user("Start."), API_ERROR], HALF_DONE, [*HALF_DONE, INTERRUPTED]], ids=["api", "call", "interrupt"]
+)
+def test_a_session_that_recovers_has_no_error(run_dir, trouble):
+    trace = parse(run_dir([*trouble, t_user("Go on."), t_said(text("Finished."), mid="m9")], prompt=None))
+
+    assert not trace.error
+    assert trace.final_text == "Finished."
+    assert [s.text for s in trace.steps if s.kind == "prompt"] == ["Start.", "Go on."]
+
+
+def test_leaving_with_a_builtin_command_is_not_ending_early(run_dir):
+    leave = [t_user("<command-name>/exit</command-name>"), t_user("<local-command-stdout>Bye!</local-command-stdout>")]
+
+    trace = parse(run_dir([*FINISHED_TURN, *leave], prompt=None))
+
+    assert not trace.error
+    assert trace.final_text == "First answer."
+
+
+# --- each skill keeps its own instructions ---------------------------------
+
+
+def body_text(directory):
+    return f"Base directory for this skill: /work/skills/{directory}\n\nBODY of {directory}"
+
+
+def skill_bodies(trace):
+    return [(s.name, "BODY of" in (s.output or "")) for s in trace.steps if s.kind == "skill"]
+
+
+def test_recorded_skill_call_in_a_stream(stream):
+    trace = parse(stream("skill"))
+    step = only(trace, kind="skill")
+
+    assert step.name == GL_RECON
+    assert "produce a matched set and a break report" in step.output
+    assert kinds(trace) == ["prompt", *["tool"] * 7, "skill", "tool", "final"]
+
+
+# The second skill's folder may be named differently, or be the same skill loaded again.
+@pytest.mark.parametrize(("second", "directory"), [("x:two", "two"), ("x:two", "renamed"), ("x:one", "one")])
+@pytest.mark.parametrize("form", ["stream", "transcript"])
+def test_a_skill_without_a_body_does_not_take_the_next_ones(run_dir, form, second, directory):
+    one, two = call("t1", "Skill", skill="x:one"), call("t2", "Skill", skill=second)
+    body = [text(body_text(directory))]
+    if form == "stream":
+        synthetic = {
+            "type": "user", "parent_tool_use_id": None, "isSynthetic": True, "message": {"role": "user", "content": body},
+        }  # fmt: skip
+        rows = [init(), said(one), answered("t1", "Launching"), said(two, mid="m2"), answered("t2", "Launching")]
+        path = run_dir([*rows, synthetic, said(text("Done."), mid="m3"), result()])
+    else:
+        rows = [t_user("Start."), t_said(one, mid="m1"), t_answered("t1", "Launching"), t_said(two, mid="m2")]
+        meta_body = t_user(body, isMeta=True, sourceToolUseID="t2")
+        path = run_dir([*rows, t_answered("t2", "Launching"), meta_body, t_said(text("Done."), mid="m3")], prompt=None)
+
+    assert skill_bodies(parse(path)) == [("x:one", False), (second, True)]
+
+
+def test_a_skill_without_a_body_does_not_take_a_slash_commands(run_dir):
+    rows = [
+        t_user("Start."),
+        t_said(call("t1", "Skill", skill="x:one"), mid="m1"),
+        t_answered("t1", "Launching"),
+        t_said(text("Loaded."), mid="m2"),
+        t_user("<command-name>/x:two</command-name>"),
+        t_user([text(body_text("two"))], isMeta=True),
+        t_said(text("Done."), mid="m3"),
+    ]
+
+    assert skill_bodies(parse(run_dir(rows, prompt=None))) == [("x:one", False), ("x:two", True)]
+
+
+def test_a_slash_command_never_names_a_subagents_skill(run_dir):
+    # The subagent has the skill preloaded, so its file has the body but no Skill call.
+    main = [
+        t_user("<command-name>/x:plan</command-name>"),
+        t_said(call("a1", "Agent", subagent_type="x:helper", prompt="go"), mid="m1"),
+        t_answered("a1", "Report."),
+        t_said(text("Done."), mid="m2"),
+    ]
+    side = [
+        side_row(t_user("go")),
+        side_row(t_user([text(body_text("gl-recon"))], isMeta=True)),
+        side_row(t_said(text("Report."), mid="s1")),
+    ]
+    subagents = {"aa": ({"agentType": "x:helper", "toolUseId": "a1"}, side)}
+
+    trace = parse(run_dir(main, prompt=None, subagents=subagents))
+
+    assert only(trace, kind="skill", actor="x:helper").name.split(":")[-1] == "gl-recon"
+
+
+# --- rows that are easy to lose --------------------------------------------
+
+
+@pytest.mark.parametrize("form", ["stream", "transcript"])
+def test_a_result_without_its_call_is_kept_as_unknown(run_dir, form):
+    if form == "stream":
+        path = run_dir([init(), answered("lost", "cash 100"), said(text("Done.")), result()])
+    else:
+        rows = [t_user("Start."), t_answered("lost", "cash 100"), t_said(text("Done."), mid="m1")]
+        path = run_dir(rows, prompt=None)
+
+    step = only(parse(path), kind="tool")
+
+    assert (step.name, step.output, step.tool_use_id) == ("unknown", "cash 100", "lost")
+
+
+def test_a_message_typed_while_the_agent_works_is_a_prompt(run_dir):
+    # Inferred shape: no recording has a queued_command attachment yet.
+    def attachment(type, prompt):
+        return {"type": "attachment", "sessionId": "s1", "attachment": {"type": type, "prompt": prompt}}
+
+    rows = [
+        t_user("Start."),
+        t_said(call("t1", "Bash", command="ls"), mid="m1"),
+        t_answered("t1", "a.txt"),
+        attachment("queued_command", "Check cash too."),
+        attachment("something_else", "IGNORE-ME"),
+        t_said(text("Done."), mid="m2"),
+    ]
+
+    trace = parse(run_dir(rows, prompt=None))
+
+    assert [(s.kind, s.text) for s in trace.steps if s.kind != "tool"] == [
+        ("prompt", "Start."),
+        ("prompt", "Check cash too."),
+        ("final", "Done."),
+    ]
+    assert kinds(trace) == ["prompt", "tool", "prompt", "final"]
+    assert "IGNORE-ME" not in dumped(trace)
+
+
+def test_denied_calls_in_a_transcript_are_listed(run_dir):
+    refusal = "Permission to use Read has been denied because Claude Code is running in don't ask mode."
+
+    def replied(id, content, is_error):
+        block = {"type": "tool_result", "tool_use_id": id, "content": content, "is_error": is_error}
+        return t_user([block])
+
+    rows = [
+        t_user("Start."),
+        t_said(call("t1", "Read", file_path="/secret.txt"), mid="m1"),
+        replied("t1", refusal, True),
+        t_said(call("t2", "Bash", command="false"), mid="m2"),
+        replied("t2", "Exit code 1", True),
+        t_said(call("t3", "Bash", command="cat notes.txt"), mid="m3"),
+        replied("t3", refusal, False),
+        t_said(text("Done."), mid="m4"),
+    ]
+
+    trace = parse(run_dir(rows, prompt=None))
+
+    assert trace.denials == [{"tool": "Read", "input": {"file_path": "/secret.txt"}}]
