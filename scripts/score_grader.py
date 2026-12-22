@@ -26,7 +26,6 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 DATA = pathlib.Path(os.environ.get("EVALCORE_DATA", ROOT / "data"))
 TARGETS = {"agreement": 0.90, "false_pass_rate": 0.05, "consistency": 0.95, "quotes_verified": 1.0}
 VERDICTS = ("passed", "failed")
-SHARED_CODE = ("bundle", "trace", "matching", "documents", "stored_workspace", "claude_cli")  # what grading also uses
 
 
 def load_items(split):
@@ -61,7 +60,7 @@ def cache_key(item, version):
 
     code = pathlib.Path(grader.__file__).parent
     files = sorted(p for p in item["run_dir"].rglob("*") if p.is_file())
-    files += sorted(code.glob("*.py")) + [code.parent / f"{name}.py" for name in SHARED_CODE]
+    files += sorted(code.glob("*.py")) + [code.parent / f"{name}.py" for name in (*grader.SHARED_CODE, "stored_workspace")]
     files += sorted(p for p in (code / "versions" / version).rglob("*") if p.is_file())
     digest = hashlib.sha256(json.dumps(sorted(label["criterion_id"] for label in item["labels"])).encode())
     for path in files:

@@ -11,7 +11,7 @@
 | samples | tests being written |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
-| grader | round-2 tests committed (f6a0831); last nine points being fixed, then the lead checks |
+| grader | merged after two review rounds; the last nine points fixed and checked by the lead. Tuning waits for the answer key |
 | everything after | see `PLAN.md` and `SLICES.md` |
 
 **How the lead works**
