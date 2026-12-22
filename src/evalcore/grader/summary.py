@@ -1,8 +1,9 @@
 """\"Why it failed\": a short explanation of a failed run, from its failed grades."""
 
+from evalcore.asking import is_filled, object_schema
 from evalcore.bundle import RunBundle
 from evalcore.grader import version_store
-from evalcore.grader.asking import ask, is_filled, object_schema
+from evalcore.grader.asking import ask
 from evalcore.grader.render import render_run
 from evalcore.grader.tags import block
 
