@@ -9,7 +9,6 @@ from evalcore.drafting import data_problems
 from evalcore.store import Store
 
 FETCH = "scripts/fetch_samples.sh"
-SHARED_BY_CLAUDE = {"skills", "agents", "plugins"}  # the parts of ~/.claude that a person may want to test
 
 # The parts of a setup and what each must be. Any other part would silently do nothing, so it is refused.
 SETUP = {"id": str, "title": str, "stages": list, "tools": dict, "env": dict}
@@ -29,32 +28,13 @@ def add_folder(store: Store, source: Path, title: str | None, setup: dict | None
 
 
 def check_folder(source: Path, data: Path) -> None:
-    """Raise ValueError if this can't be tested, or must not be copied: every version is a full copy."""
+    """Raise ValueError if this can't be tested or must not be copied."""
     if not source.is_dir():
         raise ValueError(f"Not a folder: {source}")
-    real = source.resolve()
-    for inside, what in ((Path.home(), "your whole home folder"), (data, "evalcore's own data")):
-        if folders.is_inside(inside.resolve(), real):
-            raise ValueError(f"{source} contains {what}. Name only the folder of the skill or agent.")
-    if _is_private_to_claude(real):
-        raise ValueError(
-            f"{source} has files of Claude Code itself, such as your login or your sessions. "
-            "From its folder, add only a single skill, agent folder or plugin."
-        )
+    folders.check_place(source, data)
     about = folders.describe(source)
     if not about["skills"] and not about["agents"]:
         raise ValueError(f"No skill or agent found in {source}. Name the folder that has the SKILL.md.")
-
-
-def _is_private_to_claude(real: Path) -> bool:
-    """Whether this real path is ~/.claude, contains it, or is in it but not in its skills, agents or plugins."""
-    claude = (Path.home() / ".claude").resolve()
-    if folders.is_inside(claude, real):
-        return True
-    if not folders.is_inside(real, claude):
-        return False
-    parts = next(real.relative_to(parent).parts for parent in real.parents if parent.samefile(claude))
-    return len(parts) < 2 or parts[0].casefold() not in SHARED_BY_CLAUDE
 
 
 def _check_tests_fit(store: Store, folder_id: str, setup: dict) -> None:

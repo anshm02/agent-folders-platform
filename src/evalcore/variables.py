@@ -6,8 +6,8 @@ from evalcore import claude_cli
 
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 SET_BY_THE_RUN = set(claude_cli.child_env("tmp", "zdot", [], None))
-# These change how claude, its shell or its connection work.
-STEERING = re.compile(r"(CLAUDE|ANTHROPIC|NODE_|DYLD_|LD_).*|BASH_ENV|ENV|.*_PROXY")
+# These change how claude, its programs or its connection work.
+STEERING = re.compile(r"(CLAUDE|ANTHROPIC|NODE_|BUN_|DYLD_|LD_|GIT_|SSL_).*|BASH_ENV|ENV|RIPGREP_CONFIG_PATH|.*_PROXY")
 
 
 def check(env: dict) -> None:
