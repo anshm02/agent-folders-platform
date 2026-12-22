@@ -11,14 +11,17 @@ stored. No model and no network; the real ~/.claude is out of bounds (handrun_ki
 - `folder list` has one line for each folder. It counts drafts too.
 - A sample whose folder was added by hand before gets its tests there. A person's own folder that has the name of a
   sample is left alone, and the sample is added beside it.
+- A new setup is held against drafts and approved tests, not against retired ones.
 """
 
+import json
 import re
 import shutil
 import tarfile
 from pathlib import Path
 
 import pytest
+import yaml
 from fake_programs import fake_claude
 from form_kit import Form, snapshot
 from handrun_kit import away_from_real_claude, cli, tree  # noqa: F401 (the first is a fixture)
@@ -27,7 +30,7 @@ from samples_kit import CONTRACTS, REPO, SAMPLES
 from web_kit import Site, says, says_not, words
 
 import evalcore
-from evalcore import cases, folders, jobs
+from evalcore import cases, claude_cli, cli as commands, folders, jobs
 from evalcore.runner import ClaudeCodeRunner
 from evalcore.store import Store
 
@@ -450,6 +453,315 @@ def test_an_approved_sample_test_runs_with_its_files_and_tools(product, tmp_path
     assert wanted and wanted <= found
 
 
+# --- what must not get in ------------------------------------------------------------------
+
+
+@pytest.fixture
+def typed(product, monkeypatch, capsys):
+    """Like `product.run`, but in this process, for the many small refusals. HOME is the made-up one here too."""
+    monkeypatch.setenv("EVALCORE_DATA", str(product.data))
+
+    def run(*args):
+        code = commands.main([str(arg) for arg in args])
+        done = capsys.readouterr()
+        return code, done.out, done.err
+
+    return run
+
+
+@pytest.fixture
+def refused(typed, product):
+    """Runs a command that must be refused in one line, with nothing changed. Returns the line, without `hide`."""
+
+    def run(*args, hide=()):
+        before = product.stored()
+        code, out, err = typed(*args)
+        assert code == 1, f"it was accepted: {out}"
+        assert out == "" and len(err.strip().splitlines()) == 1, err
+        assert product.stored() == before, "something was stored"
+        for path in hide:
+            err = err.replace(str(path), "")
+        return err
+
+    return run
+
+
+def ignores_case(folder):
+    """Most Macs do. `folder` must have a letter in its name."""
+    return folder.with_name(folder.name.swapcase()).exists()
+
+
+@pytest.fixture
+def claude_folder(product):
+    """A made-up ~/.claude, with a skill in every place, so that only the place can be the reason to refuse."""
+    root = product.home / ".claude"
+    write(root / ".credentials.json", "a secret login")
+    for place in ("skills/my-skill", "projects/work", "plugins/marketplaces/team/plugins/closing/skills/close"):
+        write(root / place / "SKILL.md", SKILL)
+    return root
+
+
+SETTINGS = {
+    "itself": lambda root, tmp: root,
+    "a folder in it": lambda root, tmp: root / "projects" / "work",
+    "a way back out of a skill": lambda root, tmp: root / "skills" / "my-skill" / ".." / "..",
+    "a link to it": lambda root, tmp: linked(tmp / "handy", root),
+    "a link to a folder in it": lambda root, tmp: linked(tmp / "handy", root / "projects" / "work"),
+    "a skill that is a link to another place in it": lambda root, tmp: linked(
+        root / "skills" / "linked", root / "projects" / "work"
+    ),
+}
+
+
+def linked(link, target):
+    link.symlink_to(target)
+    return link
+
+
+@pytest.mark.parametrize("place", SETTINGS)
+def test_claude_codes_own_folder_is_refused(refused, product, claude_folder, tmp_path, place):
+    """It holds the login and every session. Each version would be a full copy."""
+    path = SETTINGS[place](claude_folder, tmp_path)
+
+    said = refused("folder", "add", path, hide=[path, claude_folder])
+
+    says(said, "Claude")
+    says_not(said, "No skill")
+    assert product.stored()[1] == []
+
+
+def test_claude_codes_own_folder_is_refused_in_any_letter_case(refused, claude_folder):
+    if not ignores_case(claude_folder):
+        pytest.skip("this disk tells letter cases apart")
+
+    says(refused("folder", "add", claude_folder.with_name(".CLAUDE"), hide=[claude_folder.parent]), "Claude")
+
+
+def test_a_folder_that_contains_claude_codes_folder_is_refused(refused, product, tmp_path):
+    """Such as a folder of settings that ~/.claude links to. The home folder isn't in it."""
+    dotfiles = tmp_path / "dotfiles"
+    write(dotfiles / "skills" / "notes" / "SKILL.md", SKILL)
+    write(dotfiles / "for claude" / ".credentials.json", "a secret login")
+    linked(product.home / ".claude", dotfiles / "for claude")
+
+    says(refused("folder", "add", dotfiles, hide=[dotfiles]), "Claude")
+
+    assert product.stored()[1] == []
+
+
+@pytest.mark.parametrize("place", ["skills/my-skill", "plugins/marketplaces/team/plugins/closing"])
+@pytest.mark.parametrize("through_a_link", [False, True])
+def test_a_skill_or_plugin_in_claude_codes_folder_can_be_added(
+    typed, product, claude_folder, tmp_path, place, through_a_link
+):
+    path = linked(tmp_path / "handy", claude_folder / place) if through_a_link else claude_folder / place
+
+    code, _, err = typed("folder", "add", path)
+
+    assert (code, err) == (0, "")
+    [folder] = product.folders
+    assert product.versions(folder) == [1]
+
+
+@pytest.mark.parametrize("whole", ["the home folder", "the folder above it"])
+def test_the_whole_home_folder_is_refused(refused, product, whole):
+    path = product.home if whole == "the home folder" else product.home.parent
+    write(path / "skills" / "notes" / "SKILL.md", SKILL)
+
+    says(refused("folder", "add", path), "home folder")
+
+
+@pytest.mark.parametrize("there", [False, True], ids=["new data folder", "data folder that is there"])
+def test_a_folder_with_the_data_in_it_is_refused_and_left_as_it_is(typed, notes, there):
+    """Every version would hold all versions before it. The data folder isn't made first and then refused."""
+    if there:
+        Store(notes / "data")
+    ignored = ["data"] if there else []  # opening a database changes its files
+    before = tree(notes, ignored)
+
+    code, _, err = typed("folder", "add", notes, "--data", notes / "data")
+
+    assert code == 1 and len(err.strip().splitlines()) == 1
+    says(err.replace(str(notes), ""), words(r"\bdata\b"))
+    assert tree(notes, ignored) == before
+    assert not (notes / "data" / "versions").exists()
+
+
+def test_a_folder_typed_in_another_letter_case_is_the_same_one(typed, product, notes):
+    if not ignores_case(notes):
+        pytest.skip("this disk tells letter cases apart")
+    assert typed("folder", "add", notes)[0] == 0
+    before = product.stored()
+
+    for spelling in (notes.with_name("NOTES"), notes.parent.with_name("Work") / "notes"):
+        code, out, _ = typed("folder", "add", spelling)
+        assert code == 0
+        says(out, "already", version(1))
+        assert product.stored() == before
+
+
+# --- setups that must not get in ----------------------------------------------------------
+
+
+def test_a_setup_that_is_no_text_is_refused(refused, notes, tmp_path):
+    (tmp_path / "setup.yaml").write_bytes(b"\x89PNG\r\n\x1a\n\xff\xfe\x00")
+
+    says(refused("folder", "add", notes, "--setup", tmp_path / "setup.yaml"), "It is not a text file.")
+
+
+SET_BY_THE_RUN = sorted(claude_cli.child_env("tmp", "zdot", [], {}))
+STEERING = [
+    "CLAUDECODE", "CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "NODE_OPTIONS", "NODE_EXTRA_CA_CERTS",
+    "DYLD_INSERT_LIBRARIES", "LD_PRELOAD", "BASH_ENV", "ENV", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+]  # fmt: skip
+NO_NAMES = ["", "MY-MODE", "1ST", "MY MODE", "MODE=1", "MÖDE", "MODE\n"]
+
+
+def with_env(**env):
+    return json.dumps({"env": env})  # JSON is YAML too
+
+
+@pytest.mark.parametrize("name", [*SET_BY_THE_RUN, *STEERING])
+@pytest.mark.parametrize("spelled", [str.upper, str.lower], ids=["upper", "lower"])
+def test_a_variable_that_steers_the_run_is_refused(refused, notes, tmp_path, name, spelled):
+    setup = write(tmp_path / "setup.yaml", with_env(MODE="test", **{spelled(name): "mine"}))
+
+    said = refused("folder", "add", notes, "--setup", setup, hide=[tmp_path])
+
+    assert re.search(rf"\b{re.escape(spelled(name))}\b", said), said
+
+
+@pytest.mark.parametrize("name", NO_NAMES)
+def test_a_name_that_no_variable_can_have_is_refused(refused, notes, tmp_path, name):
+    setup = write(tmp_path / "setup.yaml", with_env(**{name: "mine"}))
+
+    says(refused("folder", "add", notes, "--setup", setup, hide=[tmp_path]), "env", repr(name))
+
+
+def test_a_variable_with_a_null_character_is_refused(refused, notes, tmp_path):
+    setup = write(tmp_path / "setup.yaml", with_env(MODE="a\0b"))
+
+    said = refused("folder", "add", notes, "--setup", setup, hide=[tmp_path])
+
+    says(said, "MODE")
+    assert "\0" not in said
+
+
+def test_harmless_variables_are_kept(typed, product, notes, tmp_path):
+    """Some only look like the refused ones."""
+    env = {"DBT_PROFILES_DIR": ".", "_x1": "1", "HOMEPAGE": "a", "MY_PATH": "b", "ENVIRONMENT": "c", "LDAP_HOST": "d",
+           "PROXY_NAME": "e", "NODES": "f", "mode": "g"}  # fmt: skip
+
+    code, _, err = typed("folder", "add", notes, "--setup", write(tmp_path / "setup.yaml", with_env(**env)))
+
+    assert (code, err) == (0, "")
+    assert product.folders[0]["config"]["env"] == env
+
+
+@pytest.mark.parametrize("name, value", [
+    ("HOME", "/tmp"), ("node_options", "--require x.js"), ("CLAUDE_CONFIG_DIR", "/tmp"), ("MY-MODE", "a"), ("MODE", "a\0b"),
+], ids=["HOME", "node_options", "CLAUDE_CONFIG_DIR", "MY-MODE", "null character"])  # fmt: skip
+def test_a_stored_setup_with_such_a_variable_starts_no_claude(sample, name, value):
+    """It was stored before this was checked."""
+    config = {**sample.folder["config"]}
+    config["env"] = {**config["env"], name: value}
+    sample.store.execute("UPDATE folders SET config_json = ?", (json.dumps(config),))
+    case_id = sample.add_case("november")
+    jobs.start_batch(sample.store, "gl-reconciler", sample.version()["id"], [case_id], [MODEL], 1, "all")
+
+    jobs.Worker(sample.store, ClaudeCodeRunner(runs_root=sample.runs_root), lambda *_: None).run_until_idle()
+
+    runs = sample.store.all("SELECT status, error FROM runs")  # one that couldn't run may be tried again
+    assert {run["status"] for run in runs} == {"infra_error"}
+    assert all(name in run["error"] and "\0" not in run["error"] for run in runs), runs
+    assert sample.calls() == []
+
+
+BAD_TOOLS = {
+    "two servers that differ in letter case": ({"notes": {}, "Notes": {}}, "Notes"),
+    "a tool name with a space": ({"notes": {"get notes": {}}}, "get notes"),
+    "a tool name with a dot": ({"notes": {"get.notes": {}}}, "get.notes"),
+    "an empty tool name": ({"notes": {"": {}}}, "notes"),
+    "a property that is no mapping": (
+        {"notes": {"get": {"input": {"type": "object", "properties": {"day": "text"}}}}}, "day"),
+    "an input that is a list": ({"notes": {"get": {"input": {"type": "array"}}}}, "object"),
+    "an answer that is no number": ({"notes": {"get": {"answer": {"value": float("nan")}}}}, "notes.get"),
+    "an endless answer": ({"notes": {"get": {"answer": {"value": float("inf")}}}}, "notes.get"),
+    "an endless number inside an answer": (
+        {"notes": {"get": {"answer": {"value": {"rows": [{"amount": float("-inf")}]}}}}}, "notes.get"),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("bad", BAD_TOOLS)
+def test_fake_tools_that_would_break_a_run_are_refused(refused, notes, tmp_path, bad):
+    """Only what `bad` names is wrong: the rest of each tool is filled in here."""
+    servers, names = BAD_TOOLS[bad]
+    fine = {"description": "Get notes", "input": {"type": "object", "properties": {}}, "answer": {"value": 1}}
+    tools = {server: {name: {**fine, **tool} for name, tool in (given or {"get": {}}).items()}
+             for server, given in servers.items()}  # fmt: skip
+    setup = write(tmp_path / "setup.yaml", yaml.safe_dump({"tools": tools}))
+
+    says(refused("folder", "add", notes, "--setup", setup, hide=[tmp_path]), names)
+
+
+@pytest.fixture
+def with_tests(typed, product, notes, tmp_path):
+    """Tests of a folder with SETUP: a draft for its stage, an approved one for its tool, a retired one for both, and
+    one that fits any setup."""
+    assert typed("folder", "add", notes, "--setup", write(tmp_path / "setup.yaml", SETUP))[0] == 0
+    [folder] = product.folders
+    data = {"tools": {"notes": {"tables": {"notes": [{"day": "Monday"}]}}}}
+
+    def add(slug, stage=None, **changes):
+        used = {"id": "used", "text": "Uses it", "kind": "rule", "stage": stage,
+                "rule": {"type": "skill_used", "any_of": ["tidy-notes"]}}  # fmt: skip
+        doc = {"id": slug, "title": slug, "prompt": "Tidy up.", "expected": "Sorted.", "criteria": [used], **changes}
+        return cases.save(product.store, folder["id"], doc, source="hand")
+
+    add("fitting")
+    add("staged", stage="look")
+    tooled = add("tooled", **data)
+    cases.approve(product.store, tooled["id"], "Ansh", tooled["version"])
+    old = add("outworn", stage="look", **data)
+    product.store.execute("UPDATE cases SET status = 'retired' WHERE id = ?", (old["id"],))
+    return product
+
+
+def test_a_new_setup_that_tests_do_not_fit_is_refused_and_names_them(refused, with_tests, notes, tmp_path):
+    write(notes / "references" / "days.md", "Sunday first.\n")
+    setup = write(tmp_path / "other.yaml", "stages: [{id: write, title: Write}]\n")
+
+    said = refused("folder", "add", notes, "--title", "New", "--setup", setup, hide=[tmp_path])
+
+    says(said, "staged", "tooled")
+    says_not(said, "fitting", "outworn")
+
+
+def test_a_new_setup_that_only_a_retired_test_does_not_fit_is_taken(typed, with_tests, notes, tmp_path):
+    for slug in ("staged", "tooled"):
+        with_tests.store.execute("UPDATE cases SET status = 'retired' WHERE slug = ?", (slug,))
+
+    code, _, err = typed("folder", "add", notes, "--setup", write(tmp_path / "other.yaml", "env: {MODE: other}\n"))
+
+    assert (code, err) == (0, "")
+    assert with_tests.folders[0]["config"] == {"env": {"MODE": "other"}}
+
+
+# --- what to do next ----------------------------------------------------------------------
+
+
+def test_every_command_that_is_printed_can_be_pasted(product, notes, tmp_path):
+    """`evalcore` alone isn't on the PATH."""
+    product.with_samples()
+    said = [product.says("folder", "list"), product.says("folder", "add", notes), product.says("samples"),
+            product.says("folder", "add", notes, "--data", tmp_path / "other data")]  # fmt: skip
+
+    for text in said:
+        found = re.findall(r"(\S+ \S+ )?evalcore (?:folder|samples|serve)\b", " " + text)
+        assert found and set(found) == {"uv run "}, text
+    says(said[-1], f"uv run evalcore serve --data '{tmp_path / 'other data'}'")
+
+
 # --- the pages of a fresh start -----------------------------------------------------------
 
 
@@ -464,7 +776,7 @@ def test_the_empty_first_page_names_both_commands_until_there_is_a_folder(produc
     empty = site.get("/")
 
     for command in (r"evalcore folder add \S.*", r"evalcore samples"):
-        found = [text for text in commands_on(empty) if re.fullmatch(rf"(uv run )?{command}", text)]
+        found = [text for text in commands_on(empty) if re.fullmatch(rf"uv run {command}", text)]
         assert len(found) == 1, f"{command!r} isn't there to copy, only {commands_on(empty)}: {empty.text}"
 
     folders.register(product.store, notes)
