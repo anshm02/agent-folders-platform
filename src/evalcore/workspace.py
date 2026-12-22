@@ -39,6 +39,13 @@ PROGRAM_STARTERS = [
 ]
 
 
+class WorkFolderLost(Exception):
+    """The agent's doing, unlike any other problem with keeping the files."""
+
+    def __init__(self):
+        super().__init__("The agent removed or replaced its work folder")
+
+
 @dataclass(frozen=True)
 class Workspace:
     runs_root: Path
@@ -68,11 +75,9 @@ def prepare(
 
     `env` reaches the agent's shell. `tool_env` is a virtual environment, first on its PATH.
     """
-    for part in (run_id, name):
-        if part in ("", "..") or Path(part).name != part:
-            raise ValueError(f"Not a plain name: {part!r}")
-    # Real paths throughout: the sandbox compares real paths, and /var is a link on macOS.
-    runs_root = Path(runs_root or Path(tempfile.gettempdir(), "agent-evals")).resolve()
+    check_plain_name(run_id)
+    check_plain_name(name)
+    runs_root = real_runs_root(runs_root)
     if runs_root.is_relative_to(_shared_scratch()):
         raise ValueError(
             f"Runs can't be kept in {_shared_scratch()}, the temp folder that Claude sessions share: "
@@ -86,6 +91,16 @@ def prepare(
     except BaseException:
         _remove(root)
         raise
+
+
+def check_plain_name(name: str) -> None:
+    if name in ("", "..") or Path(name).name != name:
+        raise ValueError(f"Not a plain name: {name!r}")
+
+
+def real_runs_root(given: str | Path | None) -> Path:
+    """Real paths throughout: the sandbox compares real paths, and /var is a link on macOS."""
+    return Path(given or Path(tempfile.gettempdir(), "agent-evals")).resolve()
 
 
 def _build(
@@ -257,15 +272,20 @@ def snapshot(ws: Workspace) -> dict[str, str]:
 
 
 def collect(ws: Workspace, before: dict[str, str], dest: str | Path) -> None:
-    """Keep the outcome of a run in `dest`: the changed files, the whole work folder and the tool log."""
+    """Keep the outcome of a run in `dest`: the changed files, the whole work folder and the tool log.
+
+    If the work folder is gone, an empty one is kept, so the run can be graded, and WorkFolderLost is raised.
+    """
     dest = Path(dest)
     (dest / "after").mkdir(parents=True, exist_ok=True)
     log = ws.root / TOOL_LOG  # first, so it is kept even if storing the rest fails
     (dest / TOOL_LOG).write_bytes(log.read_bytes() if log.exists() else b"")
     claude_cli.kill_processes_in(ws.root)  # so nothing changes the files while they are read
-    if ws.work.is_symlink():
-        raise ValueError(f"The agent replaced its work folder with a link: {ws.work}")
-    _make_accessible(ws.work)
+    _make_accessible(ws.root)
+    lost = ws.work.is_symlink() or not ws.work.is_dir()
+    if lost:
+        ws.work.unlink(missing_ok=True)
+        ws.work.mkdir()
 
     skipped = []
     for rel, digest in snapshot(ws).items():
@@ -283,6 +303,8 @@ def collect(ws: Workspace, before: dict[str, str], dest: str | Path) -> None:
 
     with tarfile.open(dest / "workspace.tar", "w") as archive:
         archive.add(ws.work, arcname=".")  # links are stored as links
+    if lost:
+        raise WorkFolderLost
 
 
 def cleanup(ws: Workspace) -> None:
@@ -291,6 +313,15 @@ def cleanup(ws: Workspace) -> None:
         raise ValueError(f"Not a run folder: {ws.root}")
     claude_cli.kill_processes_in(ws.root)
     _remove(ws.root)
+
+
+def discard(run_id: str, runs_root: str | Path | None = None) -> None:
+    """Remove what a killed evalcore left of a run: its processes and its folder."""
+    check_plain_name(run_id)
+    root = real_runs_root(runs_root) / run_id
+    if root.is_dir() and not root.is_symlink():
+        claude_cli.kill_processes_in(root)
+        _remove(root)
 
 
 def _remove(root: Path) -> None:

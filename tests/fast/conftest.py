@@ -2,6 +2,7 @@ import sys
 
 import pytest
 from fake_programs import real_program
+from sample_folder import sample  # noqa: F401 (a fixture)
 
 started = []
 

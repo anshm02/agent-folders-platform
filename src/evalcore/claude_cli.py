@@ -39,8 +39,17 @@ class RateLimit:
     kind: str | None = None  # such as "five_hour"
 
 
+class RateLimited(Exception):
+    """The subscription's limit was reached. Try again after `resets_at` (seconds since 1970), if known."""
+
+    def __init__(self, resets_at: int | None = None):
+        super().__init__("The usage limit was reached")
+        self.resets_at = resets_at
+
+
 @dataclass(frozen=True)
 class RunResult:
+    argv: list[str]
     exit_code: int
     timed_out: bool
     duration_ms: int
@@ -122,7 +131,7 @@ def run(
         stderr_tail = stderr.read().decode(errors="replace")
 
     result, rate_limit = _read_outcome(Path(stdout_path))
-    return RunResult(process.returncode, timed_out, duration_ms, result, rate_limit, stderr_tail)
+    return RunResult(command, process.returncode, timed_out, duration_ms, result, rate_limit, stderr_tail)
 
 
 def _find_claude(given: str | None) -> str:

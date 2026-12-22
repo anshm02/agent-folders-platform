@@ -58,7 +58,8 @@ CREATE TABLE IF NOT EXISTS batches (
     status TEXT NOT NULL,
     created_at TEXT NOT NULL,
     finished_at TEXT,
-    error TEXT
+    error TEXT,  -- why the whole batch stopped
+    one_at_a_time INTEGER NOT NULL DEFAULT 0  -- set when it hits a rate limit
 );
 CREATE TABLE IF NOT EXISTS runs (
     id TEXT PRIMARY KEY NOT NULL,  -- also the name of its directory in runs/
@@ -80,8 +81,21 @@ CREATE TABLE IF NOT EXISTS runs (
     final_text TEXT,
     error TEXT,
     session_id TEXT,
-    title TEXT
+    title TEXT,
+    owner TEXT,  -- the worker and process that are running or grading it now
+    template_hash TEXT,  -- of the test's workspace template when the batch was started
+    retried INTEGER NOT NULL DEFAULT 0,  -- this attempt is the retry after an infrastructure error
+    attempt INTEGER NOT NULL DEFAULT 1,  -- of this try, not counting rate limits and normal stops
+    gradings_lost INTEGER NOT NULL DEFAULT 0,  -- how often a grading ended without a result
+    graded_at TEXT  -- when grading ended, also if it failed
 );
+-- One row, because the subscription's limit holds for every batch.
+CREATE TABLE IF NOT EXISTS rate_limit (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    until REAL,  -- seconds since 1970; NULL when nothing waits
+    wait_s INTEGER NOT NULL DEFAULT 0  -- the last wait, doubled each time until something succeeds
+);
+INSERT OR IGNORE INTO rate_limit (id) VALUES (1);
 CREATE TABLE IF NOT EXISTS grades (
     id INTEGER PRIMARY KEY,
     run_id TEXT NOT NULL REFERENCES runs(id),
