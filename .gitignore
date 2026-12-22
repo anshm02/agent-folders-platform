@@ -1,0 +1,20 @@
+# Personal Claude Code settings and the unattended-run state
+.claude/settings.local.json
+.claude/autorun/
+
+# Local-only product data and environments
+data/
+.venv/
+.eval-env/
+node_modules/
+__pycache__/
+*.pyc
+.pytest_cache/
+.worktrees/
+test-results/
+*.duckdb
+*.duckdb.wal
+
+# Licensed for local use only: never commit
+samples/prior-auth/folder/
+answer_key/broken/prior-auth/

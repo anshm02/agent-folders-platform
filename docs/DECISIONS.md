@@ -1,0 +1,13 @@
+# Decisions made without you
+
+| # | Decision | Why |
+|---|---|---|
+| 1 | One Python app (FastAPI, Jinja, SQLite, files) instead of Next.js, Supabase and Harbor | It runs on one laptop for one person. One language and one process means less to review. The engine modules don't depend on the UI, so a TypeScript front end can replace it later. |
+| 2 | No Docker. Claude Code's own macOS sandbox plus throwaway folders | Your login must not go into containers. Probes showed the sandbox blocks network and outside writes. |
+| 3 | Isolation uses your existing login (`--setting-sources ""`, `--strict-mcp-config`, clean environment), not a second config folder | No extra login needed. What still leaks: your account email, built-in agents, two built-in skills, and a shared scratch folder in `/tmp/claude-<uid>`. |
+| 4 | Fake tools never invent answers. Uncovered calls return "no match" (the spec suggests an AI model) | Deterministic and free. An invented answer could make a wrong run look right. |
+| 5 | `gl-reconciler` and `kyc-screener` tests start in the main session, not with `--agent` | The published agents have no `Skill` or `Write` tool, so on their own they can't load their skills or write a report. |
+| 6 | A pass whose quotes can't be found in the run counts as a fail and is queued for you | False passes are the worst error. |
+| 7 | The lead wrote `pyproject.toml`, `.gitignore` additions and `scripts/*.sh` | Set-up only, no product behaviour. |
+| 8 | Test definitions for samples live in `samples/<id>/cases/`, not `tests/` | The role guards treat `tests/` as code tests. |
+| 9 | `.gitignore` is committed; your other untracked files aren't | It keeps run data and the healthcare folder out of git. |

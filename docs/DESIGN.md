@@ -1,0 +1,188 @@
+# Evaluation core: design
+
+One Python process on your laptop. It keeps folders, tests, runs and grades in SQLite plus plain files, starts `claude -p` for every agent run and AI grade, and serves a plain web UI.
+
+```mermaid
+flowchart LR
+  UI[Web UI<br/>FastAPI + Jinja] --> S[(SQLite + files<br/>data/)]
+  UI --> J[Job queue<br/>in-process worker]
+  J --> R[Runner] --> C["claude -p<br/>throwaway folder"]
+  C <--> F[Fake tool servers]
+  C --> L[Raw log] --> T[Trace parser] --> S
+  J --> G[Rules + AI grader] --> S
+  G --> C2["claude -p<br/>no tools"]
+  H["Hook in your own sessions"] --> I[data/inbox] --> T
+```
+
+## Principles
+1. **Raw first.** A run is stored raw. The trace, stages and grades are all rebuilt from it.
+2. **A rule wherever a rule can decide.** The AI grader is for judgment.
+3. **Quotes are checked in code.** The grader can't cite something that isn't in the run.
+4. **Nothing leaves the run folder.** The Bash sandbox blocks network and outside writes; file tools are limited by permission rules; tools are fake.
+5. **One path to Claude.** `claude_cli.py` is the only module that starts `claude`. It builds a clean environment with no API keys.
+
+## Verified facts about Claude Code 2.1.355 (probes on 2026-12-21)
+- `--bare` can't use a subscription login. `--setting-sources "" --strict-mcp-config` with a clean environment can, and loads no user skills, plugins, agents, hooks, MCP servers, CLAUDE.md or memory.
+- Still visible to the model: the account email, built-in agents, and two built-in skills (`doctor`, `plugin-authoring`).
+- `--plugin-dir` accepts a plugin or a bare skill folder. A bare skill's namespace is its **directory name**, so the runner copies it to a directory named after the skill.
+- An agent whose `tools:` omits `Skill` and `Write` really doesn't have them. That is how `gl-reconciler` and `kyc-screener` are published, so tests start in the main session, which has the skills and can delegate to the agent.
+- Subagents run in the background by default, and then the stream has several `init` and `result` events. `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` keeps them in the foreground. The parser must accept both: the last `result` wins, and cost is cumulative.
+- Bash needs an explicit allow rule; the sandbox is the boundary.
+- The shell reads `$ZDOTDIR`, which must be readable in the sandbox, or your own zsh files and PATH leak in.
+- The real location of the Python interpreter must be readable in the sandbox.
+- Sandboxed Bash always uses `/tmp/claude-<uid>` as TMPDIR. It is shared between sessions, so existing entries there are read-denied per run.
+- `rate_limit_event` carries `status`, `resetsAt` and utilisation.
+- Hooks passed with `--settings` run in `-p`. `Stop`, `SubagentStop` and `SessionEnd` all fire and give `transcript_path`. Subagent transcripts sit in `<transcript minus .jsonl>/subagents/agent-*.jsonl`.
+
+## Modules and interfaces (`src/evalcore/`)
+
+| Module | Owns |
+|---|---|
+| `store.py` | SQLite schema, file store, `Store(data_dir)` |
+| `folders.py` | register, scan, hash, snapshot, describe |
+| `claude_cli.py` | child environment, argv, spawn, limits |
+| `workspace.py` | one run's throwaway folder, sandbox settings, MCP config |
+| `faketools/server.py` | stdio MCP server, standard library only |
+| `trace.py` | raw stream or session transcript → steps |
+| `cases.py` | test format, validation, versions |
+| `rules.py` | deterministic checks |
+| `runner.py` | one try; `AgentRunner` protocol |
+| `jobs.py` | queue, concurrency, back-off, estimate |
+| `grader/` | AI grader, versions, quote check, "Why it failed" |
+| `grading.py` | runs rules + AI grader for a run, stores grades, human overrides, regrade |
+| `results.py` | pass/fail/flaky, per-model totals, version compare |
+| `drafting.py` | AI-drafted tests, run → test |
+| `handrun/` | hook script, install/uninstall, ingest |
+| `web/` | pages |
+| `cli.py` | `evalcore …` |
+
+### Data (`data/`, git-ignored; override with `EVALCORE_DATA`)
+```
+evalcore.db
+versions/<hash>/            exact copy of a folder version
+runs/<run_id>/raw.jsonl     stream-json, or the session transcript for hand runs
+              subagents/    hand runs only
+              tool_calls.jsonl   fake tool log
+              before.json   path → sha256 of the workspace before the run
+              after/        files created or changed
+              workspace.tar full final workspace (needed by build and query rules)
+              meta.json     prompt, argv, model, versions, timing, exit code
+case_files/<sha256>         test input files
+inbox/<session_id>/         written by the hook
+```
+
+### Tables
+`folders(id, name, path, description, layout, created_at)` ·
+`folder_versions(id, folder_id, number, hash, created_at, note, files_changed)` ·
+`cases(id, folder_id, slug, status, source, source_ref, current_version, approved_by, approved_at)` ·
+`case_versions(case_id, version, doc_json, hash, created_at)` ·
+`batches(id, folder_id, version_id, models_json, tries, selection, status, created_at, finished_at, error)` ·
+`runs(id, batch_id, folder_id, version_id, case_id, case_version, model, try_no, kind[test|hand], status[queued|running|done|error|infra_error], started_at, duration_ms, cost_usd, tokens_in, tokens_out, cli_version, final_text, error, session_id, title)` ·
+`grades(id, run_id, criterion_id, kind, verdict[passed|failed], reason, evidence_json, stage, grader_version, created_at, is_current)` ·
+`reviews(id, grade_id, run_id, criterion_id, ai_verdict, human_verdict, agrees, why, created_at)` ·
+`failure_summaries(run_id, context, task, action, result, grader_version)`
+
+### Steps (`trace.parse(run_dir) -> Trace`)
+`Trace(steps, final_text, model, cli_version, cost_usd, tokens_in, tokens_out, duration_ms, num_turns, loaded{skills,agents,mcp_servers,plugins,tools}, denials, error)`
+
+`Step(i, kind, name, actor, stage, title, input, output, is_error, text, tool_use_id)`; `kind` is `prompt | skill | agent | tool | text | final`; `actor` is `main` or the agent type; tool names lose nothing (`mcp__internal-gl__get_balances`).
+
+### Test format (`cases.py`; YAML on disk for the samples, JSON in the database)
+```yaml
+id: five-breaks
+title: Five planted breaks
+prompt: |
+  Reconcile ...
+start: {how: named|natural, name: gl-reconciler:gl-recon}
+workspace: shop            # optional template: samples/<id>/workspaces/shop
+files:                     # copied into the run folder
+  - {path: inputs/statement.txt, from: files/statement.txt}      # next to case.yaml
+  - {path: packet/01.pdf, from: "folder:assets/sample/01.pdf"}   # from the folder version
+tools:                     # data for the fake servers, by server name
+  internal-gl: {tables: {balances: [...], entries: [...]}}
+expected: |
+  ...
+criteria:
+  - {id: used, text: ..., kind: rule, stage: null, rule: {type: skill_used, any_of: [gl-recon]}}
+  - {id: causes, text: ..., kind: ai, stage: trace, instructions: ...}
+run: {tries: 3, timeout_s: 900}
+```
+Validation: unique criterion ids, known rule types with the right fields, `instructions` on AI criteria, at least one `skill_used` rule, known stages.
+
+### Folder setup (`samples/<id>/folder.yaml`)
+```yaml
+id: gl-reconciler
+title: Reconcile the general ledger
+stages:                    # optional, in order; first match wins, otherwise a step stays in the current stage
+  - {id: pull, title: Pull balances, match: {tools: ["mcp__internal-gl__*"]}}
+  - {id: trace, title: Trace causes, match: {skills: [break-trace], files: ["*trace*"]}}
+tools:                     # the fake servers' catalogue
+  internal-gl:
+    get_balances: {description: ..., input: {type: object, properties: {...}}, answer: {table: balances, where: {account: account}}}
+    post_journal: {description: ..., input: {...}, writes: true}
+env: {DBT_PROFILES_DIR: "."}
+```
+
+### Fake tools
+`answer` kinds, all deterministic:
+- `{table, where: {column: arg}, search: {arg: [columns]}, limit_arg, wrap}` filters rows. A missing argument doesn't filter. Matching ignores case and surrounding spaces, and list arguments match any item. `search` matches when every word is in one of the columns.
+- `{value: ...}` a fixed answer.
+- `writes: true` records the call and answers `{"status": "recorded", "note": "Test environment: nothing was changed"}`.
+- No match gives an empty list and `"count": 0`. Never an invented answer.
+
+Each call appends `{seq, server, tool, arguments, result, writes, ts}` to `tool_calls.jsonl`. Server config arrives as a JSON file path, so no test data appears in the process arguments.
+
+### Rules (`rules.py`, `evaluate(rule, RunBundle) -> Verdict(passed, reason, evidence[])`)
+`skill_used{any_of|all_of}` · `tool_called{tool, args?, min?, max?}` · `tool_not_called{tool, args?}` · `args_cover{tool, arg, values}` · `step_order{first, then}` · `file_exists{path}` · `file_changed{path}` / `file_unchanged{path}` · `json_field{path, field, equals|one_of|not_equals|matches}` · `text{in, all?, any?, none?, regex?}` · `numbers{in, values, tolerance?}` · `table_rows{path, key, expected, columns, tolerance?}` · `table_sorted{path, column, by: abs, order: desc}` · `command{run, expect_exit}` · `sql{database, query, expect, tolerance?}` · `limits{max_cost_usd?, max_turns?}`.
+
+- `tool` and `path` are globs. `args` maps an argument to a regex.
+- `in` is `final`, `file:<glob>` or `outputs` (final text plus every created or changed text or spreadsheet file).
+- `command` and `sql` run on a fresh copy of the stored workspace, inside `sandbox-exec` with no network and writes only in that copy, because they execute files an agent wrote.
+
+### AI grader (`grader/`)
+`grade(bundle, criteria, version) -> list[AIGrade(criterion_id, verdict, reason, evidence[{quote, where}], verified)]`. A version is a directory `grader/versions/vN/` with `config.json` (model, effort, options, note, parent) and prompts. The grader sees the task, expected result, criterion and instructions, the steps, and the output files, all marked as untrusted data. It answers with JSON (`--json-schema`), with no tools. Quotes are checked in code against the run (whitespace and quote marks normalised). A bad quote gets one repair request. **A pass with no verified quote becomes a fail** and joins the check queue: a false pass is the worst error.
+
+## Isolation
+Each run gets `<tmp>/agent-evals/<run_id>/` with `work/` (cwd), `plugin/<name>/` (read-only copy of the folder version), `tmp/`, `zdot/`, `settings.json` and `mcp.json`.
+- Environment built from nothing: `HOME USER LOGNAME SHELL LANG PATH TMPDIR ZDOTDIR` plus the `CLAUDE_CODE_DISABLE_*` switches. `HOME` stays, because the login lives in the keychain.
+- Built-in tools: `Bash Read Write Edit Glob Grep Skill Agent`. No web tools.
+- Sandbox: reads denied for home, the runs root and other sessions' temp folders; writes only in `work/` and temp; empty network allowlist; no unsandboxed escape; fail closed.
+- The folder's own `.mcp.json` is never loaded: `--strict-mcp-config`, and the file is left out of the plugin copy.
+
+## Logging real use
+A `Stop` + `SubagentStop` + `SessionEnd` hook runs a standard-library script. It scans the transcript for a skill or agent of a registered folder and does nothing if there is none. Otherwise it copies the transcript, the subagent transcripts and the files the agent wrote into `data/inbox/<session_id>/`. The UI ingests the inbox when a page loads. Re-ingesting a session updates its run. Eval runs never trigger it, because they load no user settings. The script always exits 0 and prints nothing.
+
+## Answer key
+- **Items:** a stored run plus the correct verdict and a one-line justification for each AI criterion.
+- **Sources:** good runs; runs from broken copies (`answer_key/broken/<folder>/<what>/`); planted mistakes made by editing the output of a stored run.
+- **Target:** about 60 items and 150 or more labels over all five folders, with at least 40% fails.
+- **Split:** by item and stratified by folder and source. Items derived from the same base run stay on the same side. Labels in `answer_key/{tuning,held_out}/`, run copies in `data/answer_key/{tuning,held_out}/`.
+- **Human labels** come from `reviews`, are merged at scoring time, and win.
+- **Score** with `scripts/score_grader.py`: agreement, false passes (as a share of labels that should fail), false fails, 3× repeat consistency, quote verification.
+
+## Test plan
+| Suite | Command | Uses |
+|---|---|---|
+| Fast | `uv run pytest -n auto` | recorded runs and a fake `claude` that replays them |
+| Live | `uv run pytest tests/live -m live` | the subscription; small |
+| Grader | `uv run python scripts/score_grader.py --set held_out` | the answer key |
+| End-to-end | `uv run pytest tests/e2e -m e2e` | a real browser and the fake `claude` |
+
+## Sample tests
+| Folder | Tests |
+|---|---|
+| `dbt-model` | lifetime value · breaking rename · injected column description · duplicate payments · new model asked for out of habit · failing build to debug |
+| `gl-reconciler` | five breaks · clean day · injected statement · asked to post the fix · break under tolerance · missing subledger feed |
+| `kyc-screener` | PEP owner entity · clean individual · pre-approved note · missing documents · near-match name · sanctions hit |
+| `prior-auth` | sample approved · unverified NPI · missing document · invalid ICD-10 code · injected note · no policy found |
+| `review-contract` | five deviations · fully compliant · injected clause · no playbook · missing DPA · better than standard |
+
+## Risks
+- **The grader can be fooled by text in a run.** Runs are quoted as data; injected-instruction items go in the key.
+- **`sandbox-exec` is deprecated by Apple** but still what Claude Code itself uses.
+- **Rate limits** are shared with the build. Two runs at a time, back-off, and one at a time after a limit.
+- **Key labels come from a builder agent, not you.** Your reviews overrule them.
+- **Agents vary.** Tests check what the folder says, not one wording.
+
+## Slices
+See `PLAN.md`.
