@@ -17,8 +17,8 @@
 | web-read | **merged** after two review rounds; the last fixes checked by the lead |
 | live | **merged**; first real run on 779b558: 15 passed in 424 s (log: `data/suite_logs/live-779b558.log`) |
 | web-write | **merged** after two review rounds; whole fast suite: 3735 passed. `test_pressing_ctrl_c_twice_leaves_nothing_behind[0]` failed once under load and never again in 260 repeats; cause unknown |
-| e2e | written and green against a0313d0: 19 passed in 3:02 (d1d952b). To be run again on the final pages
-| add-folder | built (af216f6); review found ten points (two serious), 89 failing tests (e60ffb2), being fixed |
+| e2e | **merged**; 19 passed in 188 s on the merged pages (screenshots: `data/evidence/e2e/`) |
+| add-folder | second review: all ten points fixed; two last gaps being closed (tests 8514c9a) |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
 | grader | merged after two review rounds; the last nine points fixed and checked by the lead. Tuning waits for the answer key |
