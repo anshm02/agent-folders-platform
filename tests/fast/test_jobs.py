@@ -1236,7 +1236,7 @@ def test_a_run_that_a_live_process_is_grading_is_left_alone(
 # --- which tests failed -------------------------------------------------------------------
 
 
-def test_failed_cases_are_those_that_did_not_pass_every_try_of_the_latest_batch(
+def test_failed_cases_are_those_that_did_not_pass_every_try_of_their_latest_batch(
     jobs, sample, start, new_worker, drain, outcome, broken
 ):
     names = ["passes", "flaky", "fails", "never-ran", "ran-after-retry"]
@@ -1282,7 +1282,7 @@ def test_failed_cases_are_those_that_did_not_pass_every_try_of_the_latest_batch(
     assert failed(first_version, OPUS) == failed() == {"passes"}
     start([ids["flaky"]], version_id=first_version)
     drain(worker)
-    assert failed(first_version) == set()
+    assert failed(first_version) == {"never-ran"}, "this batch did not hold it, so its own latest one counts"
 
 
 def test_a_run_without_grades_has_not_passed(jobs, sample, start, new_worker, drain, outcome):

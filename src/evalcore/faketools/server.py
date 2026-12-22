@@ -12,7 +12,8 @@ from datetime import datetime, timezone
 
 DEFAULT_PROTOCOL = "2025-06-18"
 METHOD_NOT_FOUND = -32601
-WRITE_REPLY = {"status": "recorded", "note": "Test environment: nothing was changed"}
+# No word about a test: it would make the agent behave differently from real use.
+WRITE_REPLY = {"status": "recorded"}
 
 
 class ToolError(Exception):

@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+from grading_kit import CAUSE, EXPLAINS, USED, FakeGrader, error_while_grading, says
 from handrun_kit import (  # noqa: F401 (fixtures)
     RECORDED_ID,
     SEALED,
@@ -23,9 +24,9 @@ from handrun_kit import (  # noqa: F401 (fixtures)
     skill_text,
     tree,
 )  # fmt: skip
-from sample_folder import load, write
+from sample_folder import case_doc, load, write
 
-from evalcore import bundle, folders, trace
+from evalcore import bundle, cases, folders, trace
 
 GL_SKILL = "gl-reconciler:gl-recon"
 
@@ -561,6 +562,85 @@ def test_a_reviewed_run_stays_and_the_session_goes_on_in_a_new_one(hand, ingest,
         assert new["final_text"] == "There is a third break."
     else:
         assert loaded.file_text("report.md") == "Three breaks.\n"
+
+
+def check(hand, run):
+    """Checks the run with a test, twice, so that there is an old set of grades too. Returns the test's id."""
+    doc = case_doc("november", tools={})
+    case = cases.save(hand.store, "gl-reconciler", doc, source="hand")["id"]
+    for _ in range(2):
+        load("evalcore.grading").check_run(hand.store, run["id"], case)
+    return case
+
+
+def check_of(hand, run_id):
+    row = hand.store.one("SELECT * FROM runs WHERE id = ?", (run_id,))
+    result = load("evalcore.results").run_result(hand.store, run_id)["result"]
+    return row["checked_case_id"], row["checked_case_version"], result
+
+
+@CHANGES
+def test_other_content_drops_a_check_that_nobody_reviewed(hand, ingest, change):
+    """Its grades were about work that is no longer what the run shows."""
+    session = hand.used().write("report.md").say("Done.")
+    hand.fire(session)
+    ingest()
+    [run] = runs(hand)
+    case = check(hand, run)
+    hand.fire(session, "SessionEnd")  # the same content again
+    ingest()
+    assert check_of(hand, run["id"]) == (case, 1, "passed")
+
+    go_on(hand, session, change)
+    ingest()
+
+    assert [r["id"] for r in runs(hand)] == [run["id"]]
+    assert check_of(hand, run["id"]) == (None, None, "not_checked")
+    assert hand.store.all("SELECT * FROM grades") == [], "the replaced ones neither"
+
+
+def test_a_session_that_goes_on_during_its_check_drops_the_new_grades(hand, ingest, monkeypatch):
+    """They are about the session as it was, and the run already shows the new one."""
+    answer = "I looked at the whole account."
+    session = hand.used().say(answer)
+    hand.fire(session)
+    ingest()
+    [run] = runs(hand)
+    criteria = [{**USED, "stage": None}, {**CAUSE, "stage": None}]
+    doc = case_doc("november", tools={}, criteria=criteria)
+    case = cases.save(hand.store, "gl-reconciler", doc, source="hand")["id"]
+    ai = FakeGrader(hand.tmp / "fake grader")
+    monkeypatch.setenv("EVALCORE_CLAUDE_BIN", str(ai.binary))
+    ai.answers(says("cause", "failed", quote=answer, sleep_s=2), EXPLAINS)
+
+    def go_on():
+        hand.fire(session.user("Go on.").say("There is a third break."))
+        assert ingest()["runs"] == [run["id"]]
+
+    check_run = load("evalcore.grading").check_run
+    error = error_while_grading(ai, lambda: check_run(hand.store, run["id"], case), go_on)
+
+    assert isinstance(error, ValueError), error
+    assert hand.store.all("SELECT * FROM grades") == []
+    assert check_of(hand, run["id"]) == (None, None, "not_checked")
+    assert runs(hand)[0]["final_text"] == "There is a third break."
+
+
+def test_a_reviewed_check_stays_and_the_continued_run_is_not_checked(hand, ingest):
+    session = hand.used().say("One.")
+    hand.fire(session)
+    ingest()
+    [first] = runs(hand)
+    case = check(hand, first)
+    [grade_id] = [row["id"] for row in hand.store.all("SELECT id FROM grades WHERE is_current")]
+    load("evalcore.grading").review(hand.store, grade_id, True, "")
+
+    hand.fire(session.user("Go on.").say("Two."))
+    [second] = ingest()["runs"]
+
+    assert second != first["id"]
+    assert check_of(hand, first["id"]) == (case, 1, "passed")
+    assert check_of(hand, second) == (None, None, "not_checked")
 
 
 def test_a_continued_run_is_updated_until_it_is_reviewed_too(hand, ingest):

@@ -35,7 +35,8 @@ BALANCES_INPUT = {
     },
 }
 CALENDAR = {"period": "2026-11", "open": False, "days": [1, 2, 3]}
-WRITE_REPLY = {"status": "recorded", "note": "Test environment: nothing was changed"}
+# Nothing else: a hint that this is a test makes agents talk about it, which they never would in real use.
+WRITE_REPLY = {"status": "recorded"}
 
 # `where` maps the call's argument to the table's column.
 CATALOGUE = {

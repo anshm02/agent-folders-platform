@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from evalcore import cases, claude_cli, folders, runqueue, templates
+from evalcore import cases, claude_cli, folders, results, runqueue, templates
 from evalcore.estimates import check_selection, estimate
 from evalcore.runner import AgentRunner, RunOutcome, RunRequest
 from evalcore.store import Store, now
@@ -114,17 +114,13 @@ def progress(store: Store, batch_id: int) -> dict:
 
 
 def failed_cases(store: Store, version_id: int, model: str) -> list[int]:
-    """The tests that did not pass every try in the latest batch for this version and model."""
-    latest = store.one(
-        "SELECT max(batch_id) AS id FROM runs WHERE version_id = ? AND model = ?", (version_id, model)
-    )["id"]
-    rows = store.all(
-        "SELECT case_id, min(status = 'done' AND error IS NULL AND graded_at IS NOT NULL AND coalesce("
-        "(SELECT min(verdict = 'passed') FROM grades WHERE run_id = runs.id AND is_current), 0)) AS passed "
-        f"FROM runs WHERE model = ? AND rowid IN ({runqueue.NEWEST}) GROUP BY case_id ORDER BY case_id",
-        (model, latest),
-    )
-    return [row["case_id"] for row in rows if not row["passed"]]
+    """The tests to run again: some try of their latest batch did not pass, and none is still to come."""
+    return [
+        case["id"]
+        for case, result in results.approved_tests(store, version_id, model)
+        if any(one["result"] != "passed" for one in result["tries"])
+        and not any(one["pending"] for one in result["tries"])
+    ]
 
 
 @dataclass
