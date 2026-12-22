@@ -27,9 +27,10 @@ SWITCHES = {
 }
 # API keys, tokens and other providers: anything that would replace the subscription login.
 CREDENTIAL = re.compile(r"ANTHROPIC_.*|CLAUDE_CODE_(API_KEY|OAUTH|USE)_.*")
-LIMIT_TEXT = re.compile(r"\b(rate|usage|session|weekly) limit", re.IGNORECASE)
+LIMIT_TEXT = re.compile(r"\b(rate|usage|session|weekly|\d+-hour) limit|\bhit your ([\w-]+ )?limit", re.IGNORECASE)
 STDERR_TAIL_BYTES = 8_000
 STOP_GRACE_S = 5
+POLL_S = 0.5
 
 
 @dataclass(frozen=True)
@@ -115,13 +116,13 @@ def run(
             command, cwd=cwd, env=_with_node(env, binary), stdin=stdin, stdout=stdout, stderr=stderr,
             start_new_session=True,
         )  # fmt: skip
-        timed_out = False
+        descendants: dict[int, str] = {}
         try:
-            process.wait(timeout_s)
-        except subprocess.TimeoutExpired:
-            timed_out = True
+            timed_out = not _wait(process, started + timeout_s, descendants)
         finally:
             _stop_group(process)
+            _record_descendants(process, descendants)
+            kill_processes(descendants)
         duration_ms = round((time.monotonic() - started) * 1000)
         stderr.seek(max(0, stderr.seek(0, os.SEEK_END) - STDERR_TAIL_BYTES))
         stderr_tail = stderr.read().decode(errors="replace")
@@ -144,6 +145,75 @@ def _with_node(env: dict[str, str], binary: str) -> dict[str, str]:
     if first_line.startswith(b"#!") and b"node" in first_line:
         return {**env, "PATH": f"{env['PATH']}:{os.path.dirname(binary)}"}
     return env
+
+
+def _wait(process: subprocess.Popen, deadline: float, descendants: dict[int, str]) -> bool:
+    """Wait for the end, noting what claude starts meanwhile. False when the deadline comes first."""
+    while True:
+        _record_descendants(process, descendants)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        try:
+            process.wait(min(POLL_S, remaining))
+            return True
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def _record_descendants(process: subprocess.Popen, descendants: dict[int, str]) -> None:
+    """Add every process below claude to `descendants` (id → start time).
+
+    A process that leaves claude's group can only be found through its parent. If the parent starts
+    it and exits between two polls, it is missed; `kill_processes_in` is the second net.
+    """
+    table = _processes()
+    parents = {pid for pid, start in descendants.items() if pid in table and table[pid][1] == start}
+    if process.returncode is None:
+        parents.add(process.pid)
+    while found := {pid for pid, (parent, _) in table.items() if parent in parents and pid not in parents}:
+        descendants.update((pid, table[pid][1]) for pid in found)
+        parents |= found
+
+
+def _processes() -> dict[int, tuple[int, str]]:
+    """Every process: id → (parent id, start time)."""
+    command = ["/bin/ps", "-A", "-o", "pid=,ppid=,lstart="]
+    listing = subprocess.run(command, capture_output=True, text=True, env={"LC_ALL": "C", "TZ": "UTC"}).stdout
+    rows = (line.split(maxsplit=2) for line in listing.splitlines())
+    return {int(pid): (int(parent), start.strip()) for pid, parent, start in rows}
+
+
+def process_start(pid: int) -> str | None:
+    """When the process started, or None if there is none. With the id, it identifies a process."""
+    return _processes().get(pid, (0, None))[1]
+
+
+def kill_processes(processes: dict[int, str]) -> None:
+    """Kill the processes that still have the recorded start time: an id can be reused."""
+    table = _processes()
+    for pid, start in processes.items():
+        if pid in table and table[pid][1] == start:
+            _kill(pid)
+
+
+def kill_processes_in(folder: Path) -> None:
+    """Kill every process of ours whose working directory is inside `folder`, a real path."""
+    command = ["/usr/sbin/lsof", "-w", "-a", "-u", str(os.getuid()), "-d", "cwd", "-Fpn"]
+    listing = subprocess.run(command, capture_output=True, text=True, errors="replace").stdout
+    pid = 0
+    for line in listing.splitlines():  # "p<id>", then "n<working directory>"
+        if line.startswith("p"):
+            pid = int(line[1:])
+        elif line.startswith("n") and Path(line[1:]).is_relative_to(folder) and pid != os.getpid():
+            _kill(pid)
+
+
+def _kill(pid: int) -> None:
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
 
 
 def _stop_group(process: subprocess.Popen) -> None:
@@ -177,28 +247,35 @@ def _events(path: Path) -> Iterator[dict]:
 
 
 def _read_outcome(path: Path) -> tuple[dict | None, RateLimit | None]:
-    """The last result, and the rate limit if that is what stopped the run."""
-    result = rejected = None
+    """The last turn's result, and the rate limit if that is what stopped the run."""
+    result = None
+    rejected: dict[str | None, RateLimit] = {}  # by kind: each window has its own limit
     retrying = False
     for event in _events(path):
-        kind = event.get("type")
-        if kind == "result":
-            result = event
-        elif kind == "rate_limit_event":
-            info = event.get("rate_limit_info") or {}
-            if info.get("status") == "rejected":
-                rejected = RateLimit(info.get("resetsAt"), info.get("rateLimitType"))
-        elif kind == "system" and event.get("subtype") == "api_retry":
-            retrying = event.get("error") == "rate_limit"
-        elif kind == "user":
-            retrying = False  # a tool ran, so a retry had worked
+        match event.get("type"), event.get("subtype"):
+            case "system", "init":
+                result = None  # a new turn, as when a background agent reports back
+            case "result", _:
+                result = event
+            case "system", "api_retry":
+                retrying = event.get("error") == "rate_limit"
+            case "assistant", _ if not event.get("error"):
+                rejected, retrying = {}, False  # claude is answering again
+            case "rate_limit_event", _:
+                # Only `status` counts. `overageStatus` is about paid extra use, and is often "rejected".
+                info = event.get("rate_limit_info") or {}
+                kind = info.get("rateLimitType")
+                rejected.pop(kind, None)
+                if info.get("status") == "rejected":
+                    rejected[kind] = RateLimit(info.get("resetsAt"), kind)
 
     if result and not result.get("is_error"):
         return result, None
-    text = str((result or {}).get("result") or "")
-    if (result or {}).get("api_error_status") == 429 or LIMIT_TEXT.search(text) or retrying:
-        rejected = rejected or RateLimit()
-    return result, rejected
+    if rejected:
+        return result, max(rejected.values(), key=lambda limit: limit.resets_at or 0)
+    failure = result or {}
+    limited = retrying or failure.get("api_error_status") == 429 or LIMIT_TEXT.search(str(failure.get("result")))
+    return result, RateLimit() if limited else None
 
 
 def ask(
