@@ -5,21 +5,20 @@ The folder's `env` reaches the agent, so that is how the fake `claude` learns wh
 
 import importlib
 import json
-import sys
 import time
 from pathlib import Path
 
 import pytest
+from fake_programs import FAKE_CLAUDE, python_program
 
 from evalcore import cases, folders
 from evalcore.store import Store
 
-FAKE = Path(__file__).resolve().parents[1] / "fixtures" / "fake_claude.py"
 MODEL = "claude-haiku-5-5"
 SKILL = "---\nname: gl-recon\ndescription: Reconcile the ledger.\n---\nFollow the house rules.\n"
 
 # Notes what the agent can see at the moment it starts, then becomes the fake `claude`.
-PROBE = f"""#!{sys.executable}
+PROBE = f"""
 import json, os, sys
 from pathlib import Path
 
@@ -34,7 +33,7 @@ seen = {{
 }}
 with open(os.environ["PROBE_LOG"], "a") as log:
     log.write(json.dumps(seen) + "\\n")
-os.execv(sys.executable, [sys.executable, {str(FAKE)!r}, *argv[1:]])
+os.execv(sys.executable, [sys.executable, {str(FAKE_CLAUDE)!r}, *argv[1:]])
 """
 
 
@@ -48,11 +47,6 @@ def load(name):
 def write(path, content):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content)
-    return path
-
-
-def executable(path, content):
-    write(path, content).chmod(0o755)
     return path
 
 
@@ -93,7 +87,7 @@ class Sample:
         self.script_path = root / "fake" / "script.json"
         self.log = root / "fake" / "calls.jsonl"
         self.probe_log = root / "fake" / "probe.jsonl"
-        self.probe = executable(root / "fake" / "probe", PROBE)
+        self.probe = python_program(root / "fake" / "probe", PROBE)
         self.script({"result": "ok"})
 
         self.source = root / "sample" / "folder"
@@ -157,5 +151,5 @@ class Sample:
 
 @pytest.fixture
 def sample(tmp_path, monkeypatch):
-    monkeypatch.setenv("EVALCORE_CLAUDE_BIN", str(FAKE))
+    monkeypatch.setenv("EVALCORE_CLAUDE_BIN", str(FAKE_CLAUDE))
     return Sample(tmp_path)

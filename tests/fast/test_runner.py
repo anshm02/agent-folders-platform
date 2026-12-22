@@ -9,7 +9,8 @@ import threading
 from pathlib import Path
 
 import pytest
-from sample_folder import MODEL, SKILL, case_doc, executable, load, write
+from fake_programs import shell_program
+from sample_folder import MODEL, SKILL, case_doc, load, write
 
 from evalcore import folders, trace, workspace
 
@@ -63,12 +64,6 @@ def attempt(runner, sample):
 def probed(runner, sample):
     """The same, with a `claude` that first notes what it can see."""
     return Tries(runner, sample, claude_bin=str(sample.probe))
-
-
-@pytest.fixture(scope="session")
-def stand_in(tmp_path_factory):
-    """A `claude` that runs the shell code in $STAND_IN. One for all tests: macOS scans every new executable."""
-    return executable(tmp_path_factory.mktemp("stand-in") / "claude", '#!/bin/sh\nexec /bin/sh "$STAND_IN"\n')
 
 
 def sha(text):
@@ -460,15 +455,13 @@ def test_a_credential_in_the_folders_variables_stops_the_run(attempt, sample):
     ['mv "$work" "$work-moved"; ln -s "$PRECIOUS" "$work"', 'mv "$work" "$work-moved"; echo x > "$work"', 'rm -rf "$work"'],
     ids=["link", "file", "removed"],
 )
-def test_an_agent_that_destroys_its_work_folder_has_failed(runner, sample, stand_in, tmp_path, change):
+def test_an_agent_that_destroys_its_work_folder_has_failed(runner, sample, tmp_path, change):
     """Even if it says that all went well."""
     precious = write(tmp_path / "precious" / "keep.txt", "keep")
     log = stream(sample, INIT, result("All reconciled.", False))
-    code = write(tmp_path / "destroy.sh", f'work=$(pwd)\ncat "{log}"\n{change}\n')
-    env = {"STAND_IN": str(code), "PRECIOUS": str(precious.parent)}
-    folder = {**sample.folder, "config": {**sample.folder["config"], "env": env}}
-    attempt = Tries(runner, sample, claude_bin=str(stand_in))
-    outcome = attempt(folder=folder)
+    code = f'PRECIOUS="{precious.parent}"\nwork=$(pwd)\ncat "{log}"\n{change}\n'
+    attempt = Tries(runner, sample, claude_bin=str(shell_program(tmp_path / "swap", code)))
+    outcome = attempt()
 
     assert outcome.status == "error"
     assert "work folder" in outcome.error
@@ -613,7 +606,7 @@ def test_the_script_runs_with_the_tool_environments_python_and_no_credentials(
     runner, sample, shop, tmp_path, monkeypatch
 ):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-secret")
-    executable(tmp_path / "env" / "bin" / "python", f'#!/bin/sh\nTOOL_ENV=yes exec "{sys.executable}" "$@"\n')
+    shell_program(tmp_path / "env" / "bin" / "python", f'TOOL_ENV=yes exec "{sys.executable}" "$@"\n')
     write(
         shop / "build.py",
         "import os\nopen('env.txt', 'w').write(f\"{os.environ.get('TOOL_ENV')} {os.environ.get('ANTHROPIC_API_KEY')}\")",

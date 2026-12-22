@@ -15,7 +15,8 @@ import time
 from pathlib import Path
 
 import pytest
-from sample_folder import FAKE, MODEL, case_doc, executable, load, wait_for
+from fake_programs import FAKE_CLAUDE, python_program
+from sample_folder import MODEL, case_doc, load, wait_for
 
 from evalcore import cases, claude_cli, folders
 from evalcore.claude_cli import RateLimit
@@ -976,7 +977,7 @@ def other_process(sample, tmp_path):
     """
     process = None
 
-    def begin(mode="running", claude_bin=FAKE):
+    def begin(mode="running", claude_bin=FAKE_CLAUDE):
         nonlocal process
         note = tmp_path / "stuck-in"
         note.unlink(missing_ok=True)
@@ -1412,10 +1413,10 @@ def test_meta_names_the_versions_of_the_test_and_its_template(sample, start, new
 
 
 # Hangs with one child in its process group and one in a new session; answers normally for another model.
-HANGS = f"""#!{sys.executable}
+HANGS = f"""
 import json, os, subprocess, sys, time
 if "claude-hangs" not in sys.argv:
-    os.execv(sys.executable, [sys.executable, {str(FAKE)!r}, *sys.argv[1:]])
+    os.execv(sys.executable, [sys.executable, {str(FAKE_CLAUDE)!r}, *sys.argv[1:]])
 children = [subprocess.Popen(["/bin/sleep", "60"], start_new_session=new) for new in (False, True)]
 note = os.environ["PROBE_LOG"]
 with open(note + ".part", "w") as file:
@@ -1436,7 +1437,7 @@ def is_alive(pid):
 def test_cancel_kills_the_run_with_its_children_and_leaves_other_batches_alone(
     jobs, sample, start, new_worker, grader, tmp_path
 ):
-    hangs = executable(tmp_path / "hangs", HANGS)
+    hangs = python_program(tmp_path / "hangs", HANGS)
     runner = load("evalcore.runner").ClaudeCodeRunner(claude_bin=str(hangs), runs_root=sample.runs_root)
     case = sample.add_case("november")
     cancelled = start([case], models=["claude-hangs"], tries=2)
@@ -1471,7 +1472,7 @@ def test_cancel_kills_the_run_with_its_children_and_leaves_other_batches_alone(
 def test_after_a_hard_kill_nothing_of_the_old_run_is_left(
     jobs, sample, start, new_worker, drain, claude_runner, other_process, tmp_path
 ):
-    hangs = executable(tmp_path / "hangs", HANGS)
+    hangs = python_program(tmp_path / "hangs", HANGS)
     batch = start(models=["claude-hangs"])
     process, _ = other_process("real", hangs)
     pids = []
