@@ -117,3 +117,43 @@ flowchart TB
 ```
 
 ## Decisions
+
+### One Python app with SQLite and plain files
+- **Why:** one process to start, one language, and every run can be opened as ordinary files.
+- **Rejected:** Next.js with Supabase, as in the original plan. It adds a second language, a database server and accounts, and none of that helps show whether a folder works.
+- **Would change it:** several people using it at once, or hosting it.
+
+### The `claude` command line with your existing login
+- **Why:** the tests run in the same program your users run, on the subscription, with no API key anywhere.
+- **Rejected:** the API and the Agent SDK (the brief rules them out); containers, which would need your login copied into them.
+- **Would change it:** hosting it, or needing more runs than the subscription allows. The runner sits behind one small interface for that reason.
+
+### Claude Code's own sandbox, set as tightly as it goes
+- **Why:** it is built in, and it blocks the network and outside writes for commands. The file tools need a separate switch (`--restricted`), because the sandbox doesn't cover them. Both were proven with live escape attempts.
+- **Rejected:** Docker, for the login reason above; trusting permission rules alone, because a skill can loosen them.
+- **Would change it:** testing folders from people you don't trust. That needs a container or a separate machine.
+
+### Fake tools that never make anything up
+- **Why:** the planted data decides the right answer, so a rule can check it. An unknown question gets an empty answer.
+- **Rejected:** a model playing the tools, which would give different data on each try; the folders' real connectors.
+- **Would change it:** a folder with a conversation-like tool that a table can't stand in for.
+
+### Rules first, the AI grader only for judgment
+- **Why:** a rule gives the same answer every time and costs nothing. The AI grader judges causes and explanations.
+- **Rejected:** one AI score for the whole run. It hides which part failed, and it can't be checked.
+- **Would change it:** nothing planned. More rule types would shrink the AI's share further.
+
+### A pass needs a quote that code can find
+- **Why:** the worst error is a false pass. A grader that must quote the run can't pass something that isn't there.
+- **Rejected:** trusting the grader's stated confidence.
+- **Would change it:** held-out scores showing that this rule causes many false fails.
+
+### Raw logs are kept, and everything else is rebuilt from them
+- **Why:** a better grader can regrade old runs without paying for them again, and that is also how the grader is tuned.
+- **Rejected:** storing only the parsed steps.
+- **Would change it:** disk use. A keep-for-N-days setting would come first.
+
+### Hand runs come in through a hook
+- **Why:** you keep working in your normal session, and it logs only sessions that used a registered folder.
+- **Rejected:** a wrapper command you would have to remember; scanning all your transcripts.
+- **Would change it:** Claude Code changing its transcript format, which is not a documented interface.
