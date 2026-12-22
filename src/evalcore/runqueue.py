@@ -122,7 +122,7 @@ class Queue:
 
         `stopping` means that this worker is about to end, and may have stopped the run itself.
         """
-        outcome = replace(outcome, error=_clean(outcome.error), final_text=_clean(outcome.final_text))
+        outcome = replace(outcome, error=valid_text(outcome.error), final_text=valid_text(outcome.final_text))
         with self._store.transaction():
             if outcome.status != "infra_error":
                 self._set_result(run, outcome, owner=None if stopping else self._owner)
@@ -153,7 +153,7 @@ class Queue:
             if problem is None:
                 self._note_success()
             else:
-                problem = GRADING_FAILED + _clean(problem)
+                problem = GRADING_FAILED + valid_text(problem)
                 error = f"{error}. {problem}" if error else problem
             self._store.execute(
                 "UPDATE runs SET graded_at = ?, owner = NULL, error = ? WHERE id = ?", (now(), error, run["id"])
@@ -246,7 +246,7 @@ class Queue:
             if run["status"] == "running":
                 self._store.execute(
                     "UPDATE runs SET owner = NULL, status = 'infra_error', error = ? WHERE id = ?",
-                    (_clean("evalcore stopped during this run" + note), run["id"]),
+                    (valid_text("evalcore stopped during this run" + note), run["id"]),
                 )
                 by_us = run["owner"] == self._owner  # then it's a failure like any other
                 self._try_again(run, run["retried"] + by_us, run["attempt"] + 1)
@@ -257,9 +257,15 @@ class Queue:
                 self.graded(run, f"the run could not be graded, {lost} times without a result")
 
 
-def _clean(text: str | None) -> str | None:
+def valid_text(text: str | None) -> str | None:
     """Models can write half an emoji, which isn't valid text, so SQLite refuses it."""
     return text and text.encode(errors="replace").decode()
+
+
+def without_grading_problem(error: str | None) -> str | None:
+    """What a run's `error` says about the agent, without what `graded` added."""
+    agents, added, _ = (error or "").partition(GRADING_FAILED)
+    return (agents.removesuffix(". ") if added else agents) or None
 
 
 def new_run_id() -> str:

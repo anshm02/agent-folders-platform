@@ -115,13 +115,15 @@ def _store_run(store: Store, entry: Path, meta: dict, parsed: Trace) -> tuple[st
         "cli_version": parsed.cli_version,
         "final_text": parsed.final_text,
         "error": parsed.error,
+        "revision": json.dumps(hook.progress_of(meta)),  # a check that is going on sees by it that this is new
     }
     # A run that a person reviewed is never overwritten: the review must stay with what they saw.
     if last and not store.one("SELECT 1 FROM reviews WHERE run_id = ?", (last["id"],)):
         run_id = last["id"]
         store.execute("DELETE FROM grades WHERE run_id = ?", (run_id,))
         store.execute("DELETE FROM failure_summaries WHERE run_id = ?", (run_id,))
-        _update(store, run_id, values)
+        # The check was about the old content.
+        _update(store, run_id, {**values, "checked_case_id": None, "checked_case_version": None})
     else:
         run_id = new_run_id()
         prompt = next((step.text for step in parsed.steps if step.kind == "prompt"), "No prompt")

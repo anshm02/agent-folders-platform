@@ -593,6 +593,25 @@ def list_cases(store: Store, folder_id: str, status: str | None = None) -> list[
     return [_with_doc(row) for row in rows]
 
 
+def docs_of_runs(store: Store, run_ids: list[str]) -> dict[str, dict | None]:
+    """By run id: the test as it was when it ran, or when a hand run was checked with it. None if it never was."""
+    runs = (
+        "SELECT id, coalesce(case_id, checked_case_id) AS case_id, coalesce(case_version, checked_case_version) "
+        "AS version FROM runs WHERE id IN (SELECT value FROM json_each(?))"
+    )
+    wanted = (json.dumps(run_ids),)
+    versions = store.all(
+        f"SELECT * FROM case_versions WHERE (case_id, version) IN (SELECT case_id, version FROM ({runs}))", wanted
+    )
+    docs = {(row["case_id"], row["version"]): json.loads(row["doc_json"]) for row in versions}
+    return {run["id"]: docs.get((run["case_id"], run["version"])) for run in store.all(runs, wanted)}
+
+
+def criterion_text(doc: dict | None, criterion_id: str) -> str:
+    criteria = doc["criteria"] if doc else []
+    return next((criterion["text"] for criterion in criteria if criterion["id"] == criterion_id), criterion_id)
+
+
 def _with_doc(row: dict) -> dict:
     row["doc"] = json.loads(row.pop("doc_json"))
     return row
@@ -620,7 +639,7 @@ def approve(store: Store, case_id: int, by: str, version: int) -> None:
 def delete(store: Store, case_id: int) -> None:
     """Remove a case. One that has runs is retired instead, so its results keep their test."""
     with store.transaction():
-        if store.one("SELECT 1 FROM runs WHERE case_id = ?", (case_id,)):
+        if store.one("SELECT 1 FROM runs WHERE case_id = ? OR checked_case_id = ?", (case_id, case_id)):
             store.execute("UPDATE cases SET status = 'retired' WHERE id = ?", (case_id,))
         else:
             store.execute("DELETE FROM case_versions WHERE case_id = ?", (case_id,))

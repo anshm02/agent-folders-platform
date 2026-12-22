@@ -88,8 +88,13 @@ CREATE TABLE IF NOT EXISTS runs (
     retried INTEGER NOT NULL DEFAULT 0,  -- this attempt is the retry after an infrastructure error
     attempt INTEGER NOT NULL DEFAULT 1,  -- of this try, not counting rate limits and normal stops
     gradings_lost INTEGER NOT NULL DEFAULT 0,  -- how often a grading ended without a result
-    graded_at TEXT  -- when grading ended, also if it failed
+    graded_at TEXT,  -- when grading ended, also if it failed
+    checked_case_id INTEGER REFERENCES cases(id),  -- hand runs only: the test that its grades come from
+    checked_case_version INTEGER,
+    revision TEXT  -- hand runs only: the hook event that the content is from, so new content has a new one
 );
+CREATE INDEX IF NOT EXISTS runs_by_version ON runs (version_id);
+CREATE INDEX IF NOT EXISTS runs_by_batch ON runs (batch_id);
 -- One row, because the subscription's limit holds for every batch.
 CREATE TABLE IF NOT EXISTS rate_limit (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -106,15 +111,24 @@ CREATE TABLE IF NOT EXISTS grades (
     reason TEXT,
     evidence_json TEXT,
     stage TEXT,
-    grader_version TEXT,
+    grader_version TEXT,  -- from here to duration_ms only for the AI grader
+    fingerprint TEXT,  -- of the grader's prompts, settings and code
+    grader_model TEXT,
+    findings TEXT,
+    left_out TEXT,  -- JSON list: what the grader did not see
+    cost_usd REAL,
+    duration_ms INTEGER,
     created_at TEXT NOT NULL,
     is_current INTEGER NOT NULL DEFAULT 1
 );
+CREATE INDEX IF NOT EXISTS grades_by_run ON grades (run_id);
+-- One per grade. Of several about the same run and criterion, the newest counts.
 CREATE TABLE IF NOT EXISTS reviews (
     id INTEGER PRIMARY KEY,
     grade_id INTEGER REFERENCES grades(id),
     run_id TEXT NOT NULL REFERENCES runs(id),
     criterion_id TEXT NOT NULL,
+    criterion_text TEXT,  -- as the person saw it: a review holds only for this wording
     ai_verdict TEXT,
     human_verdict TEXT NOT NULL,
     agrees INTEGER,
@@ -127,6 +141,7 @@ CREATE TABLE IF NOT EXISTS failure_summaries (
     task TEXT,
     action TEXT,
     result TEXT,
+    error TEXT,  -- why there is no summary
     grader_version TEXT
 );
 """
