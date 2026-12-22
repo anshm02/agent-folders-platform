@@ -8,7 +8,9 @@ import json
 import os
 import re
 import shutil
+import stat
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 import yaml
@@ -27,17 +29,29 @@ COMMA_OUTSIDE_PARENTHESES = re.compile(r",(?![^()]*\))")
 
 
 def files(root: str | Path) -> list[str]:
-    """Sorted relative paths, without junk, linked directories, or links that leave the folder."""
+    """Sorted relative paths, without junk or links that leave the folder.
+
+    Links to files and directories inside the folder count as the real thing. An unreadable
+    directory raises, so a folder is never recorded with parts missing.
+    """
     root = Path(root)
-    inside = root.resolve()
-    found = []
-    for directory, subdirs, names in os.walk(root):
-        subdirs[:] = [name for name in subdirs if name not in JUNK]
-        for name in names:
-            path = Path(directory, name)
-            if name not in JUNK and path.is_file() and path.resolve().is_relative_to(inside):
-                found.append(path.relative_to(root).as_posix())
-    return sorted(found)
+    return sorted(path.relative_to(root).as_posix() for path in _walk(root, [root.resolve()]))
+
+
+def _walk(directory: Path, parents: list[Path]) -> Iterator[Path]:
+    """`parents` holds the real paths from the root down to this directory."""
+    root = parents[0]
+    for path in directory.iterdir():
+        if path.is_symlink() and not path.exists():
+            continue  # broken link
+        real = path.resolve()
+        if path.name in JUNK or not real.is_relative_to(root) or JUNK & set(real.relative_to(root).parts):
+            continue
+        mode = real.stat().st_mode
+        if stat.S_ISREG(mode):
+            yield path
+        elif stat.S_ISDIR(mode) and real not in parents:  # a link to a parent would loop forever
+            yield from _walk(path, [*parents, real])
 
 
 def read_file(root: str | Path, rel: str) -> bytes:
@@ -49,7 +63,7 @@ def read_file(root: str | Path, rel: str) -> bytes:
 
 
 def hash_folder(root: str | Path) -> str:
-    """Identifies the folder's file names and contents, wherever it is stored."""
+    """Identifies the folder's file names, contents and execute bits, wherever it is stored."""
     total = hashlib.sha256()
     for rel, digest in _digests(root).items():
         total.update(os.fsencode(rel) + b"\0" + digest)
@@ -57,7 +71,12 @@ def hash_folder(root: str | Path) -> str:
 
 
 def _digests(root: str | Path) -> dict[str, bytes]:
-    return {rel: hashlib.sha256(read_file(root, rel)).digest() for rel in files(root)}
+    return {rel: _digest(root, rel) for rel in files(root)}
+
+
+def _digest(root: str | Path, rel: str) -> bytes:
+    executable = bool(Path(root, rel).stat().st_mode & stat.S_IXUSR)
+    return hashlib.sha256(read_file(root, rel)).digest() + bytes([executable])
 
 
 def describe(root: str | Path) -> dict:
@@ -252,8 +271,11 @@ def _snapshot(store: Store, source: Path) -> str:
             (copy / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source / rel, copy / rel)
         digest = hash_folder(copy)
-        if not (versions / digest).exists():
-            copy.rename(versions / digest)
+        snapshot = versions / digest
+        if not snapshot.exists():
+            copy.rename(snapshot)
+        elif hash_folder(snapshot) != digest:
+            raise RuntimeError(f"The stored version was altered: {snapshot}")
     return digest
 
 

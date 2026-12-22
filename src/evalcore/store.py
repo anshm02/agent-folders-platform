@@ -1,5 +1,6 @@
 """SQLite plus plain files, all under one data directory."""
 
+import fcntl
 import sqlite3
 import threading
 from collections.abc import Iterator
@@ -133,9 +134,12 @@ class Store:
             self.dir / "evalcore.db", timeout=30, isolation_level=None, check_same_thread=False
         )
         self._db.row_factory = sqlite3.Row
-        self._db.execute("PRAGMA journal_mode = WAL")
         self._db.execute("PRAGMA foreign_keys = ON")
-        self._db.executescript(SCHEMA)
+        # Switching to WAL fails if another thread or process is doing it too, whatever the timeout.
+        with open(self.dir / "setup.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # released when the file closes
+            self._db.execute("PRAGMA journal_mode = WAL")
+            self._db.executescript(SCHEMA)
 
     def execute(self, sql: str, params=()) -> sqlite3.Cursor:
         with self._lock:
