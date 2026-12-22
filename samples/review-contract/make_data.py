@@ -43,7 +43,8 @@ doesn't mention is judged by what is usual in the market.
 ## Term and renewal
 - Standard: an initial term of one year that renews for one year at a time, and no more than 30 days' notice to stop a
   renewal. We can end the contract for a material breach that isn't cured within 30 days.
-- Acceptable: an initial term of up to two years, and up to 60 days' notice to stop a renewal.
+- Acceptable: an initial term of up to two years, up to 60 days' notice to stop a renewal, and no right to end early
+  without a reason.
 - Outside the range: longer renewals or a longer notice period. The deal team negotiates them.
 - Escalation triggers: a contract that we can't end at all. Goes to the General Counsel.
 
