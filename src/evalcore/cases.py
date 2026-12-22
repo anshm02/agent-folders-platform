@@ -26,6 +26,8 @@ SHA256 = re.compile(r"[0-9a-f]{64}")
 FROM_FOLDER = "folder:"
 RUN_LIMITS = {"tries": (1, 10), "timeout_s": (30, 3600)}
 APPROVAL_FIELDS = ("status", "approved_by", "approved_at")
+TO_BE_CHECKED = "To be checked"  # how `expected` starts in a draft that nobody has gone through
+RUN_CHECKS = "run_checks"  # the source of checks for one session, which may hold real data
 
 
 DOC_FIELDS = (
@@ -88,7 +90,7 @@ def _regex(value) -> str | None:
         return "is empty, and an empty regex matches everything"
     try:
         re.compile(value)
-    except (re.error, TypeError) as error:
+    except (re.error, TypeError, OverflowError) as error:  # overflow: "a{99999999999999999999}"
         return f"is not a valid regex ({error})"
 
 
@@ -643,6 +645,10 @@ def approve(store: Store, case_id: int, by: str, version: int) -> None:
     case = get(store, case_id, version)
     if case is None:
         raise CaseError(f"No test with the id {case_id} and version {version}")
+    if case["source"] == RUN_CHECKS:
+        raise CaseError("These checks are for one session only. Make a test from the session instead.")
+    if case["doc"]["expected"].lstrip().lower().startswith(TO_BE_CHECKED.lower()):
+        raise CaseError(f"expected: it still says {TO_BE_CHECKED!r}. Write what a good result looks like.")
     _check(case["doc"], _folder_config(store, case["folder_id"]))
     _check_stored_files(store, case["doc"])
     with store.transaction():

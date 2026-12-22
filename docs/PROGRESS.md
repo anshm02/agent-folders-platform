@@ -8,9 +8,11 @@
 | claude-cli (with workspace) | merged; both live isolation tests pass on 99767c6 |
 | runner-jobs | merged after two review rounds; last five fixes checked by the lead; 1420 tests pass |
 | handrun | merged after two review rounds; last fixes checked by the lead, with a real simulated hand run |
-| samples | second review: three small points, tests committed (78ba4ae), fixes being written |
+| samples | **merged** (1f32a36) after two review rounds and real runs on two models; whole fast suite: 2962 passed |
 | grading-results | merged, approved in the second review |
-| drafting | review round 1: seven points to fix before merging and some smaller ones, all accepted; tests being written |
+| drafting | **merged** (200e6cf) after two review rounds; whole fast suite: 3070 passed |
+| samples-fix | corrections from the second trial; tests being written |
+| web-read | 236 failing tests committed (71ca8c7); code being written |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
 | grader | merged after two review rounds; the last nine points fixed and checked by the lead. Tuning waits for the answer key |
@@ -46,3 +48,7 @@ To resume: read `DESIGN.md`, `PLAN.md`, `SAMPLES.md`, this file and `git log --a
 **Trial of prior-auth (one try each, 473 s with grading):** 5 of 6 on both models. Real finding: Sonnet approved a request although it found no coverage policy; both rubrics say that needs a person. Our own mistake: the registry had no name for the sample's provider, so a careful Haiku run held the request back; corrected. `unverified-npi` without the sentence "Decide by the folder's current decision rubric": 6 of 6 tries still came out PENDING (3 per model), so the folder's contradiction doesn't show in the default version.
 
 **Trial of prior-auth with the strict rubric (one try each, 505 s):** against the default version exactly `invalid-code` and `unverified-npi` flip from pending to denied, on both models. `no-policy` fails on Sonnet in both versions (approves without a policy); on Haiku it failed only because our AI criterion asked for more than the rubric does (corrected, decision 61).
+
+**Second trial of review-contract with the corrected contract (779 s):** 5 of 6 on both models; all five deviations found with the right colours. `fully-compliant` failed on both because of our own test: clause 10.2 also excludes direct lost profits (more than the playbook accepts), and our AI criterion took a question of fact to the business for a condition. Both to be corrected.
+
+**Second trial of kyc-screener (256 s):** Haiku 4 of 6, Sonnet 5 of 6. Real: Haiku skipped the skills once. Ours, to be corrected: the clean packet says nothing about political exposure although the skill reads such a declaration, and the rules grid doesn't say who may rule out a similar name on a sanctions list (Sonnet did so itself, with a birth date 23 years apart).

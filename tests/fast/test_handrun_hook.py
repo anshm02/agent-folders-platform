@@ -558,7 +558,6 @@ def test_a_full_disk_keeps_the_entry_from_before(hand):
     entry = hand.fire(hand.used())
     before = tree(hand.inbox)
 
-    # /usr/bin/python3 may rewrite its own cache of about 200 KB first, so the limit is well above that.
     hand.fire(hand.used().user("x" * 2_500_000), "SessionEnd", limit=2_000_000)
 
     assert len(hand.errors()) == 1
