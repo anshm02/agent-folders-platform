@@ -36,6 +36,15 @@ uv run evalcore handrun settings --out /tmp/handrun.json
 claude --settings /tmp/handrun.json
 ```
 
+Install from this checkout, not from a copy under `.worktrees/`: the hook runs from where it was installed. It uses `/usr/bin/python3`, which comes with Apple's command line tools.
+
+**What the log doesn't catch**
+- Passwords or keys that appear inside a conversation are stored with it. Rows with your account details are left out, and so are files that look like credentials.
+- Files made by a shell command are not copied, only those Claude wrote or edited itself.
+- If the folder changed right after it was used, the version shows as unknown.
+- A session that used two registered folders shows as one run, under one of them.
+- Agents (not skills) of a folder that isn't a plugin are not recognised.
+
 ## Good to know
 - **What a test run can reach:** its own folder, the fake tools, and Claude. Not your files, the internet or your real connectors.
 - **What is left out:** a folder's own hooks, language servers, monitors and MCP servers don't run in tests, because they would run outside the sandbox. The UI says when that applies.
