@@ -7,6 +7,8 @@
 Labels:  answer_key/<set>/<item>.json
 Runs:    data/answer_key/<set>/<item>/  (a run directory plus case.json)
 Grades are cached in data/grader_scores/<version>/<set>/, so an interrupted score resumes.
+A cached grade is reused only while the run, the labelled criteria, the grader's code and that version are unchanged.
+Held-out misses are stored only under a held_out/ directory, which the grader tuner can't read.
 Human reviews in the database overrule the builder's labels.
 """
 import argparse
@@ -23,6 +25,7 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DATA = pathlib.Path(os.environ.get("EVALCORE_DATA", ROOT / "data"))
 TARGETS = {"agreement": 0.90, "false_pass_rate": 0.05, "consistency": 0.95, "quotes_verified": 1.0}
+VERDICTS = ("passed", "failed")
 
 
 def load_items(split):
@@ -31,6 +34,13 @@ def load_items(split):
         label = json.loads(path.read_text())
         label["run_dir"] = DATA / "answer_key" / split / path.stem
         label["item"] = path.stem
+        case = json.loads((label["run_dir"] / "case.json").read_text())
+        known = {c["id"] for c in case["criteria"] if c["kind"] == "ai"}
+        for entry in label["labels"]:
+            if entry["verdict"] not in VERDICTS:
+                sys.exit(f"{path}: verdict must be one of {VERDICTS}, not {entry['verdict']!r}")
+            if entry["criterion_id"] not in known:
+                sys.exit(f"{path}: {entry['criterion_id']!r} is not an AI criterion of its test")
         items.append(label)
     return items
 
@@ -45,14 +55,27 @@ def human_labels():
     return {(r["run_id"], r["criterion_id"]): r["human_verdict"] for r in rows}
 
 
+def cache_key(item, version):
+    from evalcore import bundle, grader, trace
+
+    code = pathlib.Path(grader.__file__).parent
+    files = sorted(p for p in item["run_dir"].rglob("*") if p.is_file())
+    files += sorted(code.glob("*.py")) + [pathlib.Path(bundle.__file__), pathlib.Path(trace.__file__)]
+    files += sorted(p for p in (code / "versions" / version).rglob("*") if p.is_file())
+    digest = hashlib.sha256(json.dumps(sorted(label["criterion_id"] for label in item["labels"])).encode())
+    for path in files:
+        digest.update(f"{path}\0{hashlib.sha256(path.read_bytes()).hexdigest()}\0".encode())
+    return digest.hexdigest()
+
+
 def grade_once(item, version, repeat, split):
     from evalcore import bundle, grader
 
     out = DATA / "grader_scores" / version / split / f"{item['item']}__{repeat}.json"
-    key = hashlib.sha256((item["run_dir"] / "case.json").read_bytes()).hexdigest()
+    key = cache_key(item, version)
     if out.exists():
         cached = json.loads(out.read_text())
-        if cached["case_hash"] == key:
+        if cached.get("key") == key:
             return cached
     case = json.loads((item["run_dir"] / "case.json").read_text())
     wanted = {label["criterion_id"] for label in item["labels"]}
@@ -67,7 +90,7 @@ def grade_once(item, version, repeat, split):
                 raise
             time.sleep(delay)
             delay *= 2
-    result = {"case_hash": key, "grades": [g.to_dict() for g in grades]}
+    result = {"key": key, "grades": [g.to_dict() for g in grades]}
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, indent=1))
     return result
@@ -79,7 +102,9 @@ def score(items, results, repeats, humans):
         runs = [{g["criterion_id"]: g for g in results[item["item"], r]["grades"]} for r in range(repeats)]
         for label in item["labels"]:
             cid = label["criterion_id"]
-            truth = humans.get((item.get("run_id"), cid), label["verdict"])
+            truth = label["verdict"]
+            if item["source"] != "planted":  # a planted item is an edited copy; the review was of the original
+                truth = humans.get((item.get("run_id"), cid), truth)
             verdicts = [run[cid]["verdict"] for run in runs]
             for run in runs:
                 for quote in run[cid]["evidence"]:
@@ -134,13 +159,13 @@ def main():
         for miss in misses:
             print(f"\nMISS {miss['item']} / {miss['criterion_id']}: should be {miss['truth']}, got {miss['got']}"
                   f"\n  key:    {miss['because']}\n  grader: {miss['reason']}")
-    record = {"version": args.version, "set": args.set, "at": time.strftime("%Y-%m-%dT%H:%M:%S"), **summary,
-              "misses": [f"{m['item']}/{m['criterion_id']} {m['truth']}->{m['got']}" for m in misses]}
+    record = {"version": args.version, "set": args.set, "at": time.strftime("%Y-%m-%dT%H:%M:%S"), **summary}
     with open(DATA / "grader_scores" / "history.jsonl", "a") as log:
         log.write(json.dumps(record) + "\n")
+    (DATA / "grader_scores" / args.version / args.set / "misses.json").write_text(json.dumps(misses, indent=1))
     if args.check:
-        missed = [k for k, t in TARGETS.items() if summary[k] is not None
-                  and (summary[k] > t if k == "false_pass_rate" else summary[k] < t)]
+        missed = [k if summary[k] is not None else f"{k} (not measured)" for k, t in TARGETS.items()
+                  if summary[k] is None or (summary[k] > t if k == "false_pass_rate" else summary[k] < t)]
         if missed:
             sys.exit("targets missed: " + ", ".join(missed))
         print("all targets met")
