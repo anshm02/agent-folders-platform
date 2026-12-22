@@ -1,92 +1,83 @@
-"""The run as text for the grader: steps, final answer and files, each in a block that a run can't close.
+"""The run as text for the grader: steps, final answer and files.
 
-What is too long is cut, and every cut leaves a <left_out/> mark with its size. A run can't write our tags, so it
-can't fake a step, a file or a cut.
+What is too long is cut, and every cut leaves a <left_out/> mark with its size. `left_out` says the same in plain
+sentences for the people who read the grade.
 """
 
 import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from functools import partial
 from itertools import accumulate
 
 from evalcore.bundle import RunBundle
-from evalcore.matching import json_text
-from evalcore.trace import SKILL_BODY, Step
+from evalcore.documents import sheet_line
+from evalcore.grader.steps import TestedFolder, loaded_instructions, result_of
+from evalcore.grader.tags import CUT_MARK, cut, cut_block, is_cut, label, safe, wrap
+from evalcore.matching import json_text, listed
+from evalcore.trace import Step
 
-# Every tag that a prompt may contain.
-TAGS = (
-    "task", "expected_result", "criterion", "instructions", "rejected_quotes", "failed_checks",
-    "run", "run_status", "steps", "step", "input", "output", "message", "final_answer", "files", "file", "left_out",
-)  # fmt: skip
-OUR_TAG = re.compile(rf"<(?=[^\w<]*(?:{'|'.join(TAGS)})\b)", re.IGNORECASE)
-
-
-# --- Safe text
+MIN_SHOWN = 500  # characters of a file; with less room it is left out and named
+FRAME = 500  # room for the tags around the parts of a run
+NO_TEXT = "it can't be read as text, so what it holds is unknown"
+PART_NO_TEXT = "some pages can't be read as text, so what they hold is unknown"
 
 
-def safe(text: str) -> str:
-    """Text from a run or a test. A tag like ours loses its bracket; broken characters become "?"."""
-    return OUR_TAG.sub("‹", text.encode("utf-8", "replace").decode())
-
-
-def block(tag: str, text: str, **attributes) -> str:
-    return wrap(tag, safe(text), **attributes)
-
-
-def wrap(tag: str, content: str, **attributes) -> str:
-    """For content that is safe already."""
-    return f"<{tag}{attribute_list(attributes)}>\n{content}\n</{tag}>"
-
-
-def attribute_list(attributes: dict) -> str:
-    harmless = str.maketrans({'"': "'", "<": "‹", ">": "›", "\n": " ", "\r": " "})
-    given = {name: safe(str(value)).translate(harmless) for name, value in attributes.items() if value is not None}
-    return "".join(f' {name}="{value}"' for name, value in given.items())
-
-
-def cut_block(tag: str, text: str, limit: int, **attributes) -> str:
-    return wrap(tag, cut(safe(text), limit), **attributes)
-
-
-def cut(text: str, limit: int) -> str:
-    """Start and end are kept."""
-    half = limit // 2
-    if len(text) <= limit:
-        return text
-    return f'{text[:half]}\n<left_out characters="{len(text) - 2 * half}"/>\n{text[-half:]}'
-
-
-# --- The run
+@dataclass
+class Rendered:
+    text: str
+    left_out: list[str]  # what the grader did not see
 
 
 def render_run(bundle: RunBundle, limits: dict) -> str:
-    """At most `total_chars` long. The final answer and the files come first; the steps get the room that is left."""
+    return render(bundle, limits).text
+
+
+def render(bundle: RunBundle, limits: dict, mentioned: str = "") -> Rendered:
+    """At most `total_chars` long. Files named in the task, the answer or `mentioned` get room before the others."""
     total = limits["total_chars"]
-    status = render_status(bundle, total // 20)
-    answer = render_final_answer(bundle, min(limits["file_chars"], total // 4))
-    files = render_files(bundle, limits["file_chars"], total // 2)
-    steps = [render_step(step, limits["step_chars"]) for step in bundle.trace.steps if step.kind != "final"]
+    left_out = []
+    status = render_status(bundle, total // 20, left_out)
+    folder = TestedFolder(bundle)
+    shown = [step for step in bundle.trace.steps if step.kind != "final"]
+    steps = [render_step(step, limits["step_chars"], folder) for step in shown]
+    final = next((step.text for step in bundle.trace.steps if step.kind == "final"), None)
+    answer = render_final_answer(final, min(limits["file_chars"], total // 4), left_out)
+
+    steps_length = sum(len(step) + 1 for step in steps)
+    files_room = max(total // 2, total - len(status) - len(answer) - steps_length - FRAME)
+    mentioned = "\n".join([mentioned, bundle.case.get("prompt") or "", bundle.case.get("expected") or "", final or ""])
+    files = render_files(bundle, limits["file_chars"], files_room, mentioned, left_out)
 
     def assemble(steps: str) -> str:
-        return wrap("run", "\n".join([*status, wrap("steps", steps), answer, files]))
+        return wrap("run", f"{status}{wrap('steps', steps)}\n{answer}\n{files}")
 
-    return assemble(keep_both_ends(steps, total - len(assemble(""))))
+    numbers = [step.i for step in shown]
+    return Rendered(assemble(keep_both_ends(steps, numbers, total - len(assemble("")), left_out)), left_out)
 
 
-def render_status(bundle: RunBundle, limit: int) -> list[str]:
+def render_status(bundle: RunBundle, limit: int, left_out: list[str]) -> str:
     """What the grader must know about the record itself."""
     notes = [bundle.trace.error] if bundle.trace.error else []
     if bundle.trace.skipped_lines:
         notes.append(f"{bundle.trace.skipped_lines} lines of the record could not be read. What they held is unknown.")
-    return [cut_block("run_status", "\n".join(notes), limit)] if notes else []
+        left_out.append(f"{bundle.trace.skipped_lines} damaged lines of the run's record could not be read.")
+    return cut_block("run_status", "\n".join(notes), limit) + "\n" if notes else ""
 
 
-def render_final_answer(bundle: RunBundle, limit: int) -> str:
-    final = next((step for step in bundle.trace.steps if step.kind == "final"), None)
+def render_final_answer(final: str | None, limit: int, left_out: list[str]) -> str:
     if final is None:
         return wrap("final_answer", "", status="none: the run has no final answer")
-    return cut_block("final_answer", final.text, limit)
+    answer = cut_block("final_answer", final, limit)
+    if is_cut(answer):
+        left_out.append("The final answer was shown without its middle, because it is too long.")
+    return answer
 
 
-def render_step(step: Step, limit: int) -> str:
+# --- Steps
+
+
+def render_step(step: Step, limit: int, folder: TestedFolder) -> str:
     parts = []
     if step.text is not None:
         parts.append(cut_block("message", step.text, limit))
@@ -95,49 +86,120 @@ def render_step(step: Step, limit: int) -> str:
     if loaded_instructions(step):
         parts.append(wrap("output", "", status="the skill's instructions were loaded; they are not shown"))
     elif step.output is not None:
-        parts.append(cut_block("output", step.output, limit, status="failed" if step.is_error else "ok"))
+        source = "tested folder" if folder.is_read_by(step) else None
+        status = "failed" if step.is_error else "ok"
+        parts.append(cut_block("output", result_of(step), limit, status=status, source=source))
     elif step.kind == "tool" or step.input is not None:
         parts.append(wrap("output", "", status="no result was recorded"))
-    label = {"number": step.i, "kind": step.kind, "name": step.name, "actor": step.actor, "stage": step.stage}
-    return wrap("step", "\n".join(parts), **label)
+    names = {"number": step.i, "kind": step.kind, "name": step.name, "actor": step.actor, "stage": step.stage}
+    return wrap("step", "\n".join(parts), **names)
 
 
-def loaded_instructions(step: Step) -> bool:
-    """The folder's own words say what the agent should do, not what it did. They also show which version ran."""
-    return step.kind == "skill" and (step.output or "").startswith(SKILL_BODY)
-
-
-def keep_both_ends(steps: list[str], room: int) -> str:
+def keep_both_ends(steps: list[str], numbers: list[int], room: int, left_out: list[str]) -> str:
     """All steps, or as many from the start and the end as there is room for."""
-    everything = "\n".join(steps)
-    if len(everything) <= room:
-        return everything
-    room -= len(f'<left_out steps="{len(steps)}"/>')
-    first = how_many_fit(steps, room // 2)
-    room -= sum(len(step) + 1 for step in steps[:first])
-    last = len(steps) - how_many_fit(steps[first:][::-1], room)
-    return "\n".join([*steps[:first], f'<left_out steps="{last - first}"/>', *steps[last:]])
+    first = last = len(steps)
+    if sum(len(step) + 1 for step in steps) > room:
+        room -= len(f'{CUT_MARK} steps="{len(steps)}"/>')
+        first = how_many_fit(steps, room // 2)
+        room -= sum(len(step) + 1 for step in steps[:first])
+        last = len(steps) - how_many_fit(steps[first:][::-1], room)
+    kept = list(zip(numbers, steps, strict=True))
+    left_out += [
+        f"Step {number} was shown without the middle of its input or result, because it is too long."
+        for number, step in kept[:first] + kept[last:]
+        if is_cut(step)
+    ]
+    if first == last:
+        return "\n".join(steps)
+    left_out.append(
+        f"{last - first} steps (from step {numbers[first]} to step {numbers[last - 1]}) were not shown, "
+        "because the run is too long."
+    )
+    return "\n".join([*steps[:first], f'{CUT_MARK} steps="{last - first}"/>', *steps[last:]])
 
 
 def how_many_fit(texts: list[str], room: int) -> int:
     return sum(size <= room for size in accumulate(len(text) + 1 for text in texts))
 
 
-def render_files(bundle: RunBundle, limit: int, room: int) -> str:
-    """The small files first when there isn't room for all, so that as many as possible are shown."""
-    files = {name: render_file(bundle, name, limit) for name in sorted(bundle.files)}
-    by_size = sorted(files, key=lambda name: len(files[name]))
-    shown = set(by_size[: how_many_fit([files[name] for name in by_size], room)])
-    parts = [files[name] for name in files if name in shown]
-    left_out = [name for name in files if name not in shown]
-    if left_out:
-        parts.append(cut_block("left_out", "\n".join(left_out), room // 10, files=len(left_out)))
+# --- Files
+
+
+def render_files(bundle: RunBundle, limit: int, room: int, mentioned: str, left_out: list[str]) -> str:
+    names = sorted({*bundle.files, *bundle.skipped})
+    list_length = room // 10  # for the names of the files that don't fit
+    room -= FRAME + list_length
+    first = [name for name in names if is_mentioned(name, mentioned)]
+    shown = fit_files(bundle, first, limit, room)
+    room -= sum(len(text) + 1 for text in shown.values())
+    shown |= fit_files(bundle, [name for name in names if name not in first], limit, room)
+
+    parts = [shown[name] for name in names if name in shown]
+    dropped = [name for name in names if name not in shown]
+    if dropped:
+        parts.append(cut_block("left_out", "\n".join(map(label, dropped)), list_length, files=len(dropped)))
+        left_out.append(f"{len(dropped)} files were not shown, because there are too many: {label(listed(dropped))}")
+    for name in names:
+        if why := why_unseen(bundle, name, shown.get(name, "")):
+            left_out.append(f"{label(name)} {why}.")
     return wrap("files", "\n".join(parts))
 
 
-def render_file(bundle: RunBundle, name: str, limit: int) -> str:
+def is_mentioned(name: str, text: str) -> bool:
+    """By its path or its bare name, not as part of a longer name."""
+    bare = name.rsplit("/", 1)[-1]
+    return bare in text and re.search(rf"(?<![\w.-]){re.escape(bare)}(?![\w-])", text) is not None
+
+
+def why_unseen(bundle: RunBundle, name: str, shown: str) -> str | None:
+    if name in bundle.skipped:
+        return f"was too large to keep ({size_of(bundle.skipped[name])}), so its content is unknown"
+    if bundle.document(name) is None:
+        return "could not be read as text"
+    if is_cut(shown):
+        return "was shown without its middle, because it is too long"
+    return None if bundle.document(name).complete else "has pages that could not be read as text"
+
+
+def fit_files(bundle: RunBundle, names: list[str], limit: int, room: int) -> dict[str, str]:
+    """Big files are cut until all fit. If there isn't even room for a small part of each, the smallest are kept."""
+    texts = shrink([file_renderer(bundle, name) for name in names], limit, room, MIN_SHOWN)
+    by_size = sorted(zip(names, texts, strict=True), key=lambda file: len(file[1]))
+    return dict(by_size[: how_many_fit([text for _, text in by_size], room)])
+
+
+def shrink(renderers: list[Callable[[int], str]], limit: int, room: int, least: int) -> list[str]:
+    """Each text with the same limit: the largest one, down to `least`, with which they fit into the room."""
+    while True:
+        texts = [render(limit) for render in renderers]
+        if limit <= least or sum(len(text) + 1 for text in texts) <= room:
+            return texts
+        limit = max(least, limit * 3 // 4)
+
+
+def file_renderer(bundle: RunBundle, name: str) -> Callable[[int], str]:
+    """Gives the file's block with at most so many characters of its text."""
+    if name in bundle.skipped:
+        size = size_of(bundle.skipped[name])
+        status = f"it exists, but it was too large to keep ({size}), so what it holds is unknown"
+        return lambda limit: wrap("file", "", path=name, status=status)
     document = bundle.document(name)
     if document is None:
-        return wrap("file", "", path=name, status="it can't be read as text, so what it holds is unknown")
-    status = None if document.complete else "some pages can't be read as text, so what they hold is unknown"
-    return cut_block("file", document.text, limit, path=name, status=status)
+        return lambda limit: wrap("file", "", path=name, status=NO_TEXT)
+    if document.sheets is not None:
+        sheets = [
+            partial(render_sheet, sheet, safe("\n".join(map(sheet_line, rows))))
+            for sheet, rows in zip(document.sheet_names, document.sheets, strict=True)
+        ]
+        return lambda limit: wrap("file", "\n".join(shrink(sheets, limit, limit, MIN_SHOWN // 10)), path=name)
+    text = safe(document.text)
+    status = None if document.complete else PART_NO_TEXT
+    return lambda limit: wrap("file", cut(text, limit), path=name, status=status)
+
+
+def render_sheet(name: str, text: str, limit: int) -> str:
+    return wrap("sheet", cut(text, limit), name=name)
+
+
+def size_of(count: int) -> str:
+    return f"{count / 1_000_000:,.1f} MB" if count >= 100_000 else f"{count:,} bytes"

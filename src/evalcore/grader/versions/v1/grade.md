@@ -10,4 +10,4 @@ The run ends here. Check this one criterion on it:
 
 {instructions}
 
-Go through every part of the criterion before you decide. Answer with its id.
+Check every part of the criterion. Answer with its id.

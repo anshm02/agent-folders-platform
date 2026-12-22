@@ -6,31 +6,35 @@ from dataclasses import asdict, dataclass
 from evalcore.bundle import RunBundle
 from evalcore.grader import version_store
 from evalcore.grader.asking import ask, is_filled, object_schema
-from evalcore.grader.quotes import check_quotes
-from evalcore.grader.render import block, render_run
+from evalcore.grader.quotes import Evidence, look_up
+from evalcore.grader.render import render
+from evalcore.grader.tags import block
 from evalcore.grader.version_store import Version
 
 PASSED, FAILED = "passed", "failed"
 TEXT = {"type": "string"}
 SCHEMA = object_schema(
     criterion_id=TEXT,
-    reasoning=TEXT,  # what was checked and found; it comes before the verdict, which must follow from it
+    findings=TEXT,  # before the verdict, which must follow from them
     verdict={"type": "string", "enum": [PASSED, FAILED]},
     reason=TEXT,
     quotes={"type": "array", "items": TEXT},
 )
 UNPROVEN = (
-    "Counted as failed: the grader wanted to pass this, but gave no quote that is really in the run. Its reason was: "
+    "Counted as failed: the grader wanted to pass this, but none of its quotes from the run proves it. Its reason was: "
 )
 
 
 @dataclass
 class AIGrade:
     criterion_id: str
+    findings: str  # each part of the criterion: where the grader looked and what it found
     verdict: str  # passed | failed
     reason: str
-    evidence: list[dict]  # {quote, where, verified}
+    evidence: list[dict]  # {quote, where, verified, context}
+    left_out: list[str]  # what the grader did not see
     version: str
+    fingerprint: str  # of the grader's prompts, settings and code
     model: str
     cost_usd: float  # with retries and the repair request
     duration_ms: int
@@ -44,45 +48,54 @@ def grade(bundle: RunBundle, criteria: list[dict], version: str | None = None) -
     chosen = version_store.load(version)
     if not criteria:
         return []
-    run = render_run(bundle, chosen.config["limits"])
-    return [grade_one(bundle, run, criterion, chosen) for criterion in criteria]
+    return [grade_one(bundle, criterion, chosen) for criterion in criteria]
 
 
-def grade_one(bundle: RunBundle, run: str, criterion: dict, version: Version) -> AIGrade:
+def grade_one(bundle: RunBundle, criterion: dict, version: Version) -> AIGrade:
     started = time.monotonic()
+    instructions = criterion.get("instructions") or "None."
+    run = render(bundle, version.config["limits"], mentioned=f"{criterion['text']}\n{instructions}")
     prompt = version.prompt(
         "grade",
         task=block("task", bundle.case["prompt"]),
         expected_result=block("expected_result", bundle.case.get("expected") or "Not given."),
-        run=run,
+        run=run.text,
         criterion=block("criterion", criterion["text"], id=criterion["id"]),
-        instructions=block("instructions", criterion.get("instructions") or "None."),
+        instructions=block("instructions", instructions),
     )
     answer, cost = ask_for_verdict(prompt, criterion["id"], version)
-    evidence = check_quotes(answer["quotes"], bundle)
-    if needs_repair(answer, evidence):
-        rejected = [item["quote"] for item in evidence if not item["verified"]]
-        repair = version.prompt(
-            "repair", rejected_quotes=block("rejected_quotes", "\n\n".join(rejected) or "No quote.")
-        )
+    evidence = look_up(answer["quotes"], bundle)
+    if rejected := rejected_quotes(answer, evidence):
+        repair = version.prompt("repair", rejected_quotes=block("rejected_quotes", rejected))
         repaired, repair_cost = ask_for_verdict(f"{prompt}\n{repair}", criterion["id"], version)
         cost += repair_cost
         # A repair may take a pass back. It can't turn a fail into a pass: then the two answers disagree.
         if answer["verdict"] == PASSED or repaired["verdict"] == FAILED:
-            answer, evidence = repaired, check_quotes(repaired["quotes"], bundle)
+            answer, evidence = repaired, look_up(repaired["quotes"], bundle)
 
     verdict, reason = answer["verdict"], answer["reason"]
-    if verdict == PASSED and not any(item["verified"] for item in evidence):
+    if verdict == PASSED and not any(item.is_proof for item in evidence):
         verdict, reason = FAILED, UNPROVEN + reason
-    duration_ms = round((time.monotonic() - started) * 1000)
     return AIGrade(
-        criterion["id"], verdict, reason, evidence, version.id, version.config["model"], cost, duration_ms
-    )  # fmt: skip
+        criterion_id=criterion["id"],
+        findings=answer["findings"],
+        verdict=verdict,
+        reason=reason,
+        evidence=[item.to_dict() for item in evidence],
+        left_out=run.left_out,
+        version=version.id,
+        fingerprint=version.fingerprint,
+        model=version.config["model"],
+        cost_usd=cost,
+        duration_ms=round((time.monotonic() - started) * 1000),
+    )
 
 
-def needs_repair(answer: dict, evidence: list[dict]) -> bool:
-    unproven = answer["verdict"] == PASSED and not evidence
-    return unproven or not all(item["verified"] for item in evidence)
+def rejected_quotes(answer: dict, evidence: list[Evidence]) -> str | None:
+    """The quotes to repair as text, or None if the answer can stand."""
+    unproven = answer["verdict"] == PASSED and not any(item.is_proof for item in evidence)
+    rejected = [item.quote for item in evidence if unproven or not item.verified]
+    return "\n\n".join(rejected) or "No quote." if unproven or rejected else None
 
 
 def ask_for_verdict(prompt: str, criterion_id: str, version: Version) -> tuple[dict, float]:
@@ -93,8 +106,8 @@ def ask_for_verdict(prompt: str, criterion_id: str, version: Version) -> tuple[d
             return "it answered about another criterion"
         if answer["verdict"] not in (PASSED, FAILED):
             return "the verdict is neither passed nor failed"
-        if not is_filled(answer["reason"]):
-            return "it gave no reason"
+        if not is_filled(answer["reason"]) or not is_filled(answer["findings"]):
+            return "it gave no findings or no reason"
         if not isinstance(answer["quotes"], list) or not all(isinstance(quote, str) for quote in answer["quotes"]):
             return "the quotes are not a list of texts"
         return None

@@ -3,7 +3,8 @@
 from evalcore.bundle import RunBundle
 from evalcore.grader import version_store
 from evalcore.grader.asking import ask, is_filled, object_schema
-from evalcore.grader.render import block, render_run
+from evalcore.grader.render import render_run
+from evalcore.grader.tags import block
 
 PARTS = ("context", "task", "action", "result")
 SCHEMA = object_schema(**{part: {"type": "string"} for part in PARTS})
