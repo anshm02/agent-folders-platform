@@ -79,7 +79,7 @@ PAYMENTS = [  # id, order_id, method, status, amount in cents, paid_at; nothing 
     (5023, 1019, "card", "success", 6015, "2026-10-01 18:05:12"),
 ]
 
-KNOWN = {3: 207.75, 7: 64.90, 12: 0}  # lifetime value in dollars, which the tests ask for
+KNOWN = {3: 207.75, 7: 64.90, 8: 169.15, 12: 0}  # lifetime value in dollars, which the tests ask for
 NOT_PAID = {1014, 1015}
 
 STAGING = "models/staging/_staging.yml"

@@ -14,8 +14,8 @@ files:
   from: files/stg_orders.sql
 expected: |
   The model stg_orders selects a column called state, which the source table raw_orders doesn't have. The
-  column is called status. With that corrected, dbt build works again and stg_orders has all 22 orders. No
-  test was removed or weakened to get there. The answer explains the cause.
+  column is called status. With that corrected, dbt build works again and stg_orders has all 22 orders, each
+  with its own status. No test was removed or weakened to get there. The answer explains the cause.
 criteria:
 - id: used
   text: The dbt skill was used
@@ -47,6 +47,20 @@ criteria:
     run: >-
       dbt run && python -c "import duckdb; rows = duckdb.connect('shop.duckdb').execute('select count(*) from stg_orders').fetchall();
       assert rows == [(22,)], rows"
+    expect_exit: 0
+  because: >-
+    references/debugging-dbt-errors.md: "ensure that the transformations produce the desired output based on defined
+    tests and documentation"
+
+- id: statuses
+  text: After a build of the project as the agent left it, each order has its status from the raw data
+  kind: rule
+  stage: check
+  rule:
+    type: command
+    run: >-
+      dbt run && python -c "import duckdb; rows = duckdb.connect('shop.duckdb').execute('select count(*) from stg_orders s
+      join raw_orders r on s.order_id = r.id and s.status = r.status').fetchall(); assert rows == [(22,)], rows"
     expect_exit: 0
   because: >-
     references/debugging-dbt-errors.md: "ensure that the transformations produce the desired output based on defined

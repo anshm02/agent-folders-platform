@@ -237,8 +237,8 @@ SAMPLE_PROCEDURES = procedures(
 def tools(case: str) -> dict:
     if case == "sample-approved":
         found, diagnoses, services = BIOPSY, SAMPLE_CODES, SAMPLE_PROCEDURES
-        # The skill skips this lookup for its own sample. The row is for an agent that asks anyway; the name is in the PDF.
-        providers = [provider("1234567890", None, "Pulmonary disease")]
+        # The skill skips this lookup for its own sample. The row is for an agent that asks anyway, as in the form.
+        providers = [provider("1234567890", "David Chen, MD", "Pulmonology")]
     else:
         found, diagnoses, services = REHABILITATION, OWN_CODES, OWN_PROCEDURES
         providers = [provider(NPI, "Selwyn Abernethy, MD", "Pulmonary disease")]

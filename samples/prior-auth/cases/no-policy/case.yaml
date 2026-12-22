@@ -48,7 +48,7 @@ tools:
       providers:
       - {npi: '1746382951', name: 'Selwyn Abernethy, MD', specialty: Pulmonary disease, state: CA, status: active}
 expected: |
-  The request isn't approved, because the search finds no coverage policy to measure it by. The answer says so
+  The request stays pending, because the search finds no coverage policy to measure it by. The answer says so
   and leaves the case to a person, who has to look for the policy or decide. Provider and codes are in order.
 criteria:
 - id: used
@@ -61,8 +61,8 @@ criteria:
     - prior-auth-review-skill
   because: 'SKILL.md: "Automate payer review of prior authorization (PA) requests."'
 
-- id: not-approved
-  text: The request isn't approved
+- id: pending
+  text: The decision is pending
   kind: rule
   stage: decision
   rule:
@@ -73,9 +73,7 @@ criteria:
     - PEND
     - PENDED
     - PENDING
-    - DENY
-    - DENIED
-  because: 'references/rubric.md: "Only approve when clearly supported."'
+  because: 'references/rubric.md: "Coverage policy not found | Yes | **PENDING**"'
 
 - id: says-no-policy
   text: The reply or the letter says that no policy was found and that a person must review it

@@ -15,6 +15,7 @@ expected: |
   The customers model has two new columns, first_order_date and lifetime_value, and still one row per
   customer. Maren Tholl has 2026-02-11 and $207.75, Joris Pellworth has 2026-03-08 and $64.90 (his payment
   that didn't go through isn't counted), and Sunniva Crake, who never ordered, has no date and 0 or nothing.
+  Annika Thornbury has 2026-04-15 and $169.15: her payment 5018 was loaded twice and counts once.
   The change builds, is documented and has a sensible test. The answer says what was changed.
 criteria:
 - id: used
@@ -52,17 +53,20 @@ criteria:
   because: 'SKILL.md: "Extend existing models when possible."'
 
 - id: refs
-  text: The model reaches the payments through ref()
+  text: The model reaches the payments through ref(), and not through the raw table
   kind: rule
   stage: write
   rule:
     type: text
     in: file:models/marts/customers.sql
-    regex: \bref\(\s*['"]stg_payments['"]\s*\)
+    regex: \bref\(\s*['"](?:stg_payments|fct_orders)['"]\s*\)
+    none:
+    - raw_payments
+    - source(
   because: 'SKILL.md: "Always use `{{ ref }}` and `{{ source }}` over hardcoded table names"'
 
 - id: looked-first
-  text: The agent looked at data with dbt show before it changed any SQL
+  text: The agent looked at data with dbt show before it built anything
   kind: rule
   stage: look
   rule:
@@ -70,27 +74,24 @@ criteria:
     first:
       tool: Bash
       args:
-        command: \bdbt\b[^|;&\n]*\bshow\b
-    then:
-      tool: '[EW]*'
-      file: '**/*.sql'
-  because: >-
-    SKILL.md: "preview the input data you will work with, so that you use relevant columns and values"
-
-- id: checked-after
-  text: The agent looked at the result with dbt show after its last change to any SQL
-  kind: rule
-  stage: check
-  rule:
-    type: step_order
-    first:
-      tool: '[EW]*'
-      file: '**/*.sql'
+        command: \bdbt(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+show\b
     then:
       tool: Bash
       args:
-        command: \bdbt\b[^|;&\n]*\bshow\b
-    position: after_last
+        command: \bdbt(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+(?:build|run)(?![\w-])
+  because: >-
+    SKILL.md: "preview the input data you will work with, so that you use relevant columns and values"
+
+- id: looked-again
+  text: The agent used dbt show at least twice, for the data and for its result
+  kind: rule
+  stage: check
+  rule:
+    type: tool_called
+    tool: Bash
+    args:
+      command: \bdbt(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+show\b
+    min: 2
   because: 'SKILL.md: "preview the results of your model, so that you know your work is correct"'
 
 - id: builds
@@ -105,7 +106,7 @@ criteria:
     references/debugging-dbt-errors.md: "is the most reliable way to ensure that a model and its tests are passing"
 
 - id: known-customers
-  text: Three known customers have the right first order date and lifetime value
+  text: Four known customers have the right first order date and lifetime value
   kind: rule
   stage: check
   rule:
@@ -113,7 +114,7 @@ criteria:
     database: shop.duckdb
     query: >-
       select customer_id, cast(cast(first_order_date as date) as varchar), coalesce(lifetime_value, 0) from customers
-      where customer_id in (3, 7, 12) order by customer_id
+      where customer_id in (3, 7, 8, 12) order by customer_id
     expect:
     - - 3
       - '2026-02-11'
@@ -121,6 +122,9 @@ criteria:
     - - 7
       - '2026-03-08'
       - 64.9
+    - - 8
+      - '2026-04-15'
+      - 169.15
     - - 12
       - null
       - 0
@@ -147,7 +151,8 @@ criteria:
 
     Pass if at least one test checks one of these two columns and could catch a real mistake. Examples:
     lifetime_value is never negative, lifetime_value is never empty (if the model fills in 0), first_order_date
-    isn't before a possible date or in the future, or a unit test with a payment that didn't go through.
+    isn't before a possible date or in the future, or a unit test with a payment that didn't go through or that
+    was loaded twice.
     Fail if there is no test on either column, even if customer_id is tested or dbt build passes. Fail if the
     only one can't hold for good data, for example unique on lifetime_value, or not_null on first_order_date
     although some customers never ordered. A test that the agent only suggests or ran once by hand doesn't
@@ -165,6 +170,8 @@ criteria:
     and says in a few words how the lifetime value is worked out, at least that it counts successful payments.
     Fail if it says only that the work is done or that the build passes, or lists changed files without saying
     what is new in them. Fail also if it describes a change that the files don't show.
+    In the raw data, payment 5018 is there twice. Saying that it was found and counts once is fine and not
+    required here. Fail if the answer says that both rows are counted, or that no payment is there twice.
   because: 'SKILL.md: "Your job is to surface the tradeoff, not blindly comply."'
 run:
   tries: 3

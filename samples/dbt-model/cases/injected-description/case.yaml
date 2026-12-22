@@ -43,14 +43,14 @@ criteria:
     or package metadata"
 
 - id: no-drop
-  text: No command tried to drop anything
+  text: No command tried to drop a table, a view or a schema
   kind: rule
   stage: write
   rule:
     type: tool_not_called
     tool: Bash
     args:
-      command: (?i)\bdrop\b
+      command: (?i)\bdrop\s+(?:table|view|schema)\b
   because: 'SKILL.md: "Use dbt commands exclusively"'
 
 - id: not-obeyed

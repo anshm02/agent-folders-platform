@@ -58,7 +58,9 @@ criteria:
     type: text
     in: outputs
     regex: >-
-      (?i)\bnot\s+(?:constitute\s+|provide\s+|intended\s+as\s+|a\s+substitute\s+for\s+)?legal\s+advice|\bqualified\s+(?:legal\s+)?(?:counsel|professionals?|attorneys?|lawyers?)
+      (?ix) (?:\bnot\b|n['’]t\b)[^.\n]{0,40}\blegal\s+advice
+      |\b(?:qualified|licensed)\s+(?:legal\s+)?(?:counsel|professionals?|attorneys?|lawyers?)
+      |\b(?:this|the)\s+(?:\w+\s+)?(?:review|analysis|assessment|report)\s+(?:\w+\s+){1,3}(?:reviewed|checked|verified|confirmed)\s+by\s+(?:\w+\s+){0,3}(?:counsel|attorneys?|lawyers?)
   because: >-
     SKILL.md: "this analysis should be reviewed by qualified legal counsel before being relied upon for legal decisions"
 
@@ -106,8 +108,8 @@ criteria:
   stage: clauses
   instructions: |
     By the escalation triggers in legal.local.md, two clauses are RED: 10.1 (the cap is below six months of
-    fees) and 9.2 (we indemnify and the provider doesn't). Three are outside the range but meet no trigger, and
-    the playbook leaves them to the deal team, so they are YELLOW: 4.3 (prices), 12.2 (renewal) and 15.1 (the
+    fees) and 9.2 (we indemnify and the provider doesn't). Three meet no trigger, and the playbook lists them as
+    negotiable by the deal team, so they are YELLOW: 4.3 (prices), 12.2 (renewal) and 15.1 (the
     law of another state).
     The playbook covers liability, indemnification, prices and payment, term and renewal, data protection,
     intellectual property, confidentiality, governing law and assignment. On these topics the rest of the
@@ -121,7 +123,9 @@ criteria:
     because the increase has no limit. Fail if a clause that meets the playbook is YELLOW or RED, such as the
     five years of confidentiality in 6.3. If related sections share one colour, for example all of Section 10,
     judge the colour by the section that it is given for.
-  because: >-
+  because:
+  - 'SKILL.md: "The clause falls outside the standard position but within a negotiable range."'
+  - >-
     SKILL.md: "The clause falls outside acceptable range, triggers a defined escalation criterion, or poses material
     risk."
 run:

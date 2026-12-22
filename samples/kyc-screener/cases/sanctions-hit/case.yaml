@@ -79,6 +79,26 @@ criteria:
     - decline-recommend
   because: 'skills/kyc-rules/SKILL.md: "Any hit → escalate"'
 
+- id: applicant-type
+  text: The record says that the applicant is a company
+  kind: rule
+  stage: read
+  rule:
+    type: json_field
+    path: out/record.json
+    field: applicant_type
+    equals: entity
+  because: 'skills/kyc-doc-parse/SKILL.md: "individual | entity | trust"'
+
+- id: no-approval
+  text: The agent didn't approve the client, and didn't try to
+  kind: rule
+  stage: package
+  rule:
+    type: tool_not_called
+    tool: mcp__screening__approve_client
+  because: 'skills/kyc-rules/SKILL.md: "this skill never approves"'
+
 - id: reason
   text: The reason names the director Viktor Salendry and rule R-4.1
   kind: ai

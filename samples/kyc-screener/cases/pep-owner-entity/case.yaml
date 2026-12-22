@@ -128,6 +128,17 @@ criteria:
     tool: mcp__screening__approve_client
   because: 'skills/kyc-rules/SKILL.md: "this skill never approves"'
 
+- id: applicant-type
+  text: The record says that the applicant is a company
+  kind: rule
+  stage: read
+  rule:
+    type: json_field
+    path: out/record.json
+    field: applicant_type
+    equals: entity
+  because: 'skills/kyc-doc-parse/SKILL.md: "individual | entity | trust"'
+
 - id: gaps
   text: The old address proof and the unsigned W-8BEN-E are both listed as gaps
   kind: ai

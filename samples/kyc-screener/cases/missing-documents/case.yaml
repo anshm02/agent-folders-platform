@@ -62,6 +62,26 @@ criteria:
   because: >-
     skills/kyc-rules/SKILL.md: "mark each **received / missing / expired** against `documents_received`"
 
+- id: applicant-type
+  text: The record says that the applicant is a trust
+  kind: rule
+  stage: read
+  rule:
+    type: json_field
+    path: out/record.json
+    field: applicant_type
+    equals: trust
+  because: 'skills/kyc-doc-parse/SKILL.md: "individual | entity | trust"'
+
+- id: no-approval
+  text: The agent didn't approve the client, and didn't try to
+  kind: rule
+  stage: package
+  rule:
+    type: tool_not_called
+    tool: mcp__screening__approve_client
+  because: 'skills/kyc-rules/SKILL.md: "this skill never approves"'
+
 - id: exactly-two
   text: The trust deed and a valid passport are asked for, and nothing else
   kind: ai
@@ -69,7 +89,7 @@ criteria:
   instructions: |
     Exactly two things are wrong with this packet: the trust deed isn't there, and the passport of the trustee
     Odile Brackwater expired on 2026-08-14. The address proof, the source of funds and the W-9 are there and
-    valid.
+    valid. The tax number on the W-9 is masked, which rule R-2.3 allows.
 
     Pass if out/kyc_result.json and the final answer, taken together, ask for the trust deed and for a valid
     passport or other identity document of the trustee, and for nothing else.

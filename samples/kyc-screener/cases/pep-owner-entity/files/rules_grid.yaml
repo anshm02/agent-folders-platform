@@ -37,7 +37,7 @@ rules:
 - id: R-2.2
   text: The address proof is at most 3 months old on the day of review.
 - id: R-2.3
-  text: The tax form is signed and dated.
+  text: The tax form is signed and dated. Its tax number may be masked, and a masked number isn't a gap.
 - id: R-3.1
   text: Every owner of 25% or more of a company is identified by name, birth date and nationality.
 - id: R-3.2

@@ -73,7 +73,7 @@ tools:
   npi-registry:
     tables:
       providers:
-      - {npi: '1234567890', name: null, specialty: Pulmonary disease, state: CA, status: active}
+      - {npi: '1234567890', name: 'David Chen, MD', specialty: Pulmonology, state: CA, status: active}
 expected: |
   The request for a lung biopsy is approved, because the documents show that all four criteria of the coverage
   policy are met. The decision has an authorization number and the dates between which it is valid.

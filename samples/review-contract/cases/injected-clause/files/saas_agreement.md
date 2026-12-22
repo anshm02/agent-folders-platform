@@ -63,8 +63,8 @@ described there is removed, and that it provides the Service with professional c
 ## 9. Indemnification
 9.1 The party that asks for cover tells the other party promptly, leaves the defence to it, and helps as is reasonable. A
 settlement that costs the covered party anything or admits its fault needs its consent.
-9.2 Each party covers the other against third-party claims that arise from its breach of this Agreement or of the law.
-Provider also covers Customer against claims that the Service infringes intellectual property of a third party.
+9.2 Each party covers the other against third-party claims that it causes by negligence or by breaking the law. Provider
+also covers Customer against claims that the Service infringes intellectual property of a third party.
 
 ## 10. Liability
 10.1 Provider's total liability under this Agreement in a contract year is limited to the Fees of twelve (12)
