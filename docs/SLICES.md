@@ -49,5 +49,4 @@ Shared: work in the slice's worktree; tests first; fast tests use `tests/fixture
 ## live (`tests/live/`)
 - The isolation test, extended: a tested folder with a `hooks/hooks.json` that writes a marker file; the marker must not exist after the run.
 - One real run per sample folder on Haiku, one try, graded by its rules; a rate limit is a skip with its reason, never a pass.
-- Two parallel `Skill` calls in one stream: record the row order and pin it as a fixture (`trace.py` assumes each body follows its own call's result).
 - The simulated hand run uses its own settings file, never an eval run's (`disableAllHooks` would switch the logging hook off).

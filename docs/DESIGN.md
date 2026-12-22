@@ -18,7 +18,7 @@ flowchart LR
 1. **Raw first.** A run is stored raw. The trace, stages and grades are all rebuilt from it.
 2. **A rule wherever a rule can decide.** The AI grader is for judgment.
 3. **Quotes are checked in code.** The grader can't cite something that isn't in the run.
-4. **Nothing leaves the run folder.** The Bash sandbox blocks network and outside writes; file tools are limited by permission rules; tools are fake.
+4. **Nothing leaves the run folder.** The Bash sandbox blocks network and outside writes; `--restricted` confines the file tools; tools are fake.
 5. **One path to Claude.** `claude_cli.py` is the only module that starts `claude`. It builds a clean environment with no API keys.
 
 ## Verified facts about Claude Code 2.1.355 (probes on 2026-12-21)
@@ -27,6 +27,7 @@ flowchart LR
 - `--plugin-dir` accepts a plugin or a bare skill folder. A bare skill's namespace is its **directory name**, so the runner copies it to a directory named after the skill.
 - An agent whose `tools:` omits `Skill` and `Write` really doesn't have them. That is how `gl-reconciler` and `kyc-screener` are published, so tests start in the main session, which has the skills and can delegate to the agent.
 - Subagents run in the background by default, and then the stream has several `init` and `result` events. `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` keeps them in the foreground. The parser must accept both: the last `result` wins, and cost is cumulative.
+- Two `Skill` calls made together are logged one after the other: call, result, body, then the next call (seen in four live runs).
 - Bash needs an explicit allow rule; the sandbox is the boundary.
 - The shell reads `$ZDOTDIR`, which must be readable in the sandbox, or your own zsh files and PATH leak in.
 - The real location of the Python interpreter must be readable in the sandbox.
