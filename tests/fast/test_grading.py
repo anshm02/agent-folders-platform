@@ -11,8 +11,10 @@ beyond SLICES.md:
   At a usage limit it stops asking, and the runs that are left are listed as problems.
 - `review(store, grade_id, right, why)`: `right` is about the verdict that this grade gave, not about the one that
   counts now.
-- Each grade of the AI grader also keeps `findings`, `left_out`, `fingerprint`, `grader_model`, `cost_usd` and
-  `duration_ms`, which the table `grades` has no columns for yet. `test_result` returns them.
+- Of several reviews of the same run and criterion, the one given last counts, whichever grade it was about.
+- Each grade of the AI grader also keeps `findings`, `left_out` (a JSON list), `fingerprint`, `grader_model`,
+  `cost_usd` and `duration_ms`, in columns of these names. `failure_summaries.error` says why there is no summary.
+- `check_run` grades a hand run with a test's criteria. The test and its version are noted on the run.
 """
 
 import importlib.util
@@ -108,6 +110,10 @@ def test_a_grade_keeps_who_gave_it_and_what_it_was_based_on(grading, lab, ai, on
     assert (cause["findings"], cause["left_out"]) == ("The report, first line.", [])
     assert cause["cost_usd"] == pytest.approx(0.0125) and cause["duration_ms"] > 0
     assert (used["fingerprint"], used["grader_model"], used["cost_usd"]) == (None, None, None)
+    [stored] = [row for row in lab.rows(run) if row["kind"] == "ai"]
+    for column in ("fingerprint", "grader_model", "findings", "cost_usd", "duration_ms"):
+        assert stored[column] == cause[column], column
+    assert json.loads(stored["left_out"]) == []
 
 
 def test_only_a_failed_run_gets_a_failure_summary_and_only_one(grading, lab, ai):
@@ -206,7 +212,7 @@ def test_grading_twice_at_the_same_time_leaves_one_current_set(grading, lab, ai)
 
 @pytest.mark.parametrize("graded_before", [True, False])
 @pytest.mark.parametrize("trouble", ["a limit", "no usable answer", "a crash while storing"])
-def test_trouble_halfway_changes_nothing(grading, lab, ai, trouble, graded_before):
+def test_trouble_halfway_changes_nothing(grading, lab, ai, only_try, trouble, graded_before):
     run = lab.finished_run(THREE)
     if graded_before:
         ai.answers(says("cause", "passed"), says("polite", "passed"))
@@ -229,6 +235,7 @@ def test_trouble_halfway_changes_nothing(grading, lab, ai, trouble, graded_befor
 
     assert lab.store.all("SELECT * FROM grades ORDER BY id") == before
     assert summary_of(lab, run) is None
+    assert only_try(run)["result"] == ("passed" if graded_before else "not_graded"), "one failed criterion isn't enough"
     if trouble == "a limit":
         assert isinstance(raised.value, grader.RateLimited) and raised.value.resets_at == RESETS_AT
     elif trouble == "no usable answer":
@@ -253,6 +260,7 @@ def test_without_a_failure_summary_the_grades_stay_and_the_run_says_so(grading, 
     assert found["result"] == "failed"
     assert found["summary"] is None, "the old one explains other grades"
     assert "out of order" in found["summary_error"]
+    assert "out of order" in summary_of(lab, run)["error"]
 
 
 def test_a_limit_at_the_summary_waits_like_any_other(grading, lab, ai):
@@ -330,6 +338,17 @@ def test_regrade_lists_what_it_could_not_grade_and_goes_on(grading, lab, ai):
     assert [problem["run_id"] for problem in report["problems"]] == [stopped, by_hand]
     assert all(problem["reason"].strip() for problem in report["problems"])
     assert lab.grades(good) == {"used": "passed", "cause": "passed"}
+
+
+def test_a_regrade_removes_the_old_grading_problem_but_not_the_agents_error(grading, lab, ai, only_try):
+    timeout = "Timeout: the agent did not finish"
+    run = lab.finished_run(status="error", error=f"{timeout}. Grading failed: Not logged in")
+    ai.answers(says("cause", "passed"), EXPLAINS)
+
+    assert grading.regrade(lab.store, [run], None)["graded"] == [run]
+
+    assert lab.store.one("SELECT status, error FROM runs WHERE id = ?", (run,)) == {"status": "error", "error": timeout}
+    assert only_try(run)["result"] == "failed"
 
 
 def test_regrade_stops_asking_at_a_limit(grading, lab, ai):
@@ -439,6 +458,27 @@ def test_a_second_review_replaces_the_first(grading, lab, ai, only_try, monkeypa
     assert human_labels(lab, monkeypatch) == {(run, "cause"): "passed"}
 
 
+def test_the_last_of_two_contradicting_reviews_counts(grading, lab, ai, only_try, results, monkeypatch):
+    """Both versions passed it. The person first corrects v1, then agrees with the regrade, then thinks again."""
+    run = graded_run(grading, lab, ai, "passed")
+    first = lab.grade_id(run)
+    grading.review(lab.store, first, right=False, why="It names no cause.")
+    grading.grade_run(lab.store, run)
+    second = lab.grade_id(run)
+
+    grading.review(lab.store, second, right=True, why="It does, in the last line.")
+    assert only_try(run)["result"] == "passed"
+    assert human_labels(lab, monkeypatch) == {(run, "cause"): "passed"}
+    stats = results.grader_stats(lab.store)
+    assert (stats["checked"], stats["agreed"]) == (2, 2), "the first grade turned out to be right as well"
+
+    grading.review(lab.store, first, right=False, why="No, that is another fee.")
+    assert only_try(run)["result"] == "failed"
+    assert human_labels(lab, monkeypatch) == {(run, "cause"): "failed"}
+    stats = results.grader_stats(lab.store)
+    assert (stats["checked"], stats["agreed"]) == (2, 0)
+
+
 def test_the_grade_of_a_rule_can_be_reviewed_too(grading, lab, ai, only_try):
     run = lab.finished_run((USED, WROTE_REPORT), wrote=False)
     ai.answers(EXPLAINS)
@@ -454,6 +494,103 @@ def test_a_grade_that_does_not_exist_cannot_be_reviewed(grading, lab):
     with pytest.raises(ValueError):
         grading.review(lab.store, 12345, right=True, why="")
     assert lab.store.all("SELECT * FROM reviews") == []
+
+
+# --- checking a hand run with a test ------------------------------------------------------
+
+OWN_PROMPT = "Please reconcile the cash account for Monday.\n" + "Explain each break in plain words. " * 5 + "Thanks!"
+
+
+def checked_with(lab, run_id):
+    row = lab.store.one("SELECT * FROM runs WHERE id = ?", (run_id,))
+    assert (row["kind"], row["case_id"], row["batch_id"]) == ("hand", None, None), "it stays a hand run"
+    return row["checked_case_id"], row["checked_case_version"]
+
+
+@pytest.mark.parametrize("approved", [True, False], ids=["approved", "draft"])
+def test_a_hand_run_can_be_checked_with_a_test(grading, lab, ai, results, approved):
+    run, case = lab.finished_hand_run(OWN_PROMPT), lab.case("november", approved=approved)
+    lab.edit(case, expected="The fee is named.")
+    assert checked_with(lab, run) == (None, None)
+    ai.answers(says("cause", "failed"), EXPLAINS)
+
+    grading.check_run(lab.store, run, case)
+
+    assert lab.grades(run) == {"used": "passed", "cause": "failed"}
+    assert [(row["stage"], row["grader_version"]) for row in lab.rows(run)] == [
+        ("pull", None), ("trace", grader.current()),
+    ]  # fmt: skip
+    assert checked_with(lab, run) == (case, 2)
+    found = results.run_result(lab.store, run)
+    assert (found["result"], found["summary"]) == ("failed", SUMMARY)
+
+
+def test_the_task_of_a_hand_run_is_what_the_person_asked(grading, lab, ai):
+    """The test's own request would make the grader look for things that nobody asked for."""
+    run, case = lab.finished_hand_run(OWN_PROMPT), lab.case("november", expected="The fee is named.")
+    ai.answers(says("cause", "failed"), EXPLAINS)
+
+    grading.check_run(lab.store, run, case)
+
+    assert len(ai.calls) == 2, "the grade and the summary"
+    for call in ai.calls:
+        task = call["prompt"].split("<task>")[1].split("</task>")[0]
+        assert task.strip() == OWN_PROMPT
+        assert "Reconcile november." not in call["prompt"]
+        assert "The fee is named." in call["prompt"]
+
+
+def test_checking_again_leaves_one_current_set(grading, lab, ai, second_version):
+    run, first, second = lab.finished_hand_run(OWN_PROMPT), lab.case("first"), lab.case("second", (USED, POLITE))
+    ai.answers(says("cause", "failed"), EXPLAINS)
+    grading.check_run(lab.store, run, first)
+    ai.answers(says("polite", "passed"))
+
+    grading.check_run(lab.store, run, second, second_version)
+
+    assert lab.grades(run) == {"used": "passed", "polite": "passed"}
+    assert lab.grades(run, current=0) == {"used": "passed", "cause": "failed"}
+    assert [row["grader_version"] for row in lab.rows(run)] == [None, "v2"]
+    assert summary_of(lab, run) is None
+    assert checked_with(lab, run) == (second, 1)
+
+
+@pytest.mark.parametrize("trouble, error", [(LIMITED, grader.RateLimited), (OUT_OF_ORDER, grader.GraderError)])
+def test_trouble_halfway_leaves_the_earlier_check(grading, lab, ai, trouble, error):
+    run, first, second = lab.finished_hand_run(OWN_PROMPT), lab.case("first"), lab.case("second", (USED, POLITE))
+    ai.answers(says("cause", "failed"), EXPLAINS)
+    grading.check_run(lab.store, run, first)
+    grades, summary = lab.store.all("SELECT * FROM grades"), summary_of(lab, run)
+    ai.answers(trouble)
+
+    with pytest.raises(error):
+        grading.check_run(lab.store, run, second)
+
+    assert lab.store.all("SELECT * FROM grades") == grades
+    assert summary_of(lab, run) == summary
+    assert checked_with(lab, run) == (first, 1)
+
+
+@pytest.mark.parametrize("what", ["a test of another folder", "a run of a test", "an unknown run", "an unknown test"])
+def test_what_does_not_belong_together_is_not_checked(grading, lab, ai, tmp_path, what):
+    run, case = lab.finished_hand_run(OWN_PROMPT), lab.case("november")
+    if what == "a test of another folder":
+        (tmp_path / "other").mkdir()
+        (tmp_path / "other" / "SKILL.md").write_text("---\nname: other\ndescription: x\n---\n")
+        lab.sample.register(tmp_path / "other", "other")
+        case = lab.sample.add_case("foreign", folder_id="other")
+    elif what == "a run of a test":
+        run = lab.finished_run(slug="december")
+    elif what == "an unknown run":
+        run = "no-such-run"
+    else:
+        case = 12345
+    ai.answers(says("cause", "passed"))
+
+    with pytest.raises(ValueError):
+        grading.check_run(lab.store, run, case)
+    assert lab.store.all("SELECT * FROM grades") == []
+    assert ai.calls == []
 
 
 # --- with the worker, a fake agent and the real grade_run ---------------------------------

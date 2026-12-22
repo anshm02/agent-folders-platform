@@ -5,10 +5,12 @@
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fake_programs import fake_claude
-from run_dirs import answering, call, make_run, skill
+from handrun_kit import Session
+from run_dirs import answering, call, make_run, skill, write_rows
 from sample_folder import MODEL, case_doc, json_lines
 
 from evalcore import cases, folders, jobs
@@ -225,6 +227,26 @@ class Lab:
             work={"report.md": REPORT} if wrote else {},
         )  # fmt: skip
         return run_id
+
+    def finished_hand_run(self, prompt, *, wrote=True):
+        """A person's own session as `ingest` stores it. The agent used the skill, and `wrote` the report or not."""
+        run_id = self.hand_run("Reconcile Monday")
+        folder, project = self.store.path("runs", run_id), self.sample.root / "project"
+        (folder / "after").mkdir(parents=True)
+        session = Session(SimpleNamespace(home=self.sample.root), "a-session", project)
+        session.user(prompt).skill("gl:gl-recon", self.sample.source / "skills" / "gl-recon")
+        if wrote:
+            session.wrote(project / "report.md")
+            (folder / "after" / "report.md").write_text(REPORT)
+        write_rows(folder / "raw.jsonl", session.say("I looked at the account.").rows)
+        (folder / "meta.json").write_text(json.dumps({"session_id": session.id, "cwd": str(project), "folders": []}))
+        return run_id
+
+    def note_check(self, run_id, case_id, version=1):
+        """What `check_run` notes on a hand run, for tests that put the grades in the database themselves."""
+        self.store.execute(
+            "UPDATE runs SET checked_case_id = ?, checked_case_version = ? WHERE id = ?", (case_id, version, run_id)
+        )
 
     # --- what is stored
 

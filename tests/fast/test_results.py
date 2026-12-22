@@ -2,10 +2,12 @@
 
 The runs and grades are put in the database; nothing is run or graded. What these tests fix beyond SLICES.md:
 
-- `test_result` returns {result, passed, counted, reason, batch_id, case_version, cost_usd, duration_ms, tries}.
+- `test_result` returns {result, passed, counted, reason, batch_id, case_version, outdated, cost_usd, duration_ms,
+  tries}. `outdated`: the tries ran an older version of the test than its current one.
   `counted` is how many tries passed or failed. `reason` says why a test is `not_run`.
 - A try is {run_id, try_no, result, reason, status, error, cost_usd, duration_ms, final_text, grades, summary,
   summary_error}, and its result is passed, failed, not_graded or not_run.
+- `run_result(store, run_id)` is that for any run. A hand run that was never checked is `not_checked`.
 - A grade is {id, criterion_id, text, kind, stage, stage_title, verdict, graded_as, reason, evidence,
   grader_version, review}, and what else the AI grader noted (see test_grading.py). `verdict` is what counts,
   `graded_as` what the rule or the AI grader said. Both are None when the criterion has no grade.
@@ -174,6 +176,16 @@ def test_an_agent_that_did_not_finish_fails_whatever_its_grades_say(lab, result_
     assert "Timeout" in found["tries"][0]["reason"]
 
 
+def test_an_agent_that_did_not_finish_fails_also_when_grading_failed(lab, result_of):
+    case = lab.case("november")
+    lab.batch({case: [tried("error", error="Timeout: the agent did not finish. Grading failed: Not logged in")]})
+
+    found = result_of(case)
+
+    assert counts(found) == ("failed", 0, 1)
+    assert found["tries"][0]["result"] == "failed" and "Timeout" in found["tries"][0]["reason"]
+
+
 def test_only_the_last_attempt_of_a_try_counts(lab, result_of):
     case = lab.case("november")
     batch = lab.batch({case: [infra(), passed()]})
@@ -214,6 +226,23 @@ def test_an_older_result_does_not_hide_that_the_latest_batch_could_not_run(lab, 
     assert "No sandbox" in found["reason"]
 
 
+def test_a_result_of_an_older_version_of_the_test_counts_and_says_so(lab, results, result_of):
+    case = lab.case("november")
+    assert result_of(case)["outdated"] is False, "nothing ran"
+    lab.batch({case: [passed()]})
+    assert result_of(case)["outdated"] is False
+
+    lab.edit(case, expected="Something else.")
+    found = result_of(case)
+    assert (counts(found), found["outdated"], found["case_version"]) == (("passed", 1, 1), True, 1)
+    [summary] = results.batch_summary(lab.store, lab.version)
+    assert (summary["passed"], summary["total"]) == (1, 1)
+
+    lab.batch({case: [failed()]})
+    found = result_of(case)
+    assert (counts(found), found["outdated"], found["case_version"]) == (("failed", 0, 1), False, 2)
+
+
 def test_a_try_has_everything_its_page_shows(lab, result_of):
     case = lab.case("november", (POLITE, CAUSE, USED))
     grades = {"polite": "passed", "cause": "failed", "used": "passed"}
@@ -236,6 +265,111 @@ def test_a_try_has_everything_its_page_shows(lab, result_of):
     assert (cause["id"], cause["text"], cause["reason"]) == (lab.grade_id(run), CAUSE["text"], "It failed.")
     assert cause["evidence"][0]["quote"] == QUOTE
     assert (cause["verdict"], cause["graded_as"], cause["review"]) == ("failed", "failed", None)
+
+
+# --- one run, also by hand ----------------------------------------------------------------
+
+
+def test_the_result_of_one_run_is_the_try_of_its_test(lab, results, result_of):
+    case = lab.case("november")
+    batch = lab.batch({case: [passed(), failed(), infra()]})
+
+    found = [results.run_result(lab.store, run["id"]) for run in lab.runs(batch)]
+
+    assert [one["result"] for one in found] == ["passed", "failed", "not_run"]
+    assert found == result_of(case)["tries"]
+
+
+@pytest.mark.parametrize("status", ["done", "error"])
+def test_a_hand_run_without_grades_is_not_checked(lab, results, result_of, status):
+    case = lab.case("november")
+    lab.batch({case: [passed()]})
+    run = lab.hand_run("Reconcile Monday")
+    lab.store.execute("UPDATE runs SET status = ? WHERE id = ?", (status, run))
+
+    found = results.run_result(lab.store, run)
+
+    assert (found["run_id"], found["result"], found["grades"], found["summary"]) == (run, "not_checked", [], None)
+    assert set(found) == set(result_of(case)["tries"][0])
+
+
+def test_a_checked_hand_run_shows_the_test_as_it_was_then(lab, results, review):
+    case, run = lab.case("november"), lab.hand_run("Reconcile Monday")
+    lab.add_grade(run, "used", "passed")
+    grade = lab.add_grade(run, "cause", "failed")
+    lab.note_check(run, case)
+    lab.edit(case, criteria=[USED, {**CAUSE, "text": "Names both fees"}, POLITE])
+
+    found = results.run_result(lab.store, run)
+    assert found["result"] == "failed"
+    assert [(one["criterion_id"], one["text"], one["verdict"]) for one in found["grades"]] == [
+        ("used", USED["text"], "passed"), ("cause", CAUSE["text"], "failed"),
+    ]  # fmt: skip
+    [to_check] = results.to_check(lab.store, 10)
+    assert (to_check["title"], to_check["text"]) == ("Reconcile Monday", CAUSE["text"])
+
+    review(grade, False)
+    assert results.run_result(lab.store, run)["result"] == "passed"
+
+
+def test_a_checked_hand_run_never_counts_as_a_test(lab, results, result_of):
+    case, only_by_hand = lab.case("november"), lab.case("only-by-hand")
+    old, new = lab.new_version()
+    for checked in (case, only_by_hand):
+        run = lab.hand_run("Reconcile Monday")
+        lab.add_grade(run, "used", "passed")
+        lab.add_grade(run, "cause", "failed")
+        lab.note_check(run, checked)
+    assert results.batch_summary(lab.store, new) == []
+
+    for version in (old, new):
+        lab.batch({case: [passed()]}, version=version)
+
+    assert counts(result_of(case)) == ("passed", 1, 1)
+    assert counts(result_of(only_by_hand)) == ("not_run", 0, 0)
+    [summary] = results.batch_summary(lab.store, new)
+    assert (summary["passed"], summary["total"], summary["not_run"]) == (1, 1, 1)
+    compared = results.compare(lab.store, old, new, MODEL)
+    assert {name: [test["slug"] for test in tests] for name, tests in compared.items() if tests} == {
+        "still_passes": ["november"], "not_comparable": ["only-by-hand"],
+    }  # fmt: skip
+    assert jobs.failed_cases(lab.store, new, MODEL) == []
+
+
+# --- "Failed only" ------------------------------------------------------------------------
+
+
+def test_failed_only_is_every_test_that_did_not_pass_all_its_tries(lab, review):
+    outcomes = {
+        "passed": [passed(), passed()], "failed": [failed(), failed()], "flaky": [passed(), failed()],
+        "infra": [passed(), infra()], "not-graded": [passed(), not_graded()],
+        "wrongly-failed": [passed(), failed()], "wrongly-passed": [passed(), passed()], "retired": [failed(), failed()],
+    }  # fmt: skip
+    ids = {slug: lab.case(slug) for slug in outcomes}
+    lab.case("never-started")
+    batch = lab.batch({ids[slug]: tries for slug, tries in outcomes.items()})
+    lab.store.execute("UPDATE cases SET status = 'retired' WHERE id = ?", (ids["retired"],))
+    for slug in ("wrongly-failed", "wrongly-passed"):
+        second = [run["id"] for run in lab.runs(batch) if run["case_id"] == ids[slug]][1]
+        review(lab.grade_id(second), False)
+    cancelled = lab.case("cancelled")
+    runqueue.cancel(
+        lab.store, jobs.start_batch(lab.store, "gl-reconciler", lab.version, [cancelled], [MODEL], 2, "all")
+    )
+
+    wanted = [ids[slug] for slug in ("failed", "flaky", "infra", "not-graded", "wrongly-passed")] + [cancelled]
+    assert sorted(jobs.failed_cases(lab.store, lab.version, MODEL)) == sorted(wanted)
+
+
+def test_a_failed_test_stays_in_failed_only_until_it_passes_itself(lab):
+    one, two = lab.case("one"), lab.case("two")
+    lab.batch({one: [failed()], two: [failed()]})
+
+    lab.batch({one: [passed()]})
+    assert jobs.failed_cases(lab.store, lab.version, MODEL) == [two]
+
+    lab.batch({two: [passed()]})
+    assert jobs.failed_cases(lab.store, lab.version, MODEL) == []
 
 
 # --- the Tests page -----------------------------------------------------------------------
