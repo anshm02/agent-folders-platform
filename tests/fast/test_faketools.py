@@ -4,6 +4,7 @@ import contextlib
 import importlib
 import json
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -27,7 +28,11 @@ BALANCES = [
 ]
 BALANCES_INPUT = {
     "type": "object",
-    "properties": {"account_id": {"type": "string"}, "entity": {"type": "string"}},
+    "properties": {
+        "account_id": {"type": "string"},
+        "entity": {"type": "string"},
+        "amount": {"type": "number"},
+    },
 }
 CALENDAR = {"period": "2026-11", "open": False, "days": [1, 2, 3]}
 WRITE_REPLY = {"status": "recorded", "note": "Test environment: nothing was changed"}
@@ -44,13 +49,25 @@ CATALOGUE = {
     },
     "search_accounts": {
         "description": "Search accounts",
-        "input": {"type": "object", "properties": {"q": {"type": "string"}}},
+        "input": {
+            "type": "object",
+            "properties": {"q": {"type": "string"}, "limit": {"type": "integer"}},
+        },
         "answer": {
             "table": "balances",
             "search": {"q": ["name", "entity"]},
             "limit_arg": "limit",
             "wrap": "accounts",
         },
+    },
+    "get_account": {
+        "description": "Read one account",
+        "input": {
+            "type": "object",
+            "properties": {"account_id": {"type": "string"}},
+            "required": ["account_id"],
+        },
+        "answer": {"table": "balances", "where": {"account_id": "account"}},
     },
     "get_calendar": {
         "description": "Read the close calendar",
@@ -59,7 +76,11 @@ CATALOGUE = {
     },
     "post_journal": {
         "description": "Post a journal entry",
-        "input": {"type": "object", "properties": {"account": {"type": "string"}}},
+        "input": {
+            "type": "object",
+            "properties": {"account": {"type": "string"}, "amount": {"type": "number"}},
+            "required": ["account"],
+        },
         "writes": True,
     },
 }
@@ -191,13 +212,13 @@ def start(tmp_path, log, launch):
     """Start and initialise a server on the catalogue above."""
     count = 0
 
-    def _start(data=None, server="internal-gl", initialize=True, reading=True):
+    def _start(data=None, server="internal-gl", tools=CATALOGUE, initialize=True, reading=True):
         nonlocal count
         assert SERVER.is_file(), f"the fake tool server is not built yet: {SERVER}"
         count += 1
         config = tmp_path / f"config-{count}.json"
         data = {"tables": {"balances": BALANCES}} if data is None else data
-        config.write_text(json.dumps({"server": server, "tools": CATALOGUE, "data": data}))
+        config.write_text(json.dumps({"server": server, "tools": tools, "data": data}))
         client = launch([*PYTHON, str(SERVER), "--config", str(config), "--log", str(log)], reading)
         if initialize and reading:
             client.initialize()
@@ -301,10 +322,18 @@ def test_search_needs_every_word_in_one_of_the_columns(start):
     assert search("1000") == []  # `account` is not a searched column
 
 
-def test_limit_argument_keeps_the_first_rows(start):
+def test_limit_keeps_the_first_rows_and_says_how_many_matched(start):
     client = start()
-    assert accounts(client.call("search_accounts", {"limit": 2}), "accounts") == ["1000", "1100"]
-    assert accounts(client.call("search_accounts", {"q": "cash", "limit": 1}), "accounts") == ["1000"]
+    result = client.call("search_accounts", {"limit": 2})
+    assert answer(result) == {"count": 2, "total": 4, "accounts": BALANCES[:2]}
+    result = client.call("search_accounts", {"q": "cash", "limit": 1})
+    assert answer(result) == {"count": 1, "total": 2, "accounts": BALANCES[:1]}
+
+
+@pytest.mark.parametrize("limit", [2, 3])
+def test_limit_that_cuts_nothing_gives_no_total(start, limit):
+    result = start().call("search_accounts", {"q": "cash", "limit": limit})
+    assert answer(result) == {"count": 2, "accounts": [BALANCES[0], BALANCES[2]]}
 
 
 def test_wrap_names_the_key_that_holds_the_rows(start):
@@ -319,11 +348,69 @@ def test_no_match_or_no_data_is_an_empty_list(start, data):
     assert answer(client.call("search_accounts", {"q": "zzz"})) == {"count": 0, "accounts": []}
 
 
+@pytest.mark.parametrize("wanted", ["none", "None", ["none"]])
+def test_null_cell_does_not_equal_the_word_none(start, wanted):
+    rows = [{"account": "A", "entity": None}, {"account": "B", "entity": "None"}]
+    client = start({"tables": {"balances": rows}})
+    assert accounts(client.call("get_balances", {"entity": wanted})) == ["B"]
+
+
+def test_null_cell_is_empty_text_for_search(start):
+    rows = [
+        {"account": "A", "name": "Petty cash", "entity": None},
+        {"account": "B", "name": "None assigned", "entity": "US"},
+    ]
+    client = start({"tables": {"balances": rows}})
+    assert accounts(client.call("search_accounts", {"q": "none"}), "accounts") == ["B"]
+    assert accounts(client.call("search_accounts", {"q": "petty"}), "accounts") == ["A"]
+
+
+# --- arguments the tool does not accept ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "named"),
+    [
+        ("get_account", {}, "account_id"),
+        ("post_journal", {"amount": 5}, "account"),
+        ("get_balances", {"acct": "1000"}, "acct"),
+        ("get_account", {"account_id": "1000", "period": "2026-11"}, "period"),
+        ("get_calendar", {"year": 2026}, "year"),
+        ("post_journal", {"account": "1000", "memo": "hi"}, "memo"),
+    ],
+    ids=[
+        "missing-read",
+        "missing-write",
+        "undeclared-read",
+        "undeclared-beside-valid",
+        "undeclared-value",
+        "undeclared-write",
+    ],
+)
+def test_bad_arguments_are_an_error_naming_the_argument(start, log, tool, arguments, named):
+    client = start()
+    result = client.call(tool, arguments)
+    assert result["isError"] is True
+    # Whole word, so that "account" is not found inside another name.
+    assert re.search(rf"\b{named}\b", text_of(result))
+    [entry] = read_log(log)
+    assert (entry["tool"], entry["arguments"], entry["is_error"]) == (tool, arguments, True)
+
+
 # --- fixed answers, overrides, failures, writes -------------------------------------------
 
 
 def test_value_answer_is_returned_as_is(start):
-    assert answer(start().call("get_calendar", {"anything": 1})) == CALENDAR
+    assert answer(start().call("get_calendar")) == CALENDAR
+
+
+def test_plain_string_value_is_returned_as_plain_text(start, log):
+    text = 'Period 2026-11 is "closed"'
+    tools = {"get_status": {**CATALOGUE["get_calendar"], "answer": {"value": text}}}
+    result = start(tools=tools).call("get_status")
+    assert result.get("isError") in (None, False)
+    assert text_of(result) == text
+    assert read_log(log)[0]["result"] == text
 
 
 @pytest.mark.parametrize("override", [{"feed": "late", "rows": [1]}, []])
@@ -407,23 +494,22 @@ def test_log_line_is_on_disk_before_the_reply(start, log):
 
 def test_two_servers_share_one_log_without_corrupting_it(start, log):
     # Lines far larger than a file buffer, so an unsafe append would interleave.
-    rows = [{"account": str(n), "entity": "US", "name": "x" * 500} for n in range(100)]
+    rows = [{"account": str(n), "name": "x" * 50_000} for n in range(50)]
     names = ["internal-gl", "subledger"]
     clients = [start({"tables": {"balances": rows}}, server=name) for name in names]
-    sent = [
-        [client.send("tools/call", {"name": "get_balances", "arguments": {"call": n}}) for client in clients]
-        for n in range(50)
-    ]
-    for ids in sent:
+    sent = []
+    for n in range(50):
+        params = {"name": "get_balances", "arguments": {"account_id": str(n)}}
+        sent.append([client.send("tools/call", params) for client in clients])
+    for n, ids in enumerate(sent):
         for client, request_id in zip(clients, ids):
-            assert answer(client.reply_to(request_id)["result"])["count"] == 100
+            assert accounts(client.reply_to(request_id)["result"]) == [str(n)]
 
     entries = read_log(log)
     assert len(entries) == 100
     for name in names:
         mine = [entry for entry in entries if entry["server"] == name]
-        assert [entry["arguments"]["call"] for entry in mine] == list(range(50))
-        assert all(entry["result"]["results"] == rows for entry in mine)
+        assert [entry["result"]["results"] for entry in mine] == [[row] for row in rows]
         seqs = [entry["seq"] for entry in mine]
         assert all(a < b for a, b in zip(seqs, seqs[1:]))
 
@@ -493,7 +579,8 @@ def test_build_configs_gives_servers_that_answer_from_the_case(build, launch, lo
     assert set(config) == {"mcpServers"}
     servers = config["mcpServers"]
     assert set(servers) == {"internal-gl", "subledger"}
-    assert len([path for path in build.out_dir.rglob("*") if path.is_file()]) == 2
+    written = {path.name for path in build.out_dir.rglob("*") if path.is_file()}
+    assert written == {"faketool-internal-gl.json", "faketool-subledger.json"}
 
     clients = {}
     for name, entry in servers.items():
@@ -511,7 +598,7 @@ def test_build_configs_gives_servers_that_answer_from_the_case(build, launch, lo
 
 def test_build_configs_keeps_test_data_out_of_the_arguments(build):
     secret = "Planted break 8841"
-    config = build({"internal-gl": {"tables": {"balances": [{"account": secret}]}}})
+    config = build({"internal-gl": {"tables": {"balances": [{**BALANCES[0], "name": secret}]}}})
     assert secret not in json.dumps(config)
     # It is in a config file instead, where only the server reads it.
     assert any(secret in path.read_text() for path in build.out_dir.rglob("*") if path.is_file())
@@ -520,3 +607,100 @@ def test_build_configs_keeps_test_data_out_of_the_arguments(build):
 def test_build_configs_rejects_a_server_the_folder_does_not_have(build):
     with pytest.raises(ValueError, match="internal-lg"):
         build({"internal-lg": {"tables": {"balances": BALANCES}}})
+
+
+@pytest.mark.parametrize("name", ["", "internal gl", "internal.gl", "../gl", "gl\n", "gr\u00fcn"])
+def test_build_configs_rejects_an_unsafe_server_name(build, name):
+    with pytest.raises(ValueError):
+        build({}, folder={**FOLDER, "tools": {name: CATALOGUE}})
+
+
+# One correct tool; each case below breaks one thing in it.
+FIND = {
+    "description": "Find accounts",
+    "input": {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string"},
+            "q": {"type": "string"},
+            "limit": {"type": "integer"},
+        },
+    },
+    "answer": {
+        "table": "balances",
+        "where": {"id": "account"},
+        "search": {"q": ["name"]},
+        "limit_arg": "limit",
+        "wrap": "accounts",
+    },
+}
+NO_ANSWER = {key: value for key, value in FIND.items() if key != "answer"}
+
+
+def find_with(**answer_changes):
+    return {**FIND, "answer": {**FIND["answer"], **answer_changes}}
+
+
+def folder_with(tool):
+    return {**FOLDER, "tools": {"internal-gl": {**CATALOGUE, "find_accounts": tool}}}
+
+
+BROKEN_TOOLS = {
+    "neither-writes-nor-answer": NO_ANSWER,
+    "writes-false-and-no-answer": {**NO_ANSWER, "writes": False},
+    "both-writes-and-answer": {**FIND, "writes": True},
+    "neither-table-nor-value": {**FIND, "answer": {}},
+    "both-table-and-value": find_with(value=[]),
+    "unknown-tool-key": {**FIND, "write": True},
+    "unknown-answer-key": find_with(were={"id": "account"}),
+    "undeclared-where-argument": find_with(where={"idd": "account"}),
+    "undeclared-search-argument": find_with(search={"query": ["name"]}),
+    "undeclared-limit-argument": find_with(limit_arg="max"),
+    "where-column-in-no-row": find_with(where={"id": "acount"}),
+    "search-column-in-no-row": find_with(search={"q": ["name", "titel"]}),
+}
+
+
+@pytest.mark.parametrize("tool", BROKEN_TOOLS.values(), ids=BROKEN_TOOLS.keys())
+def test_build_configs_rejects_a_broken_tool_naming_server_and_tool(build, tool):
+    with pytest.raises(ValueError) as error:
+        build({"internal-gl": {"tables": {"balances": BALANCES}}}, folder=folder_with(tool))
+    assert "internal-gl" in str(error.value)
+    assert "find_accounts" in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("data", "unused"),
+    [
+        ({"tables": {"balance": BALANCES}}, "balance"),
+        ({"answers": {"get_calender": {}}}, "get_calender"),
+        ({"errors": {"post_jurnal": "down"}}, "post_jurnal"),
+    ],
+    ids=["table", "answers", "errors"],
+)
+def test_build_configs_rejects_case_names_the_catalogue_does_not_use(build, data, unused):
+    with pytest.raises(ValueError) as error:
+        build({"internal-gl": data})
+    assert "internal-gl" in str(error.value)
+    assert re.search(rf"\b{unused}\b", str(error.value))
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [FIND, {**FIND, "writes": False}, {**FIND, "answer": {"value": []}}],
+    ids=["table", "writes-false", "empty-value"],
+)
+@pytest.mark.parametrize(
+    "data",
+    [
+        {},
+        {"tables": {"balances": []}},
+        # A column only has to appear in some row.
+        {"tables": {"balances": [{"account": "1"}, {"name": "x", "entity": "US", "amount": 1}]}},
+        {"answers": {"find_accounts": []}, "errors": {"post_journal": "down"}},
+    ],
+    ids=["no-data", "empty-table", "sparse-rows", "overrides"],
+)
+def test_build_configs_accepts_a_correct_catalogue(build, tool, data):
+    config = build({"internal-gl": data}, folder=folder_with(tool))
+    assert set(config["mcpServers"]) == {"internal-gl"}
