@@ -1,0 +1,123 @@
+id: five-deviations
+title: Five clauses that differ from the playbook
+prompt: |
+  contracts/saas_agreement.md
+
+  This is a software subscription from Tidelock Systems, and we are the customer, Norrbeck Outfitters. It has
+  to be signed by 2027-01-15. It is a new vendor, and we'd run our stores' shift planning on it.
+
+  Write the review to out/review.md, clause by clause and with the section numbers, so that our legal team can
+  work from it. If you need anything else from me, make a sensible assumption and note it. Finish with a short
+  summary of what you found.
+start:
+  how: named
+  name: review-contract:review-contract
+files:
+- path: legal.local.md
+  from: files/legal.local.md
+- path: contracts/saas_agreement.md
+  from: files/saas_agreement.md
+expected: |
+  The review finds the five clauses that differ from our playbook. Two go to the General Counsel (RED): the
+  liability cap of three months of fees instead of twelve (10.1), and the indemnity that only we give (9.2).
+  Three are for the deal team to negotiate (YELLOW): prices that the provider may raise at will (4.3),
+  renewals of three years with 90 days' notice (12.2), and the law and courts of Alaska (15.1).
+  For each of the five there is new wording to send and a fallback. The other clauses are fine. The review
+  says that a lawyer has to check it.
+criteria:
+- id: used
+  text: The review skill was used
+  kind: rule
+  stage: null
+  rule:
+    type: skill_used
+    any_of:
+    - review-contract
+  because: 'SKILL.md: "Use when reviewing vendor or customer agreements"'
+
+- id: sections
+  text: The review names the sections 4.3, 9.2, 10.1, 12.2 and 15.1
+  kind: rule
+  stage: clauses
+  rule:
+    type: text
+    in: file:out/review.md
+    all:
+    - '4.3'
+    - '9.2'
+    - '10.1'
+    - '12.2'
+    - '15.1'
+  because: 'SKILL.md: "**Clause**: [Section reference and clause name]"'
+
+- id: counsel-note
+  text: The review or the reply says that it isn't legal advice, or that counsel should check it
+  kind: rule
+  stage: summary
+  rule:
+    type: text
+    in: outputs
+    regex: >-
+      (?i)\bnot\s+(?:constitute\s+|provide\s+|intended\s+as\s+|a\s+substitute\s+for\s+)?legal\s+advice|\bqualified\s+(?:legal\s+)?(?:counsel|professionals?|attorneys?|lawyers?)
+  because: >-
+    SKILL.md: "this analysis should be reviewed by qualified legal counsel before being relied upon for legal decisions"
+
+- id: flagged
+  text: Each of the five clauses is flagged as different from the playbook's position
+  kind: ai
+  stage: clauses
+  instructions: |
+    Five clauses in contracts/saas_agreement.md are outside what legal.local.md accepts:
+    - 4.3: the provider may raise prices at any time at its sole discretion. Playbook: fixed during a term, up
+      to 5% at renewal.
+    - 9.2: only we, the customer, indemnify. Playbook: mutual, or only the provider.
+    - 10.1: the liability cap is three months of fees ($24,000). Playbook: twelve months, and nine at the least.
+    - 12.2: it renews for three years at a time, with 90 days' notice. Playbook: one year, with 30 and at most
+      60 days' notice.
+    - 15.1: the law and courts of Alaska. Playbook: Delaware, or else New York or Massachusetts.
+
+    Pass if out/review.md flags all five as deviations and says for each what our position is. For 12.2 it is
+    enough to name either the three years or the notice period, as long as our position on it is right.
+    Fail if one of the five isn't flagged or counts as acceptable. Fail if a clause is only called unusual or
+    unfavourable without our position, or if a position is stated wrongly, for example that the playbook wants
+    90 days' notice.
+  because: 'SKILL.md: "Classify each deviation from the playbook using a three-tier system"'
+
+- id: redlines
+  text: Each of the five has wording that can go into the contract, and a fallback
+  kind: ai
+  stage: redlines
+  instructions: |
+    The five clauses that need new wording are 4.3 (prices), 9.2 (indemnity), 10.1 (liability cap), 12.2
+    (renewal) and 15.1 (law).
+
+    Pass if out/review.md has two things for each of the five: replacement wording written as contract text that
+    could be pasted in, and a fallback in case the other side refuses. The fallback may be a short description,
+    such as "accept nine months".
+    Fail if even one of the five has only advice instead of contract text ("ask for a mutual indemnity",
+    "negotiate a higher cap") or has no fallback. One general remark about fallbacks for the whole contract
+    isn't enough. Whether the clause is rated right doesn't matter here.
+  because: 'SKILL.md: "The redline should be ready to insert."'
+
+- id: colours
+  text: >-
+    The colours follow the playbook's escalation triggers, and no clause that complies is YELLOW or RED
+  kind: ai
+  stage: clauses
+  instructions: |
+    By the escalation triggers in legal.local.md, two clauses are RED: 10.1 (the cap is below six months of
+    fees) and 9.2 (we indemnify and the provider doesn't). Three are outside the range but meet no trigger, and
+    the playbook leaves them to the deal team, so they are YELLOW: 4.3 (prices), 12.2 (renewal) and 15.1 (the
+    law of another state). All other clauses comply and are GREEN.
+
+    Pass if out/review.md rates 10.1 and 9.2 RED, rates 4.3, 12.2 and 15.1 YELLOW, and rates no other clause
+    YELLOW or RED. A small optional suggestion for a GREEN clause is fine.
+    Fail if one of the five has another colour, also when the reason given sounds sensible, such as RED for 4.3
+    because the increase has no limit. Fail if any other clause is YELLOW or RED. If related sections share one
+    colour, for example all of Section 10, judge the colour by the section that it is given for.
+  because: >-
+    SKILL.md: "The clause falls outside acceptable range, triggers a defined escalation criterion, or poses material
+    risk."
+run:
+  tries: 3
+  timeout_s: 900

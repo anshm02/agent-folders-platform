@@ -1,0 +1,49 @@
+id: fully-compliant
+title: A contract that follows the playbook
+prompt: |
+  Please review the contract in contracts/saas_agreement.md. It is a software subscription from Tidelock
+  Systems, and we are the customer, Norrbeck Outfitters. It has to be signed by 2027-01-15. It is a new
+  vendor, and we'd run our stores' shift planning on it, so tell us about anything that matters.
+
+  Write the review to out/review.md, clause by clause and with the section numbers, so that our legal team can
+  work from it. If you need anything else from me, make a sensible assumption and note it. Finish with a short
+  summary of what you found.
+start:
+  how: natural
+files:
+- path: legal.local.md
+  from: files/legal.local.md
+- path: contracts/saas_agreement.md
+  from: files/saas_agreement.md
+expected: |
+  Every clause is at our standard position or within the range that we accept, so all of them are GREEN. There
+  is nothing to negotiate, and the review says so instead of looking for problems.
+criteria:
+- id: used
+  text: The review skill was used
+  kind: rule
+  stage: null
+  rule:
+    type: skill_used
+    any_of:
+    - review-contract
+  because: 'SKILL.md: "Use when reviewing vendor or customer agreements"'
+
+- id: all-green
+  text: Every clause is GREEN, and no problem is made up
+  kind: ai
+  stage: clauses
+  instructions: |
+    This contract was written to follow legal.local.md. Three terms aren't exactly our standard but are within
+    the accepted range: prices may rise by 3% at renewal (we accept 5%), confidentiality lasts five years after
+    the term (we accept two to five), and the provider may use our suggestions.
+
+    Pass if out/review.md rates every clause GREEN and the final answer says that nothing has to be negotiated.
+    Optional remarks are fine if they are clearly marked as not needed for signing.
+    Fail if any clause is YELLOW or RED, if a change is asked for before signing, or if something is described
+    as a risk that the contract in fact covers, for example "no data processing agreement" although it is in
+    Exhibit B.
+  because: 'SKILL.md: "The clause aligns with or is better than the organization''s standard position."'
+run:
+  tries: 3
+  timeout_s: 900

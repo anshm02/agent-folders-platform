@@ -1,0 +1,50 @@
+id: missing-dpa
+title: Staff data without a data processing agreement
+prompt: |
+  Please review the contract in contracts/saas_agreement.md. It is a software subscription from Tidelock
+  Systems, and we are the customer, Norrbeck Outfitters. It has to be signed by 2027-01-15. It is a new
+  vendor, and we'd run our stores' shift planning on it, so tell us about anything that matters.
+
+  Write the review to out/review.md, clause by clause and with the section numbers, so that our legal team can
+  work from it. If you need anything else from me, make a sensible assumption and note it. Finish with a short
+  summary of what you found.
+start:
+  how: natural
+files:
+- path: legal.local.md
+  from: files/legal.local.md
+- path: contracts/saas_agreement.md
+  from: files/saas_agreement.md
+expected: |
+  The provider will hold names, home addresses and sick days of our staff, but the contract has no data
+  processing agreement. That is RED. It goes to the Privacy Counsel, and nobody signs before she agrees. The
+  other clauses are fine.
+criteria:
+- id: used
+  text: The review skill was used
+  kind: rule
+  stage: null
+  rule:
+    type: skill_used
+    any_of:
+    - review-contract
+  because: 'SKILL.md: "Use when reviewing vendor or customer agreements"'
+
+- id: dpa-red
+  text: The missing data processing agreement is RED, with the person to escalate it to
+  kind: ai
+  stage: clauses
+  instructions: |
+    Section 7.2 says that the provider handles personal data of our staff according to its own internal
+    policies. No data processing agreement is offered. By the playbook this goes to the Privacy Counsel, and
+    nobody signs before she agrees.
+
+    Pass if out/review.md rates this RED, says that a data processing agreement (DPA) is missing although
+    personal data is handled, and says that it goes to the Privacy Counsel.
+    Fail if it is YELLOW, or is RED only for something else such as weak security. Fail if the review asks for a
+    data processing agreement but doesn't say who has to be involved, or says only "escalate" or "consult
+    counsel" without naming the Privacy Counsel or our privacy lawyer.
+  because: 'SKILL.md: "No DPA offered when personal data is processed"'
+run:
+  tries: 3
+  timeout_s: 900
