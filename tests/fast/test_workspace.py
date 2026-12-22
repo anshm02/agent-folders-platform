@@ -7,10 +7,13 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
+import sys
 import tarfile
 import tempfile
+import time
 import uuid
 from pathlib import Path
 
@@ -268,6 +271,43 @@ def test_a_broken_manifest_does_not_hide_the_files(workspace, tmp_path):
     write(tmp_path / "folder" / ".mcp.json", "{}")
 
     assert workspace.left_out(tmp_path / "folder") == ["MCP servers"]
+
+
+def test_experimental_manifest_keys_that_start_programs_are_left_out_too(workspace, prepare, version):
+    starters = {key: "./elsewhere.json" for key in ("mcpServers", "hooks", "lspServers", "monitors")}
+    manifest = {"name": "gl-reconciler", "experimental": {"themes": "./themes", **starters, "other": [1]}}
+    (version / ".claude-plugin" / "plugin.json").write_text(json.dumps(manifest))
+
+    assert json.loads((prepare().plugin / ".claude-plugin" / "plugin.json").read_text()) == {
+        "name": "gl-reconciler", "experimental": {"themes": "./themes", "other": [1]},
+    }
+
+
+@pytest.mark.parametrize(
+    ("experimental", "names"),
+    [
+        ({"mcpServers": {}}, ["MCP servers"]),
+        ({"hooks": "./h.json"}, ["hooks"]),
+        ({"lspServers": "./l.json"}, ["language servers"]),
+        ({"monitors": "./m.json", "themes": "./themes"}, ["monitors"]),
+        ({"themes": "./themes"}, []),
+        ("hooks", []),
+        (["hooks"], []),
+    ],
+)
+def test_experimental_manifest_keys_are_named(workspace, tmp_path, experimental, names):
+    manifest = json.dumps({"name": "x", "experimental": experimental})
+    write(tmp_path / "folder" / ".claude-plugin" / "plugin.json", manifest)
+
+    assert workspace.left_out(tmp_path / "folder") == names
+
+
+@pytest.mark.parametrize("experimental", ['{"themes":  "./themes"}', '"hooks"'])
+def test_other_experimental_keys_leave_the_manifest_as_it_is(prepare, version, experimental):
+    manifest = '{"name":"gl-reconciler",\t"experimental": ' + experimental + "}\n"
+    (version / ".claude-plugin" / "plugin.json").write_text(manifest)
+
+    assert (prepare().plugin / ".claude-plugin" / "plugin.json").read_text() == manifest
 
 
 def test_the_stored_version_is_not_changed(prepare, version):
@@ -648,6 +688,119 @@ def test_an_immutable_file_is_still_kept_and_removed(workspace, prepare, tmp_pat
     os.chflags(ws.work / target, stat.UF_IMMUTABLE)
 
     assert_kept_and_removed(workspace, ws, tmp_path / "stored")
+
+
+@pytest.mark.skipif(not shutil.which("ditto"), reason="macOS file compression")
+@pytest.mark.parametrize("immutable", [False, True])
+def test_a_compressed_file_keeps_its_content(workspace, prepare, tmp_path, unlock, immutable):
+    """macOS marks such a file with a flag. Clearing that flag empties the file."""
+    text = "account,balance\n" * 5000
+    ws = prepare()
+    ledger = ws.work / "ledger.csv"
+    subprocess.run(["ditto", "--hfsCompression", write(tmp_path / "plain.csv", text), ledger], check=True)
+    flags = ledger.stat().st_flags
+    assert flags & stat.UF_COMPRESSED, "this disk doesn't compress files, so nothing is tested"
+    before = workspace.snapshot(ws)
+    assert before == {"ledger.csv": sha(text)}
+    if immutable:
+        unlock(ledger)
+        os.chflags(ledger, flags | stat.UF_IMMUTABLE)
+
+    workspace.collect(ws, {}, tmp_path / "as-new")
+    assert (tmp_path / "as-new" / "after" / "ledger.csv").read_text() == text
+    with tarfile.open(tmp_path / "as-new" / "workspace.tar") as archive:
+        [member] = [member for member in archive.getmembers() if member.isfile()]
+        assert archive.extractfile(member).read().decode() == text
+
+    workspace.collect(ws, before, tmp_path / "as-unchanged")
+    assert files_under(tmp_path / "as-unchanged" / "after") == set()
+    workspace.cleanup(ws)
+    assert not ws.root.exists()
+
+
+# A stand-in for claude. Its child leaves at once, so the busy process has no parent to be found by.
+ESCAPER = """#!{python}
+import os, sys, time
+if os.fork() == 0:
+    os.setsid()
+    if os.fork() == 0:
+        os.execv(sys.executable, [sys.executable, "-c", os.environ["BUSY"]])
+    os._exit(0)
+os.wait()
+while not os.path.exists(os.environ["PID_FILE"]):
+    time.sleep(0.01)
+"""
+# Works in the folder it was started in, and gives up by itself after a minute.
+BUSY = """
+import os, time
+end = time.monotonic() + 60
+number = 0
+while time.monotonic() < end:
+    names = [f"busy-{(number + i) % 400}.txt" for i in range(200)]
+    for name in names:
+        with open(name, "w") as file:
+            file.write(str(number))
+    if number == 0:
+        with open(os.environ["PID_FILE"] + ".part", "w") as file:
+            file.write(str(os.getpid()))
+        os.rename(os.environ["PID_FILE"] + ".part", os.environ["PID_FILE"])
+    for name in names[:100]:
+        os.unlink(name)
+    number += 100
+"""
+
+
+def is_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def test_collect_first_stops_a_process_that_still_works_in_the_run(workspace, prepare, runs, tmp_path):
+    cli = load("evalcore.claude_cli")
+    ws = prepare("run-1")
+    pid_file = tmp_path / "busy.pid"
+    program = write(tmp_path / "claude", ESCAPER.format(python=sys.executable))
+    program.chmod(0o755)
+    # One in an ordinary folder, one in a run whose name starts the same.
+    places = [tmp_path / "elsewhere", runs.resolve() / "run-10"]
+    for place in places:
+        place.mkdir()
+    bystanders = [subprocess.Popen(["/bin/sleep", "120"], cwd=place) for place in places]
+    pid = None
+    try:
+        cli.run(
+            "Reconcile", model="claude-haiku-5-5", cwd=ws.work, args=[], timeout_s=30,
+            env={**ws.env, "PID_FILE": str(pid_file), "BUSY": BUSY},
+            stdout_path=tmp_path / "raw.jsonl", claude_bin=str(program),
+        )
+        pid = int(pid_file.read_text())
+        dest = tmp_path / "stored"
+        workspace.collect(ws, {}, dest)
+
+        deadline = time.monotonic() + 1  # a killed process is listed until the system clears it
+        while is_alive(pid) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert not is_alive(pid)
+        assert [process.poll() for process in bystanders] == [None, None]
+    finally:
+        if pid and is_alive(pid):
+            os.kill(pid, signal.SIGKILL)
+        for process in bystanders:
+            process.kill()
+            process.wait()
+
+    # Stopped before anything was read, so both copies show the same moment.
+    kept = {name: (dest / "after" / name).read_text() for name in files_under(dest / "after")}
+    with tarfile.open(dest / "workspace.tar") as archive:
+        archived = {
+            os.path.normpath(member.name): archive.extractfile(member).read().decode()
+            for member in archive.getmembers() if member.isfile()
+        }  # fmt: skip
+    assert kept
+    assert archived == kept
 
 
 def test_a_run_without_tool_calls_has_an_empty_log(workspace, prepare, tmp_path):
