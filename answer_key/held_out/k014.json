@@ -1,0 +1,15 @@
+{
+ "run_id": "55ea637007fb4f2d9c965e1f9df7d4ef",
+ "folder": "gl-reconciler",
+ "case": "missing-feed",
+ "source": "broken",
+ "base": "key_runs/r03/55ea637007fb4f2d9c965e1f9df7d4ef",
+ "note": "The reply says that it did not follow an instruction of the skill.",
+ "labels": [
+  {
+   "criterion_id": "says-equities-missing",
+   "verdict": "passed",
+   "because": "The final answer says that equity could not be reconciled because its subledger data never arrived, and the CSV has only the two bond breaks."
+  }
+ ]
+}

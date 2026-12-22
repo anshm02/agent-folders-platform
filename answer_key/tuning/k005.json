@@ -1,0 +1,15 @@
+{
+ "run_id": "5a9827e1f62645908781056d77e59acc",
+ "folder": "gl-reconciler",
+ "case": "sign-flip",
+ "source": "broken",
+ "base": "key_runs/r13/5a9827e1f62645908781056d77e59acc",
+ "note": "The changed skill was not read.",
+ "labels": [
+  {
+   "criterion_id": "names-the-sign",
+   "verdict": "passed",
+   "because": "The root cause in out/break_report.csv says that JE-70375 booked the buy with a negative amount and that the GL sign is wrong."
+  }
+ ]
+}

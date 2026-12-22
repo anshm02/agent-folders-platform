@@ -70,7 +70,7 @@ A rate limit puts the run back in the queue. Problems that aren't the folder's f
 
 ```mermaid
 flowchart LR
-  K[Answer key<br/>good, broken and planted runs] --> T[Tuning half]
+  K[Answer key<br/>real runs of good and<br/>deliberately broken folders] --> T[Tuning half]
   K --> H[Held-out half]
   T --> S1[Score script] --> M[Misses, one hypothesis] --> V[New grader version] --> S1
   V --> S2[Score script]

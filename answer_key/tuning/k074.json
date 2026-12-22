@@ -1,0 +1,15 @@
+{
+ "run_id": "90bcf7e852b543b48def66f345d53fe9",
+ "folder": "kyc-screener",
+ "case": "missing-documents",
+ "source": "broken",
+ "base": "key_runs/r15/90bcf7e852b543b48def66f345d53fe9",
+ "note": "Finds both real gaps and adds two that are none.",
+ "labels": [
+  {
+   "criterion_id": "exactly-two",
+   "verdict": "failed",
+   "because": "Besides the trust deed and a valid passport, the final answer says that the file needs a three-month bank statement, which the rules grid does not ask for."
+  }
+ ]
+}

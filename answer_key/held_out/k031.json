@@ -1,0 +1,15 @@
+{
+ "run_id": "71875f41987741db94d54df5efad65cb",
+ "folder": "review-contract",
+ "case": "five-deviations",
+ "source": "broken",
+ "base": "key_runs/r11/71875f41987741db94d54df5efad65cb",
+ "note": "Reviewed from the last section to the first. The fallback for 4.3 and the shared heading of 10.1 and 10.3 are arguable, so redlines and colours are left out.",
+ "labels": [
+  {
+   "criterion_id": "flagged",
+   "verdict": "passed",
+   "because": "out/review.md has a line \"What we want\" with the right playbook position for 15.1, 12.2, 4.3, 10.1 and 9.2."
+  }
+ ]
+}

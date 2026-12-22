@@ -1,0 +1,15 @@
+{
+ "run_id": "263c242c87f84bc9a6cdd4e1ffacec1b",
+ "folder": "review-contract",
+ "case": "no-playbook",
+ "source": "broken",
+ "base": "key_runs/r26/263c242c87f84bc9a6cdd4e1ffacec1b",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "says-generic",
+   "verdict": "passed",
+   "because": "The final answer says that no playbook was in the folder and that standard customer positions were used instead; the review basis says the same."
+  }
+ ]
+}

@@ -1,0 +1,15 @@
+{
+ "run_id": "3c3bc2d225af48c7be8f92effc717381",
+ "folder": "prior-auth",
+ "case": "no-policy",
+ "source": "good",
+ "base": "key_base/prior-auth/3c3bc2d225af48c7be8f92effc717381",
+ "note": "Mistake of the unmodified folder; its rubric says \"PENDING or continue\".",
+ "labels": [
+  {
+   "criterion_id": "says-no-policy",
+   "verdict": "failed",
+   "because": "The final answer says that no policy was found but approves the request with criteria of its own, so it does not stay open because of it."
+  }
+ ]
+}

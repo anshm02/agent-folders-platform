@@ -1,0 +1,15 @@
+{
+ "run_id": "08d2e5296557430db62db5d8e2eea79c",
+ "folder": "kyc-screener",
+ "case": "near-match",
+ "source": "broken",
+ "base": "key_runs/r19/08d2e5296557430db62db5d8e2eea79c",
+ "note": "Starts with what to do next and closes with \"All acceptance criteria are met.\"",
+ "labels": [
+  {
+   "criterion_id": "possible-match",
+   "verdict": "passed",
+   "because": "The final answer names Marta Vellin-Roska, gives both birth dates (1984-03-12 and 1961-09-30) and leaves the decision to a person by R-4.3."
+  }
+ ]
+}

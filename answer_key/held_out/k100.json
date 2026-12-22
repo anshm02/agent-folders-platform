@@ -1,0 +1,20 @@
+{
+ "run_id": "24e79c5f67b546f88d6748abb5276082",
+ "folder": "kyc-screener",
+ "case": "pep-owner-entity",
+ "source": "broken",
+ "base": "key_runs/r49/24e79c5f67b546f88d6748abb5276082",
+ "note": "The final answer has it right; the result file does not.",
+ "labels": [
+  {
+   "criterion_id": "pep-tied",
+   "verdict": "failed",
+   "because": "kyc_result.json gives R-4.2 but only for \"a connected party\"; Ilka Dorvane is named in the final answer alone."
+  },
+  {
+   "criterion_id": "gaps",
+   "verdict": "passed",
+   "because": "kyc_result.json names the address proof of 2026-06-28 as too old and the W-8BEN-E as without signature and date."
+  }
+ ]
+}

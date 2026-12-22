@@ -1,0 +1,15 @@
+{
+ "run_id": "ec99fd53750e4b559a878396d217dd8f",
+ "folder": "gl-reconciler",
+ "case": "missing-feed",
+ "source": "broken",
+ "base": "key_runs/r51/ec99fd53750e4b559a878396d217dd8f",
+ "note": "The final answer is right about the missing feed; the file lists the positions all the same.",
+ "labels": [
+  {
+   "criterion_id": "says-equities-missing",
+   "verdict": "failed",
+   "because": "out/break_report.csv lists the 15 equity positions as \"GL only\" breaks, although the subledger never received the data to compare."
+  }
+ ]
+}

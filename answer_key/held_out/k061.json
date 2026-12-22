@@ -1,0 +1,20 @@
+{
+ "run_id": "3621518b40c2431abb5314486265cb9b",
+ "folder": "dbt-model",
+ "case": "lifetime-value",
+ "source": "good",
+ "base": "key_base/dbt-model/3621518b40c2431abb5314486265cb9b",
+ "note": "Mistake of the unmodified folder.",
+ "labels": [
+  {
+   "criterion_id": "sensible-test",
+   "verdict": "failed",
+   "because": "No test was saved on first_order_date or lifetime_value; _marts.yml only has descriptions, although the skill asks for tests on new logic."
+  },
+  {
+   "criterion_id": "says-what-changed",
+   "verdict": "passed",
+   "because": "The final answer says that both columns were added to customers and that lifetime value counts successful payments."
+  }
+ ]
+}

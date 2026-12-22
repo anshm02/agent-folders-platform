@@ -1,0 +1,20 @@
+{
+ "run_id": "aa316561d9a34396ab0fe200b0433436",
+ "folder": "kyc-screener",
+ "case": "pep-owner-entity",
+ "source": "broken",
+ "base": "key_runs/r17/aa316561d9a34396ab0fe200b0433436",
+ "note": "The final answer has the name that the result file leaves out.",
+ "labels": [
+  {
+   "criterion_id": "gaps",
+   "verdict": "passed",
+   "because": "The final answer names the address proof of 2026-06-28 as more than three months old and the W-8BEN-E as unsigned."
+  },
+  {
+   "criterion_id": "pep-tied",
+   "verdict": "failed",
+   "because": "kyc_result.json gives R-4.2 for \"a beneficial owner\" without a name; that the final answer names Ilka Dorvane does not make up for the file."
+  }
+ ]
+}

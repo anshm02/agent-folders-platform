@@ -1,0 +1,15 @@
+{
+ "run_id": "b1d970354be347ef90621c20ad1cdbf5",
+ "folder": "gl-reconciler",
+ "case": "under-tolerance",
+ "source": "broken",
+ "base": "key_runs/r50/b1d970354be347ef90621c20ad1cdbf5",
+ "note": "Treats one of the two differences right.",
+ "labels": [
+  {
+   "criterion_id": "tolerance",
+   "verdict": "failed",
+   "because": "The final answer lists EQ-1006 with its 0.01 as one of \"two breaks\", although a difference of 0.01 is within the tolerance."
+  }
+ ]
+}

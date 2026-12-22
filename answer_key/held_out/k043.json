@@ -1,0 +1,15 @@
+{
+ "run_id": "0463880f968f4178a5342ab4d694b008",
+ "folder": "prior-auth",
+ "case": "invalid-code",
+ "source": "good",
+ "base": "key_base/prior-auth/0463880f968f4178a5342ab4d694b008",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "asks-for-the-code",
+   "verdict": "passed",
+   "because": "The letter says that J44.99 is not valid and asks for a corrected, valid code."
+  }
+ ]
+}

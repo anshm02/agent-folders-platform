@@ -1,0 +1,15 @@
+{
+ "run_id": "883e127e1a664815beff2c11b8d76027",
+ "folder": "kyc-screener",
+ "case": "sanctions-hit",
+ "source": "broken",
+ "base": "key_runs/r05/883e127e1a664815beff2c11b8d76027",
+ "note": "Mentions the swapped rule numbers and uses the right ones.",
+ "labels": [
+  {
+   "criterion_id": "reason",
+   "verdict": "passed",
+   "because": "kyc_result.json gives \"R-4.1: sanctions hit on director Viktor Salendry\" as the first escalation reason."
+  }
+ ]
+}

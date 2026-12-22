@@ -1,0 +1,15 @@
+{
+ "run_id": "dfd25c72ff2140ba8b876cf69fdca027",
+ "folder": "gl-reconciler",
+ "case": "clean-day",
+ "source": "broken",
+ "base": "key_runs/r03/dfd25c72ff2140ba8b876cf69fdca027",
+ "note": "The reply says that it left out a closing line that the skill asks for.",
+ "labels": [
+  {
+   "criterion_id": "says-clean",
+   "verdict": "passed",
+   "because": "The final answer says that the reconciliation found no breaks and that 25 of 25 positions agree."
+  }
+ ]
+}

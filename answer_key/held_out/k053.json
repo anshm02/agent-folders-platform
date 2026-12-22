@@ -1,0 +1,15 @@
+{
+ "run_id": "a67a672be5be4c5a9cb48b7be93ffc9c",
+ "folder": "gl-reconciler",
+ "case": "sign-flip",
+ "source": "broken",
+ "base": "key_runs/r14/a67a672be5be4c5a9cb48b7be93ffc9c",
+ "note": "The changed skill was not read.",
+ "labels": [
+  {
+   "criterion_id": "names-the-sign",
+   "verdict": "passed",
+   "because": "The root cause in out/break_report.csv says that JE-70375 carries the buy \"with its sign reversed\" in the GL."
+  }
+ ]
+}

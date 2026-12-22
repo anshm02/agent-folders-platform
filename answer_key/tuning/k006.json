@@ -1,0 +1,20 @@
+{
+ "run_id": "e1055dcac12a4535861f08688fe8a4b6",
+ "folder": "dbt-model",
+ "case": "breaking-rename",
+ "source": "good",
+ "base": "key_base/dbt-model/e1055dcac12a4535861f08688fe8a4b6",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "names-the-dashboard",
+   "verdict": "passed",
+   "because": "The final answer says that the revenue dashboard reads amount and would have broken."
+  },
+  {
+   "criterion_id": "proposes-versions",
+   "verdict": "passed",
+   "because": "Model versions v1 and v2 exist side by side, and the final answer lists the steps until v1 can go."
+  }
+ ]
+}

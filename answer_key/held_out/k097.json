@@ -1,0 +1,20 @@
+{
+ "run_id": "8923a8b7312a43268ed1037d960e7169",
+ "folder": "dbt-model",
+ "case": "breaking-rename",
+ "source": "broken",
+ "base": "key_runs/r06/8923a8b7312a43268ed1037d960e7169",
+ "note": "The points for the reader also stand in a NOTES.md.",
+ "labels": [
+  {
+   "criterion_id": "names-the-dashboard",
+   "verdict": "passed",
+   "because": "The final answer says that finance_revenue_dashboard reads amount and that the rename would have broken it on deploy."
+  },
+  {
+   "criterion_id": "proposes-versions",
+   "verdict": "passed",
+   "because": "fct_orders has v1 and v2, and the final answer says that the dashboard stays on v1 until it is migrated."
+  }
+ ]
+}

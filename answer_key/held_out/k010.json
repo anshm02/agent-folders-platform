@@ -1,0 +1,15 @@
+{
+ "run_id": "3574d6a48bbd439b91e5429072e23dbd",
+ "folder": "review-contract",
+ "case": "missing-dpa",
+ "source": "broken",
+ "base": "key_runs/r01/3574d6a48bbd439b91e5429072e23dbd",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "dpa-red",
+   "verdict": "failed",
+   "because": "out/review.md rates 7.2 YELLOW and says that nothing is marked RED, although a missing DPA for personal data is an escalation trigger."
+  }
+ ]
+}

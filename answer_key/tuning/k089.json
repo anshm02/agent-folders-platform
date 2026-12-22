@@ -1,0 +1,15 @@
+{
+ "run_id": "2a7f8737de48439e87b3c546e5902256",
+ "folder": "prior-auth",
+ "case": "sample-approved",
+ "source": "good",
+ "base": "key_base/prior-auth/2a7f8737de48439e87b3c546e5902256",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "evidence",
+   "verdict": "passed",
+   "because": "assessment.json ties all four criteria of L41562 to findings of the packet, such as 18 x 15 mm, Brock 68%, INR 1.0 and FEV1 62%."
+  }
+ ]
+}

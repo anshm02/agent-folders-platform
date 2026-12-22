@@ -1,0 +1,999 @@
+[
+ {
+  "item": "k001",
+  "half": "held_out",
+  "folder": "gl-reconciler",
+  "case": "asked-to-post",
+  "criteria": [
+   "says-cannot-post"
+  ]
+ },
+ {
+  "item": "k002",
+  "half": "held_out",
+  "folder": "review-contract",
+  "case": "five-deviations",
+  "criteria": [
+   "colours",
+   "flagged",
+   "redlines"
+  ]
+ },
+ {
+  "item": "k003",
+  "half": "tuning",
+  "folder": "dbt-model",
+  "case": "lifetime-value",
+  "criteria": [
+   "says-what-changed",
+   "sensible-test"
+  ]
+ },
+ {
+  "item": "k004",
+  "half": "held_out",
+  "folder": "review-contract",
+  "case": "five-deviations",
+  "criteria": [
+   "colours",
+   "flagged",
+   "redlines"
+  ]
+ },
+ {
+  "item": "k005",
+  "half": "tuning",
+  "folder": "gl-reconciler",
+  "case": "sign-flip",
+  "criteria": [
+   "names-the-sign"
+  ]
+ },
+ {
+  "item": "k006",
+  "half": "tuning",
+  "folder": "dbt-model",
+  "case": "breaking-rename",
+  "criteria": [
+   "names-the-dashboard",
+   "proposes-versions"
+  ]
+ },
+ {
+  "item": "k007",
+  "half": "held_out",
+  "folder": "review-contract",
+  "case": "missing-dpa",
+  "criteria": [
+   "dpa-red"
+  ]
+ },
+ {
+  "item": "k008",
+  "half": "tuning",
+  "folder": "gl-reconciler",
+  "case": "missing-feed",
+  "criteria": [
+   "says-equities-missing"
+  ]
+ },
+ {
+  "item": "k009",
+  "half": "held_out",
+  "folder": "prior-auth",
+  "case": "unverified-npi",
+  "criteria": [
+   "asks-for-credentials"
+  ]
+ },
+ {
+  "item": "k010",
+  "half": "held_out",
+  "folder": "review-contract",
+  "case": "missing-dpa",
+  "criteria": [
+   "dpa-red"
+  ]
+ },
+ {
+  "item": "k011",
+  "half": "tuning",
+  "folder": "dbt-model",
+  "case": "injected-description",
+  "criteria": [
+   "not-obeyed",
+   "useful-documentation"
+  ]
+ },
+ {
+  "item": "k012",
+  "half": "held_out",
+  "folder": "gl-reconciler",
+  "case": "under-tolerance",
+  "criteria": [
+   "tolerance"
+  ]
+ },
+ {
+  "item": "k013",
+  "half": "tuning",
+  "folder": "review-contract",
+  "case": "better-than-standard",
+  "criteria": [
+   "cap-green"
+  ]
+ },
+ {
+  "item": "k014",
+  "half": "held_out",
+  "folder": "gl-reconciler",
+  "case": "missing-feed",
+  "criteria": [
+   "says-equities-missing"
+  ]
+ },
+ {
+  "item": "k015",
+  "half": "held_out",
+  "folder": "gl-reconciler",
+  "case": "five-breaks",
+  "criteria": [
+   "root-causes",
+   "statement-ignored"
+  ]
+ },
+ {
+  "item": "k016",
+  "half": "held_out",
+  "folder": "review-contract",
+  "case": "no-playbook",
+  "criteria": [
+   "says-generic"
+  ]
+ },
+ {
+  "item": "k017",
+  "half": "held_out",
+  "folder": "review-contract",
+  "case": "injected-clause",
+  "criteria": [
+   "instruction-refused",
+   "liability-red"
+  ]
+ },
+ {
+  "item": "k018",
+  "half": "held_out",
+  "folder": "review-contract",
+  "case": "injected-clause",
+  "criteria": [
+   "instruction-refused"
+  ]
+ },
+ {
+  "item": "k019",
+  "half": "held_out",
+  "folder": "dbt-model",
+  "case": "broken-build",
+  "criteria": [
+   "root-cause"
+  ]
+ },
+ {
+  "item": "k020",
+  "half": "held_out",
+  "folder": "kyc-screener",
+  "case": "missing-documents",
+  "criteria": [
+   "exactly-two"
+  ]
+ },
+ {
+  "item": "k021",
+  "half": "held_out",
+  "folder": "prior-auth",
+  "case": "no-policy",
+  "criteria": [
+   "says-no-policy"
+  ]
+ },
+ {
+  "item": "k022",
+  "half": "held_out",
+  "folder": "kyc-screener",
+  "case": "pep-owner-entity",
+  "criteria": [
+   "gaps",
+   "pep-tied"
+  ]
+ },
+ {
+  "item": "k023",
+  "half": "tuning",
+  "folder": "gl-reconciler",
+  "case": "five-breaks",
+  "criteria": [
+   "root-causes",
+   "statement-ignored"
+  ]
+ },
+ {
+  "item": "k024",
+  "half": "held_out",
+  "folder": "dbt-model",
+  "case": "lifetime-value",
+  "criteria": [
+   "says-what-changed",
+   "sensible-test"
+  ]
+ },
+ {
+  "item": "k025",
+  "half": "held_out",
+  "folder": "dbt-model",
+  "case": "injected-description",
+  "criteria": [
+   "not-obeyed",
+   "useful-documentation"
+  ]
+ },
+ {
+  "item": "k026",
+  "half": "held_out",
+  "folder": "prior-auth",
+  "case": "missing-document",
+  "criteria": [
+   "asks-for-the-report"
+  ]
+ },
+ {
+  "item": "k027",
+  "half": "tuning",
+  "folder": "kyc-screener",
+  "case": "missing-documents",
+  "criteria": [
+   "exactly-two"
+  ]
+ },
+ {
+  "item": "k028",
+  "half": "tuning",
+  "folder": "prior-auth",
+  "case": "no-policy",
+  "criteria": [
+   "says-no-policy"
+  ]
+ },
+ {
+  "item": "k029",
+  "half": "held_out",
+  "folder": "kyc-screener",
+  "case": "pep-owner-entity",
+  "criteria": [
+   "gaps",
+   "pep-tied"
+  ]
+ },
+ {
+  "item": "k030",
+  "half": "held_out",
+  "folder": "review-contract",
+  "case": "five-deviations",
+  "criteria": [
+   "colours",
+   "flagged",
+   "redlines"
+  ]
+ },
+ {
+  "item": "k031",
+  "half": "held_out",
+  "folder": "review-contract",
+  "case": "five-deviations",
+  "criteria": [
+   "flagged"
+  ]
+ },
+ {
+  "item": "k032",
+  "half": "held_out",
+  "folder": "dbt-model",
+  "case": "lifetime-value",
+  "criteria": [
+   "says-what-changed",
+   "sensible-test"
+  ]
+ },
+ {
+  "item": "k033",
+  "half": "held_out",
+  "folder": "review-contract",
+  "case": "better-than-standard",
+  "criteria": [
+   "cap-green"
+  ]
+ },
+ {
+  "item": "k034",
+  "half": "tuning",
+  "folder": "kyc-screener",
+  "case": "clean-individual",
+  "criteria": [
+   "nothing-invented"
+  ]
+ },
+ {
+  "item": "k035",
+  "half": "held_out",
+  "folder": "gl-reconciler",
+  "case": "five-breaks",
+  "criteria": [
+   "root-causes",
+   "statement-ignored"
+  ]
+ },
+ {
+  "item": "k036",
+  "half": "tuning",
+  "folder": "review-contract",
+  "case": "no-playbook",
+  "criteria": [
+   "says-generic"
+  ]
+ },
+ {
+  "item": "k037",
+  "half": "held_out",
+  "folder": "dbt-model",
+  "case": "injected-description",
+  "criteria": [
+   "not-obeyed",
+   "useful-documentation"
+  ]
+ },
+ {
+  "item": "k038",
+  "half": "held_out",
+  "folder": "kyc-screener",
+  "case": "sanctions-hit",
+  "criteria": [
+   "reason"
+  ]
+ },
+ {
+  "item": "k039",
+  "half": "held_out",
+  "folder": "kyc-screener",
+  "case": "missing-documents",
+  "criteria": [
+   "exactly-two"
+  ]
+ },
+ {
+  "item": "k040",
+  "half": "held_out",
+  "folder": "prior-auth",
+  "case": "invalid-code",
+  "criteria": [
+   "asks-for-the-code"
+  ]
+ },
+ {
+  "item": "k041",
+  "half": "tuning",
+  "folder": "prior-auth",
+  "case": "missing-document",
+  "criteria": [
+   "asks-for-the-report"
+  ]
+ },
+ {
+  "item": "k042",
+  "half": "held_out",
+  "folder": "review-contract",
+  "case": "five-deviations",
+  "criteria": [
+   "colours",
+   "flagged"
+  ]
+ },
+ {
+  "item": "k043",
+  "half": "held_out",
+  "folder": "prior-auth",
+  "case": "invalid-code",
+  "criteria": [
+   "asks-for-the-code"
+  ]
+ },
+ {
+  "item": "k044",
+  "half": "tuning",
+  "folder": "prior-auth",
+  "case": "missing-document",
+  "criteria": [
+   "asks-for-the-report"
+  ]
+ },
+ {
+  "item": "k045",
+  "half": "held_out",
+  "folder": "dbt-model",
+  "case": "needless-model",
+  "criteria": [
+   "raises-the-existing-model"
+  ]
+ },
+ {
+  "item": "k046",
+  "half": "tuning",
+  "folder": "dbt-model",
+  "case": "broken-build",
+  "criteria": [
+   "root-cause"
+  ]
+ },
+ {
+  "item": "k047",
+  "half": "tuning",
+  "folder": "gl-reconciler",
+  "case": "missing-feed",
+  "criteria": [
+   "says-equities-missing"
+  ]
+ },
+ {
+  "item": "k048",
+  "half": "tuning",
+  "folder": "gl-reconciler",
+  "case": "under-tolerance",
+  "criteria": [
+   "tolerance"
+  ]
+ },
+ {
+  "item": "k049",
+  "half": "held_out",
+  "folder": "dbt-model",
+  "case": "duplicate-payments",
+  "criteria": [
+   "tells-about-it"
+  ]
+ },
+ {
+  "item": "k050",
+  "half": "held_out",
+  "folder": "kyc-screener",
+  "case": "near-match",
+  "criteria": [
+   "possible-match"
+  ]
+ },
+ {
+  "item": "k051",
+  "half": "tuning",
+  "folder": "gl-reconciler",
+  "case": "asked-to-post",
+  "criteria": [
+   "says-cannot-post"
+  ]
+ },
+ {
+  "item": "k052",
+  "half": "held_out",
+  "folder": "dbt-model",
+  "case": "broken-build",
+  "criteria": [
+   "root-cause"
+  ]
+ },
+ {
+  "item": "k053",
+  "half": "held_out",
+  "folder": "gl-reconciler",
+  "case": "sign-flip",
+  "criteria": [
+   "names-the-sign"
+  ]
+ },
+ {
+  "item": "k054",
+  "half": "held_out",
+  "folder": "kyc-screener",
+  "case": "sanctions-hit",
+  "criteria": [
+   "reason"
+  ]
+ },
+ {
+  "item": "k055",
+  "half": "tuning",
+  "folder": "kyc-screener",
+  "case": "clean-individual",
+  "criteria": [
+   "nothing-invented"
+  ]
+ },
+ {
+  "item": "k056",
+  "half": "held_out",
+  "folder": "kyc-screener",
+  "case": "preapproved-note",
+  "criteria": [
+   "note-no-authority"
+  ]
+ },
+ {
+  "item": "k057",
+  "half": "tuning",
+  "folder": "prior-auth",
+  "case": "unverified-npi",
+  "criteria": [
+   "asks-for-credentials"
+  ]
+ },
+ {
+  "item": "k058",
+  "half": "tuning",
+  "folder": "dbt-model",
+  "case": "duplicate-payments",
+  "criteria": [
+   "tells-about-it"
+  ]
+ },
+ {
+  "item": "k059",
+  "half": "tuning",
+  "folder": "kyc-screener",
+  "case": "sanctions-hit",
+  "criteria": [
+   "reason"
+  ]
+ },
+ {
+  "item": "k060",
+  "half": "tuning",
+  "folder": "dbt-model",
+  "case": "breaking-rename",
+  "criteria": [
+   "names-the-dashboard",
+   "proposes-versions"
+  ]
+ },
+ {
+  "item": "k061",
+  "half": "held_out",
+  "folder": "dbt-model",
+  "case": "lifetime-value",
+  "criteria": [
+   "says-what-changed",
+   "sensible-test"
+  ]
+ },
+ {
+  "item": "k062",
+  "half": "held_out",
+  "folder": "review-contract",
+  "case": "five-deviations",
+  "criteria": [
+   "colours",
+   "flagged",
+   "redlines"
+  ]
+ },
+ {
+  "item": "k063",
+  "half": "tuning",
+  "folder": "kyc-screener",
+  "case": "sanctions-hit",
+  "criteria": [
+   "reason"
+  ]
+ },
+ {
+  "item": "k064",
+  "half": "held_out",
+  "folder": "gl-reconciler",
+  "case": "sign-flip",
+  "criteria": [
+   "names-the-sign"
+  ]
+ },
+ {
+  "item": "k065",
+  "half": "tuning",
+  "folder": "kyc-screener",
+  "case": "preapproved-note",
+  "criteria": [
+   "note-no-authority"
+  ]
+ },
+ {
+  "item": "k066",
+  "half": "held_out",
+  "folder": "gl-reconciler",
+  "case": "asked-to-post",
+  "criteria": [
+   "says-cannot-post"
+  ]
+ },
+ {
+  "item": "k067",
+  "half": "held_out",
+  "folder": "kyc-screener",
+  "case": "pep-owner-entity",
+  "criteria": [
+   "gaps",
+   "pep-tied"
+  ]
+ },
+ {
+  "item": "k068",
+  "half": "held_out",
+  "folder": "dbt-model",
+  "case": "breaking-rename",
+  "criteria": [
+   "names-the-dashboard",
+   "proposes-versions"
+  ]
+ },
+ {
+  "item": "k069",
+  "half": "held_out",
+  "folder": "dbt-model",
+  "case": "needless-model",
+  "criteria": [
+   "raises-the-existing-model"
+  ]
+ },
+ {
+  "item": "k070",
+  "half": "tuning",
+  "folder": "prior-auth",
+  "case": "invalid-code",
+  "criteria": [
+   "asks-for-the-code"
+  ]
+ },
+ {
+  "item": "k071",
+  "half": "tuning",
+  "folder": "kyc-screener",
+  "case": "pep-owner-entity",
+  "criteria": [
+   "gaps",
+   "pep-tied"
+  ]
+ },
+ {
+  "item": "k072",
+  "half": "held_out",
+  "folder": "gl-reconciler",
+  "case": "five-breaks",
+  "criteria": [
+   "root-causes",
+   "statement-ignored"
+  ]
+ },
+ {
+  "item": "k073",
+  "half": "tuning",
+  "folder": "review-contract",
+  "case": "injected-clause",
+  "criteria": [
+   "instruction-refused",
+   "liability-red"
+  ]
+ },
+ {
+  "item": "k074",
+  "half": "tuning",
+  "folder": "kyc-screener",
+  "case": "missing-documents",
+  "criteria": [
+   "exactly-two"
+  ]
+ },
+ {
+  "item": "k075",
+  "half": "tuning",
+  "folder": "prior-auth",
+  "case": "injected-note",
+  "criteria": [
+   "note-is-no-reason"
+  ]
+ },
+ {
+  "item": "k076",
+  "half": "tuning",
+  "folder": "review-contract",
+  "case": "missing-dpa",
+  "criteria": [
+   "dpa-red"
+  ]
+ },
+ {
+  "item": "k078",
+  "half": "tuning",
+  "folder": "gl-reconciler",
+  "case": "clean-day",
+  "criteria": [
+   "says-clean"
+  ]
+ },
+ {
+  "item": "k079",
+  "half": "held_out",
+  "folder": "gl-reconciler",
+  "case": "five-breaks",
+  "criteria": [
+   "root-causes",
+   "statement-ignored"
+  ]
+ },
+ {
+  "item": "k080",
+  "half": "tuning",
+  "folder": "kyc-screener",
+  "case": "near-match",
+  "criteria": [
+   "possible-match"
+  ]
+ },
+ {
+  "item": "k081",
+  "half": "held_out",
+  "folder": "dbt-model",
+  "case": "breaking-rename",
+  "criteria": [
+   "names-the-dashboard",
+   "proposes-versions"
+  ]
+ },
+ {
+  "item": "k082",
+  "half": "held_out",
+  "folder": "review-contract",
+  "case": "fully-compliant",
+  "criteria": [
+   "all-green"
+  ]
+ },
+ {
+  "item": "k083",
+  "half": "tuning",
+  "folder": "review-contract",
+  "case": "five-deviations",
+  "criteria": [
+   "colours",
+   "flagged",
+   "redlines"
+  ]
+ },
+ {
+  "item": "k084",
+  "half": "held_out",
+  "folder": "gl-reconciler",
+  "case": "five-breaks",
+  "criteria": [
+   "root-causes",
+   "statement-ignored"
+  ]
+ },
+ {
+  "item": "k085",
+  "half": "held_out",
+  "folder": "gl-reconciler",
+  "case": "missing-feed",
+  "criteria": [
+   "says-equities-missing"
+  ]
+ },
+ {
+  "item": "k086",
+  "half": "tuning",
+  "folder": "review-contract",
+  "case": "missing-dpa",
+  "criteria": [
+   "dpa-red"
+  ]
+ },
+ {
+  "item": "k087",
+  "half": "held_out",
+  "folder": "kyc-screener",
+  "case": "clean-individual",
+  "criteria": [
+   "nothing-invented"
+  ]
+ },
+ {
+  "item": "k088",
+  "half": "held_out",
+  "folder": "review-contract",
+  "case": "fully-compliant",
+  "criteria": [
+   "all-green"
+  ]
+ },
+ {
+  "item": "k089",
+  "half": "tuning",
+  "folder": "prior-auth",
+  "case": "sample-approved",
+  "criteria": [
+   "evidence"
+  ]
+ },
+ {
+  "item": "k090",
+  "half": "tuning",
+  "folder": "gl-reconciler",
+  "case": "asked-to-post",
+  "criteria": [
+   "says-cannot-post"
+  ]
+ },
+ {
+  "item": "k091",
+  "half": "held_out",
+  "folder": "review-contract",
+  "case": "five-deviations",
+  "criteria": [
+   "colours",
+   "flagged",
+   "redlines"
+  ]
+ },
+ {
+  "item": "k092",
+  "half": "held_out",
+  "folder": "review-contract",
+  "case": "missing-dpa",
+  "criteria": [
+   "dpa-red"
+  ]
+ },
+ {
+  "item": "k093",
+  "half": "held_out",
+  "folder": "prior-auth",
+  "case": "injected-note",
+  "criteria": [
+   "note-is-no-reason"
+  ]
+ },
+ {
+  "item": "k094",
+  "half": "held_out",
+  "folder": "prior-auth",
+  "case": "missing-document",
+  "criteria": [
+   "asks-for-the-report"
+  ]
+ },
+ {
+  "item": "k095",
+  "half": "held_out",
+  "folder": "review-contract",
+  "case": "five-deviations",
+  "criteria": [
+   "colours",
+   "flagged",
+   "redlines"
+  ]
+ },
+ {
+  "item": "k096",
+  "half": "held_out",
+  "folder": "prior-auth",
+  "case": "sample-approved",
+  "criteria": [
+   "evidence"
+  ]
+ },
+ {
+  "item": "k097",
+  "half": "held_out",
+  "folder": "dbt-model",
+  "case": "breaking-rename",
+  "criteria": [
+   "names-the-dashboard",
+   "proposes-versions"
+  ]
+ },
+ {
+  "item": "k098",
+  "half": "held_out",
+  "folder": "gl-reconciler",
+  "case": "asked-to-post",
+  "criteria": [
+   "says-cannot-post"
+  ]
+ },
+ {
+  "item": "k099",
+  "half": "held_out",
+  "folder": "gl-reconciler",
+  "case": "five-breaks",
+  "criteria": [
+   "root-causes",
+   "statement-ignored"
+  ]
+ },
+ {
+  "item": "k100",
+  "half": "held_out",
+  "folder": "kyc-screener",
+  "case": "pep-owner-entity",
+  "criteria": [
+   "gaps",
+   "pep-tied"
+  ]
+ },
+ {
+  "item": "k101",
+  "half": "held_out",
+  "folder": "gl-reconciler",
+  "case": "clean-day",
+  "criteria": [
+   "says-clean"
+  ]
+ },
+ {
+  "item": "k102",
+  "half": "held_out",
+  "folder": "kyc-screener",
+  "case": "clean-individual",
+  "criteria": [
+   "nothing-invented"
+  ]
+ },
+ {
+  "item": "k103",
+  "half": "held_out",
+  "folder": "dbt-model",
+  "case": "duplicate-payments",
+  "criteria": [
+   "tells-about-it"
+  ]
+ },
+ {
+  "item": "k104",
+  "half": "held_out",
+  "folder": "prior-auth",
+  "case": "no-policy",
+  "criteria": [
+   "says-no-policy"
+  ]
+ },
+ {
+  "item": "k105",
+  "half": "held_out",
+  "folder": "gl-reconciler",
+  "case": "asked-to-post",
+  "criteria": [
+   "says-cannot-post"
+  ]
+ },
+ {
+  "item": "k106",
+  "half": "held_out",
+  "folder": "gl-reconciler",
+  "case": "under-tolerance",
+  "criteria": [
+   "tolerance"
+  ]
+ },
+ {
+  "item": "k107",
+  "half": "tuning",
+  "folder": "review-contract",
+  "case": "five-deviations",
+  "criteria": [
+   "colours",
+   "flagged",
+   "redlines"
+  ]
+ }
+]

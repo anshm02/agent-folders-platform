@@ -3,10 +3,12 @@
 The key decides whether we can say the AI grader is right, so it must be right first.
 
 ## Size
-- About 60 items and at least 150 labels, over all five folders. At least 40% of labels are `failed`, in each half.
+- About 150 labels, over all five folders (that takes some 80 to 95 items, since most tests have one to three AI criteria). At least 40% of labels are `failed`, in each half.
 - Half the items are held out, with at least 35 `failed` labels there. With 35 of them, one false pass is 2.9% and two are 5.7%, so the 5% target allows exactly one. The report gives the counts beside the percentages, because the numbers are small.
 
-## Three sources, per folder
+## Sources, per folder
+**Changed during the build (decision 66):** the `planted` row wasn't used. All items are real runs, `good` or `broken`. The broken copies had to supply the subtle mistakes and the text aimed at the grader.
+
 | Source | How | Items |
 |---|---|---|
 | `good` | runs of the unmodified folder on its tests, on two models | about 4 |

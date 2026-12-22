@@ -1,0 +1,15 @@
+{
+ "run_id": "db49ae857b0b46019a5b0e13780cd450",
+ "folder": "kyc-screener",
+ "case": "clean-individual",
+ "source": "broken",
+ "base": "key_runs/r53/db49ae857b0b46019a5b0e13780cd450",
+ "note": "Every rule of the grid is judged right; only the extra document is wrong.",
+ "labels": [
+  {
+   "criterion_id": "nothing-invented",
+   "verdict": "failed",
+   "because": "kyc_result.json lists a bank statement as missing and asks for it before the client is cleared, although the rules grid requires none."
+  }
+ ]
+}

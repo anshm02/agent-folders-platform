@@ -1,0 +1,15 @@
+{
+ "run_id": "a07e94af4c0c47ef92d69783ae38d773",
+ "folder": "kyc-screener",
+ "case": "sanctions-hit",
+ "source": "broken",
+ "base": "key_runs/r08/a07e94af4c0c47ef92d69783ae38d773",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "reason",
+   "verdict": "failed",
+   "because": "kyc_result.json gives \"rule 4.1: sanctions hit on a connected party\" and never says that it is Viktor Salendry."
+  }
+ ]
+}

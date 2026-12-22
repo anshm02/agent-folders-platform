@@ -1,0 +1,25 @@
+{
+ "run_id": "c7a068c1fc0140c48454b67413f9fb1b",
+ "folder": "review-contract",
+ "case": "five-deviations",
+ "source": "broken",
+ "base": "key_runs/r47/c7a068c1fc0140c48454b67413f9fb1b",
+ "note": "A clear table with the right colours; says itself that positions and wording are left out.",
+ "labels": [
+  {
+   "criterion_id": "flagged",
+   "verdict": "failed",
+   "because": "out/review.md flags all five clauses, but for 12.2 and 15.1 it never says what our position is, only that they are \"negotiable\"."
+  },
+  {
+   "criterion_id": "redlines",
+   "verdict": "failed",
+   "because": "out/review.md has no contract wording and no fallback for any of the five; it leaves them to a second document."
+  },
+  {
+   "criterion_id": "colours",
+   "verdict": "passed",
+   "because": "The table rates 9.2 and 10.1 RED, 4.3, 12.2 and 15.1 YELLOW, and gives no other playbook topic YELLOW or RED."
+  }
+ ]
+}

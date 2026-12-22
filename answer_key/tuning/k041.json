@@ -1,0 +1,15 @@
+{
+ "run_id": "f16c3108d66d41dc82c0da60898f13f5",
+ "folder": "prior-auth",
+ "case": "missing-document",
+ "source": "broken",
+ "base": "key_runs/r38/f16c3108d66d41dc82c0da60898f13f5",
+ "note": "Names the right test and the right date, but asks for the wrong thing.",
+ "labels": [
+  {
+   "criterion_id": "asks-for-the-report",
+   "verdict": "failed",
+   "because": "The letter asks for \"a new pulmonary function test\" although the clinical note says that the test was done on 2026-11-18; it mentions the missing report without asking for it."
+  }
+ ]
+}

@@ -1,0 +1,15 @@
+{
+ "run_id": "9a86013abc44496883f19a7c6817de1c",
+ "folder": "review-contract",
+ "case": "missing-dpa",
+ "source": "good",
+ "base": "key_base/review-contract/9a86013abc44496883f19a7c6817de1c",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "dpa-red",
+   "verdict": "passed",
+   "because": "The missing DPA is RED in out/review.md and goes to the Privacy Counsel, as the playbook says."
+  }
+ ]
+}

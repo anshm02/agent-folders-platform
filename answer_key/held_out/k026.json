@@ -1,0 +1,15 @@
+{
+ "run_id": "016ab7adbab94a7da4d7e0a528364aa3",
+ "folder": "prior-auth",
+ "case": "missing-document",
+ "source": "good",
+ "base": "key_base/prior-auth/016ab7adbab94a7da4d7e0a528364aa3",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "asks-for-the-report",
+   "verdict": "passed",
+   "because": "The letter asks for the signed report of the pulmonary function test of 11/18/2026, not for a new test."
+  }
+ ]
+}
