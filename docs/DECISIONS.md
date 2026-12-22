@@ -41,3 +41,4 @@
 | 37 | A verified quote is always stored with its surrounding sentence, row or record | Code can prove that words are in the run, not that they mean what the grader says. Word lists catch the usual traps ("not", "only if", "rejected"), but the context lets you see the rest at a glance. |
 | 38 | Text read from the tested folder can't be the only proof of a pass | It says what should happen, not what did. It is still shown to the grader, because reference files such as a rules grid are needed to judge. |
 | 39 | Every AI grade stores a fingerprint of the grader's prompts and code | "v3" alone could mean two things if a file was edited later. |
+| 40 | runner-jobs had no approval after two review rounds. Safer option taken: all five remaining points are fixed with tests first, and the lead checks them before merging | Same rule as for claude-cli (24). Nothing was waived. |

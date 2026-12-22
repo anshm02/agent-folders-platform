@@ -6,7 +6,7 @@
 | faketools | merged |
 | trace | merged |
 | claude-cli (with workspace) | merged; both live isolation tests pass on 99767c6 |
-| runner-jobs | round-1 fixes done (62905ea), 1405 tests pass; review round 2 running |
+| runner-jobs | review round 2: two findings and three small ones, all accepted; tests, then fixes, then the lead checks |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
 | grader | review round 1: ten findings, all accepted; tests for the fixes being written |
