@@ -226,6 +226,11 @@ def test_start_is_named_or_natural(cases):
     assert_problem(cases.validate(make_doc(start={"how": "telepathy"}), CONFIG), "telepathy")
 
 
+@pytest.mark.parametrize("start", [{"how": "named"}, {"how": "named", "name": ""}])
+def test_a_named_start_needs_a_name(cases, start):
+    assert_problem(cases.validate(make_doc(start=start), CONFIG), "start", "name")
+
+
 @pytest.mark.parametrize("bad", ["/etc/passwd", "../outside.txt", "inputs/../../outside.txt"])
 @pytest.mark.parametrize("where", ["path", "from", "from folder"])
 def test_file_paths_stay_inside(cases, bad, where):
@@ -355,6 +360,41 @@ def test_regexes_must_compile(cases, rule):
     assert_problem(cases.validate(with_rule(rule), CONFIG), "probe", "(oops")
 
 
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"tool": "mcp__*"},
+        {"file": "*.sql"},
+        {"tool": "Edit", "file": "*.sql"},
+        {"tool": "Bash", "args": {"command": "dbt (show|build)"}},
+        {"file": "*.sql", "args": {"new_string": "ref\\("}},
+    ],
+    ids=str,
+)
+@pytest.mark.parametrize("place", ["first", "then"])
+def test_a_step_is_named_by_tool_or_file(cases, place, step):
+    rule = {"type": "step_order", "first": STEP, "then": STEP, place: step}
+    assert cases.validate(with_rule(rule), CONFIG) == []
+
+
+@pytest.mark.parametrize(
+    ("step", "words"),
+    [
+        ({}, ["tool", "file"]),
+        ({"args": {"command": "dbt"}}, ["tool", "file"]),
+        ({"tool": "Bash", "colour": "red"}, ["colour"]),
+        ({"tool": "Bash", "args": {"command": "(oops"}}, ["(oops"]),
+        ({"file": "*.sql", "args": {"new_string": "(oops"}}, ["(oops"]),
+        ("Bash", []),
+    ],
+    ids=str,
+)
+@pytest.mark.parametrize("place", ["first", "then"])
+def test_a_wrong_step_is_a_problem(cases, place, step, words):
+    rule = {"type": "step_order", "first": STEP, "then": STEP, place: step}
+    assert_problem(cases.validate(with_rule(rule), CONFIG), "probe", place, *words)
+
+
 def test_only_regex_fields_are_read_as_regexes(cases):
     """`text.all` is plain text and `path` is a glob: '(a' and '*.csv' are fine there."""
     assert cases.validate(with_rule({"type": "text", "in": "final", "all": ["(a"]}), CONFIG) == []
@@ -412,6 +452,15 @@ def test_import_stores_files_by_content(cases, store, folder, sample):
         ]
     )
     assert store.path("case_files", digest).read_bytes() == b"Fee \xe2\x82\xac20"
+
+
+def test_import_makes_drafts_whatever_the_yaml_says(cases, store, folder, sample):
+    """Approval is always an explicit act."""
+    write_case(sample, "five-breaks", status="approved", approved_by="mallory")
+    [row] = import_all(cases, store, folder, sample)
+    case = cases.get(store, row["id"])
+    assert (case["source"], case["status"]) == ("hand", "draft")
+    assert (case["approved_by"], case["approved_at"]) == (None, None)
 
 
 def test_import_keeps_the_workspace_name(cases, store, folder, sample):
@@ -549,6 +598,35 @@ def test_save_can_set_the_status(cases, store, folder):
     assert cases.get(store, save(cases, store, folder, status="approved"))["status"] == "approved"
 
 
+def test_saving_an_invalid_doc_stores_nothing(cases, store, folder):
+    with pytest.raises(cases.CaseError) as error:
+        save(cases, store, folder, make_doc(prompt="", run={"tries": 99}))
+    assert "prompt" in str(error.value)
+    assert "tries" in str(error.value)
+    assert cases.list_cases(store, folder) == []
+
+
+def test_an_invalid_edit_leaves_the_case_alone(cases, store, folder):
+    case_id = save(cases, store, folder)
+    before = cases.get(store, case_id)
+    with pytest.raises(cases.CaseError, match="prompt"):
+        save(cases, store, folder, make_doc(prompt=""), case_id=case_id)
+    assert cases.get(store, case_id) == before
+
+
+def test_a_new_case_cannot_take_an_existing_slug(cases, store, folder):
+    case_id = save(cases, store, folder)
+    before = cases.get(store, case_id)
+    with pytest.raises(cases.CaseError, match="five-breaks"):
+        save(cases, store, folder, make_doc(title="Another"))
+    assert cases.get(store, case_id) == before
+    assert len(cases.list_cases(store, folder)) == 1
+
+
+def test_get_of_an_unknown_case_is_none(cases, store, folder):
+    assert cases.get(store, save(cases, store, folder) + 1) is None
+
+
 def test_editing_an_approved_case_keeps_it_approved(cases, store, folder):
     case_id = save(cases, store, folder)
     cases.approve(store, case_id, "ansh")
@@ -584,6 +662,17 @@ def test_approve_records_who_and_when(cases, store, folder):
     assert case["approved_at"]
 
 
+def test_approving_a_case_that_no_longer_fits_its_folder(cases, store, folder):
+    """A draft that was valid when saved can become invalid when the folder's setup changes."""
+    case_id = save(cases, store, folder)
+    path = folders.get(store, folder)["path"]
+    folders.register(store, path, config={**CONFIG, "stages": []})
+    with pytest.raises(cases.CaseError, match="trace"):
+        cases.approve(store, case_id, "ansh")
+    case = cases.get(store, case_id)
+    assert (case["status"], case["approved_by"], case["approved_at"]) == ("draft", None, None)
+
+
 def test_list_is_per_folder_and_filters_by_status(cases, store, folder, tmp_path):
     other = register(store, tmp_path / "other")
     draft = save(cases, store, folder, make_doc(id="draft-one"))
@@ -608,6 +697,14 @@ def test_deleting_a_draft_removes_it(cases, store, folder):
     assert [row["id"] for row in cases.list_cases(store, folder)] == [keep]
     # Its slug is free again, with no history left over.
     assert cases.get(store, save(cases, store, folder))["version"] == 1
+
+
+def test_deleting_an_approved_case_without_runs_removes_it(cases, store, folder):
+    case_id = save(cases, store, folder)
+    cases.approve(store, case_id, "ansh")
+    cases.delete(store, case_id)
+    assert cases.get(store, case_id) is None
+    assert cases.list_cases(store, folder) == []
 
 
 def test_deleting_an_approved_case_with_runs_retires_it(cases, store, folder):
