@@ -161,6 +161,9 @@ Each run gets `<tmp>/agent-evals/<run_id>/` with `work/` (cwd), `plugin/<name>/`
 - Parts of a folder that start programs outside the sandbox are left out of the plugin copy: MCP servers, hooks, language servers, monitors. Hooks are also switched off (`disableAllHooks`; a live control run showed they fire without it).
 - The folder's own `.mcp.json` is never loaded: `--strict-mcp-config`, and the file is left out of the plugin copy.
 
+- **Processes:** what a run starts is followed with one `ps` call every 0.5 s and killed at the end; cleanup also kills anything still working inside the run folder. A process gets away only if its parent exits between two polls and it works outside the run folder.
+- **Shared scratch:** two runs at the same time share `/tmp/claude-<uid>`, which Claude Code uses for its own temp files. A run can't touch what was there before it started, but it could see what the other run adds later.
+
 ## Logging real use
 A `Stop` + `SubagentStop` + `SessionEnd` hook runs a standard-library script. It scans the transcript for a skill or agent of a registered folder and does nothing if there is none. Otherwise it copies the transcript, the subagent transcripts and the files the agent wrote into `data/inbox/<session_id>/`. The UI ingests the inbox when a page loads. Re-ingesting a session updates its run. Eval runs never trigger it, because they load no user settings. The script always exits 0 and prints nothing.
 
