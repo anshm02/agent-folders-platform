@@ -32,6 +32,7 @@ _templates.filters |= {
     "percent": words.percent,
     "model": words.model,
     "tool_names": words.tool_names,
+    "result_of": words.result_of,
     "tries": words.tries,
     "compared": words.compared,
     "listed": words.listed,

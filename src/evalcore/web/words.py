@@ -12,6 +12,7 @@ RESULTS = {
     "flaky": "Flaky",
     "not_run": "Not run",
     "not_graded": "Not graded",
+    "not_graded_yet": "Not graded yet",
     "unfinished": "No result yet",
     "not_checked": "Not checked yet",
 }
@@ -91,6 +92,11 @@ def model(name: str | None) -> str:
 def tool_names(text: str) -> str:
     """mcp__internal-gl__get_balances is get_balances."""
     return SERVER_PREFIX.sub("", text)
+
+
+def result_of(one: dict) -> str:
+    """The key in RESULTS for one try."""
+    return "not_graded_yet" if one["result"] == "not_graded" and one["pending"] else one["result"]
 
 
 def tries(result: dict) -> str:

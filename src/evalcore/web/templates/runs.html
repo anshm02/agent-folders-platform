@@ -19,7 +19,7 @@
 <td data-label="When">{{ run.at|when }}</td>
 <td data-label="Time">{{ run.duration_ms|duration }}</td>
 <td data-label="Cost">{{ run.cost_usd|cost }}</td>
-<td data-label="Result">{{ parts.result(run.result) }}
+<td data-label="Result">{{ parts.result(run|result_of) }}
 {% if run.error or (run.reason and run.result not in ["not_checked", "failed"]) %}<span class="quiet">{{ run.error or run.reason }}</span>{% endif %}</td>
 </tr>
 {% endfor %}
