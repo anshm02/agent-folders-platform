@@ -8,7 +8,7 @@
 | claude-cli (with workspace) | merged; both live isolation tests pass on 99767c6 |
 | runner-jobs | merged after two review rounds; last five fixes checked by the lead; 1420 tests pass |
 | handrun | merged after two review rounds; last fixes checked by the lead, with a real simulated hand run |
-| samples | tests being written |
+| samples | failing tests committed (8660a36); the five folders' tests and data being built |
 | grading-results | failing tests committed (092c61f); code being written |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |

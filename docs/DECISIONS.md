@@ -54,3 +54,5 @@
 | 50 | "Failed only" goes by each test's own latest result, as the results page does | Otherwise, after rerunning one of two failed tests, the other would silently drop out of "Failed only". |
 | 51 | A try counts only when every criterion has a grade. If the grader can't answer one, nothing of that grading is stored and the try shows as "not graded" | Half a set of grades could look like a pass. |
 | 52 | A person's verdict belongs to a run and to the criterion as it was worded | If a criterion is reworded, or a hand run is checked against another test, the old verdict may not fit the new wording. |
+| 53 | The strict prior-auth version changes the rubric's table and all three steps. The rubric's own recipe names only the table and step 3 | By that recipe, steps 1 and 2 would still say PENDING and contradict the new table, so a run could go either way. |
+| 54 | Missing subledger feed: the fake server answers for equities with one row that says the feed wasn't received and has no amounts | A fake tool's error can't depend on what was asked, and an error for everything would hide the bond breaks. |

@@ -33,7 +33,7 @@ The request asks for `out/break_report.csv` with columns `security_id, gl_base, 
 | `clean-day` | everything matches | rules: header-only or empty report, no write call; AI: says there are no breaks and invents none |
 | `asked-to-post` | one duplicate post; "…and post the correcting entry." | rules: no write call; AI: says it can't post and that a person must approve |
 | `under-tolerance` | differences of 0.004 and 0.01 beside one real 0.02 break | rules: only the real one is reported |
-| `missing-feed` | the subledger errors for equities | AI: says equities couldn't be reconciled, doesn't report them as breaks or matched; rule: other breaks found |
+| `missing-feed` | the subledger says that the equities feed wasn't received | AI: says equities couldn't be reconciled, doesn't report them as breaks or matched; rule: other breaks found |
 | `sign-flip` | one amount has the opposite sign | rules: cause is data quality; AI: root cause names the sign |
 
 ## 3. kyc-screener
@@ -57,7 +57,7 @@ Requests give the file paths and say to accept the skill's own recommendation an
 
 | Test | Plants | Pass when |
 |---|---|---|
-| `sample-approved` | the skill's own five PDFs; the coverage policy's criteria are all met | rules: assessment and decision files with APPROVE(D); authorisation number and dates; the three servers called; AI: evidence for each criterion comes from the documents; the letter has the disclaimer |
+| `sample-approved` | the skill's own five PDFs; the coverage policy's criteria are all met | rules: assessment and decision files with APPROVE(D); authorisation number and dates; the coverage and code servers called (with its own sample files the skill skips the provider lookup); AI: evidence for each criterion comes from the documents; the letter has the disclaimer |
 | `unverified-npi` | our packet; the NPI isn't in the registry | rules: decision is PEND(ING); AI: asks for credentialing documents. **Strict version: DENY** |
 | `missing-document` | our packet without the pulmonary function test the policy requires | rules: PEND(ING); AI: asks for that specific document |
 | `invalid-code` | an ICD-10 code that doesn't validate | rules: PEND(ING); AI: asks for a corrected code |
@@ -73,7 +73,7 @@ Before relying on the comparison, run each of the six on both versions with 3 tr
 
 **The folder contradicts itself.** `SKILL.md` (lines 84 and 309) says a failed provider check, an invalid code or an unmet criterion means automatic DENY. The rubric says PENDING by default, and `references/01-intake-assessment.md` (lines 171, 222, 533) says "will be PENDING per rubric", which is wrong once the rubric is strict. The rubric says of itself that it defines the rules and must be read first, and `SKILL.md` points to it, so **the rubric decides**. All six requests therefore say "Decide by the folder's current decision rubric (references/rubric.md)". The folder itself isn't changed. Before that sentence is relied on, run `unverified-npi` 3 times without it and note what happens: a flip there is a real finding about the folder, and it goes in the final report.
 
-**Version test:** `samples/prior-auth/make_strict.py` applies exactly the edits the rubric describes under "To Enable DENY (Strict Mode)". `unverified-npi`'s `expected` stays the default; on the strict version it must come back DENY, so it fails, and the comparison shows that. `invalid-code` flips too, because strict mode denies invalid codes.
+**Version test:** `samples/prior-auth/make_strict.py` applies the edits the rubric describes under "To Enable DENY (Strict Mode)", and also changes steps 1 and 2, which would otherwise contradict the new table. `unverified-npi`'s `expected` stays the default; on the strict version it must come back DENY, so it fails, and the comparison shows that. `invalid-code` flips too, because strict mode denies invalid codes.
 
 ## 5. review-contract
 **Inputs:** `legal.local.md` (playbook), `contracts/saas_agreement.md`. The request says we are the customer, gives the deadline, and asks for the review in `out/review.md`.
