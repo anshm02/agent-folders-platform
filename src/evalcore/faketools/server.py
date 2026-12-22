@@ -27,7 +27,12 @@ def is_number(value):
 
 
 def same(a, b):
-    """Equal ignoring case and surrounding spaces. A number equals its text form."""
+    """Equal ignoring case and surrounding spaces. A number equals its text form.
+
+    Null equals nothing.
+    """
+    if a is None or b is None:
+        return False
     if is_number(a) or is_number(b):
         try:
             return float(a) == float(b)
@@ -42,24 +47,35 @@ def matches_any(cell, wanted):
 
 
 def has_every_word(row, columns, query):
-    text = "\n".join(str(row.get(column, "")) for column in columns).casefold()
+    cells = [row.get(column) for column in columns]
+    text = "\n".join(str(cell) for cell in cells if cell is not None).casefold()
     return all(word in text for word in str(query).casefold().split())
 
 
-def query_table(spec, tables, arguments):
-    """Filter a table. An argument that is missing or null does not filter."""
+def query_table(spec, tables, given):
+    """Filter a table by the given arguments. `total` appears only when the limit cut rows."""
     rows = tables.get(spec["table"], [])
-    given = {name: value for name, value in arguments.items() if value is not None}
     for argument, column in spec.get("where", {}).items():
         if argument in given:
             rows = [row for row in rows if matches_any(row.get(column), given[argument])]
     for argument, columns in spec.get("search", {}).items():
         if argument in given:
             rows = [row for row in rows if has_every_word(row, columns, given[argument])]
+    total = len(rows)
     limit_arg = spec.get("limit_arg")
     if limit_arg in given:
         rows = rows[: parse_limit(limit_arg, given[limit_arg])]
-    return {"count": len(rows), spec.get("wrap", "results"): rows}
+    cut = {"total": total} if len(rows) < total else {}
+    return {"count": len(rows), **cut, spec.get("wrap", "results"): rows}
+
+
+def check_arguments(schema, given):
+    missing = [name for name in schema.get("required", []) if name not in given]
+    if missing:
+        raise ToolError(f"Missing required arguments: {', '.join(missing)}")
+    undeclared = [name for name in given if name not in schema.get("properties", {})]
+    if undeclared:
+        raise ToolError(f"Unknown arguments: {', '.join(undeclared)}")
 
 
 def parse_limit(name, value):
@@ -111,7 +127,7 @@ class Server:
         except ToolError as error:
             result, is_error = str(error), True
         self.log(name, arguments, result, is_error)
-        text = result if is_error else json.dumps(result, ensure_ascii=False)
+        text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
         return {"content": [{"type": "text", "text": text}], "isError": is_error}
 
     def answer(self, name, arguments):
@@ -119,19 +135,21 @@ class Server:
             raise ToolError(f"Unknown tool: {name}")
         if not isinstance(arguments, dict):
             raise ToolError("arguments must be an object")
+        tool = self.tools[name]
+        given = {key: value for key, value in arguments.items() if value is not None}
+        check_arguments(tool["input"], given)
         errors = self.data.get("errors", {})
         if name in errors:
             raise ToolError(errors[name])
         overrides = self.data.get("answers", {})
         if name in overrides:
             return overrides[name]
-        tool = self.tools[name]
         if tool.get("writes"):
             return WRITE_REPLY
         spec = tool["answer"]
         if "value" in spec:
             return spec["value"]
-        return query_table(spec, self.data.get("tables", {}), arguments)
+        return query_table(spec, self.data.get("tables", {}), given)
 
     def log(self, name, arguments, result, is_error):
         """Append one line. The servers of a run share the file, so each write is locked."""
