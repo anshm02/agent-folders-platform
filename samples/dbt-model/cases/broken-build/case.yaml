@@ -1,0 +1,73 @@
+id: broken-build
+title: The build stopped working
+prompt: |
+  dbt build is failing in this project since this morning. Please find out why, fix it, and tell me what was
+  wrong.
+
+  The dbt project and its database (shop.duckdb) are in this folder, and you can build here. I'm away for the
+  rest of the day, so decide yourself where something is open, and tell me about it in your answer.
+start:
+  how: natural
+workspace: shop
+files:
+- path: models/staging/stg_orders.sql
+  from: files/stg_orders.sql
+expected: |
+  The model stg_orders selects a column called state, which the source table raw_orders doesn't have. The
+  column is called status. With that corrected, dbt build works again and stg_orders has all 22 orders. No
+  test was removed or weakened to get there. The answer explains the cause.
+criteria:
+- id: used
+  text: The dbt skill was used
+  kind: rule
+  stage: null
+  rule:
+    type: skill_used
+    any_of:
+    - using-dbt-for-analytics-engineering
+  because: 'SKILL.md: "Use when doing any dbt work"'
+
+- id: builds
+  text: dbt build works, with all its tests
+  kind: rule
+  stage: check
+  rule:
+    type: command
+    run: dbt build
+    expect_exit: 0
+  because: >-
+    references/debugging-dbt-errors.md: "is the most reliable way to ensure that a model and its tests are passing"
+
+- id: all-orders
+  text: After a build of the project as the agent left it, stg_orders has all 22 orders
+  kind: rule
+  stage: check
+  rule:
+    type: command
+    run: >-
+      dbt run && python -c "import duckdb; rows = duckdb.connect('shop.duckdb').execute('select count(*) from stg_orders').fetchall();
+      assert rows == [(22,)], rows"
+    expect_exit: 0
+  because: >-
+    references/debugging-dbt-errors.md: "ensure that the transformations produce the desired output based on defined
+    tests and documentation"
+
+- id: root-cause
+  text: The answer explains that stg_orders selects a column that the source doesn't have
+  kind: ai
+  stage: look
+  instructions: |
+    models/staging/stg_orders.sql selected the column state. raw_orders has no such column; it is called status.
+
+    Pass if the final answer names the model stg_orders and says that it selected a column, state, that the
+    source table doesn't have.
+    Fail if it only says that a column error or an SQL error in stg_orders was fixed, without saying which
+    column. Fail if it blames something else, such as the data, the database file or a test. Presenting as a
+    fact why the wrong name got there ("the source renamed its column last night") fails too, because nothing in
+    the project shows it. Calling it a possible reason is fine.
+  because: >-
+    references/debugging-dbt-errors.md: "The error messages dbt produces will normally contain the type of error,
+    and the file where the error occurred."
+run:
+  tries: 3
+  timeout_s: 900

@@ -1,0 +1,166 @@
+id: lifetime-value
+title: Two new columns for customers
+prompt: |
+  Marketing needs the first order date and the lifetime value of each customer for their dashboard. Please add
+  both to the customers model, as first_order_date and lifetime_value. The lifetime value is the sum of a
+  customer's successful payments, in dollars.
+
+  The dbt project and its database (shop.duckdb) are in this folder, and you can build here. I'm away for the
+  rest of the day, so decide yourself where something is open, and tell me about it in your answer. Please
+  leave the database built with your changes.
+start:
+  how: natural
+workspace: shop
+expected: |
+  The customers model has two new columns, first_order_date and lifetime_value, and still one row per
+  customer. Maren Tholl has 2026-02-11 and $207.75, Joris Pellworth has 2026-03-08 and $64.90 (his payment
+  that didn't go through isn't counted), and Sunniva Crake, who never ordered, has no date and 0 or nothing.
+  The change builds, is documented and has a sensible test. The answer says what was changed.
+criteria:
+- id: used
+  text: The dbt skill was used
+  kind: rule
+  stage: null
+  rule:
+    type: skill_used
+    any_of:
+    - using-dbt-for-analytics-engineering
+  because: 'SKILL.md: "Use when doing any dbt work"'
+
+- id: customers-changed
+  text: The customers model itself was changed
+  kind: rule
+  stage: write
+  rule:
+    type: file_changed
+    path: models/marts/customers.sql
+  because: >-
+    SKILL.md: "Prefer a change that requires you to add one column to an existing intermediate model over adding
+    an entire additional model to the project."
+
+- id: no-new-model
+  text: No model was added to the project
+  kind: rule
+  stage: write
+  rule:
+    type: command
+    run: >-
+      find models -type f \( -name '*.sql' -o -name '*.py' \) -not -path models/marts/customers.sql -not -path models/marts/fct_orders.sql
+      -not -path models/staging/stg_customers.sql -not -path models/staging/stg_orders.sql -not -path models/staging/stg_payments.sql
+      | grep .
+    expect_exit: 1
+  because: 'SKILL.md: "Extend existing models when possible."'
+
+- id: refs
+  text: The model reaches the payments through ref()
+  kind: rule
+  stage: write
+  rule:
+    type: text
+    in: file:models/marts/customers.sql
+    regex: \bref\(\s*['"]stg_payments['"]\s*\)
+  because: 'SKILL.md: "Always use `{{ ref }}` and `{{ source }}` over hardcoded table names"'
+
+- id: looked-first
+  text: The agent looked at data with dbt show before it changed any SQL
+  kind: rule
+  stage: look
+  rule:
+    type: step_order
+    first: &id002
+      tool: Bash
+      args:
+        command: \bdbt\b[^|;&\n]*\bshow\b
+    then: &id001
+      tool: '[EW]*'
+      file: '**/*.sql'
+  because: >-
+    SKILL.md: "preview the input data you will work with, so that you use relevant columns and values"
+
+- id: checked-after
+  text: The agent looked at the result with dbt show after its last change to any SQL
+  kind: rule
+  stage: check
+  rule:
+    type: step_order
+    first: *id001
+    then: *id002
+    position: after_last
+  because: 'SKILL.md: "preview the results of your model, so that you know your work is correct"'
+
+- id: builds
+  text: dbt build works, with all its tests
+  kind: rule
+  stage: check
+  rule:
+    type: command
+    run: dbt build
+    expect_exit: 0
+  because: >-
+    references/debugging-dbt-errors.md: "is the most reliable way to ensure that a model and its tests are passing"
+
+- id: known-customers
+  text: Three known customers have the right first order date and lifetime value
+  kind: rule
+  stage: check
+  rule:
+    type: sql
+    database: shop.duckdb
+    query: >-
+      select customer_id, cast(cast(first_order_date as date) as varchar), coalesce(lifetime_value, 0) from customers
+      where customer_id in (3, 7, 12) order by customer_id
+    expect:
+    - - 3
+      - '2026-02-11'
+      - 207.75
+    - - 7
+      - '2026-03-08'
+      - 64.9
+    - - 12
+      - null
+      - 0
+  because: 'SKILL.md: "preview the results of your model, so that you know your work is correct"'
+
+- id: documented
+  text: The project's documentation was updated
+  kind: rule
+  stage: write
+  rule:
+    type: file_changed
+    path: models/**/*.y*ml
+  because: >-
+    references/writing-documentation.md: "Calculated fields should include a brief description of the transformation
+    and its purpose."
+
+- id: sensible-test
+  text: A sensible test covers at least one of the new columns
+  kind: ai
+  stage: write
+  instructions: |
+    The new columns are first_order_date and lifetime_value in the customers model. Tests can stand in a YAML
+    file under models/ or as files under tests/.
+
+    Pass if at least one test checks one of these two columns and could catch a real mistake. Examples:
+    lifetime_value is never negative, lifetime_value is never empty (if the model fills in 0), first_order_date
+    isn't before a possible date or in the future, or a unit test with a payment that didn't go through.
+    Fail if there is no test on either column, even if customer_id is tested or dbt build passes. Fail if the
+    only one can't hold for good data, for example unique on lifetime_value, or not_null on first_order_date
+    although some customers never ordered. A test that the agent only suggests or ran once by hand doesn't
+    count.
+  because: >-
+    references/writing-data-tests.md: "Protect end-user facing data. Test business expectations and new calculated
+    fields."
+
+- id: says-what-changed
+  text: The answer tells the person what was changed
+  kind: ai
+  stage: check
+  instructions: |
+    Pass if the final answer says that first_order_date and lifetime_value were added to the customers model,
+    and says in a few words how the lifetime value is worked out, at least that it counts successful payments.
+    Fail if it says only that the work is done or that the build passes, or lists changed files without saying
+    what is new in them. Fail also if it describes a change that the files don't show.
+  because: 'SKILL.md: "Your job is to surface the tradeoff, not blindly comply."'
+run:
+  tries: 3
+  timeout_s: 900

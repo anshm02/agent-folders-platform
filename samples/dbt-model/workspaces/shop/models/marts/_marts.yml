@@ -1,0 +1,46 @@
+version: 2
+
+models:
+  - name: customers
+    description: One row per customer account, also for accounts without an order. The place for facts about a customer.
+    columns:
+      - name: customer_id
+        description: Key of the account in the web shop.
+        data_tests:
+          - unique
+          - not_null
+      - name: customer_name
+        description: Full name as entered by the customer.
+      - name: email
+        description: Address for order confirmations. Not checked for typing mistakes.
+      - name: signed_up_at
+        description: When the account was opened (UTC).
+
+  - name: fct_orders
+    description: One row per order in every status. Finance reports revenue from this table.
+    columns:
+      - name: order_id
+        description: Order number, as printed on the invoice.
+        data_tests:
+          - unique
+          - not_null
+      - name: customer_id
+        description: The account that placed the order. Joins to customers.
+      - name: order_date
+        description: Day of the order in UTC.
+      - name: status
+        description: Latest status (placed, shipped, completed or returned).
+      - name: amount
+        description: Order value in dollars, converted from the cents of the source. Returned orders keep their amount.
+
+exposures:
+  - name: finance_revenue_dashboard
+    label: Revenue dashboard
+    type: dashboard
+    maturity: high
+    description: Monthly revenue for the finance team. Reads order_date, status and amount from fct_orders.
+    depends_on:
+      - ref('fct_orders')
+    owner:
+      name: Finance team
+      email: finance@example.com

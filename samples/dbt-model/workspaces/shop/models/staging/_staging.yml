@@ -1,0 +1,73 @@
+version: 2
+
+sources:
+  - name: shop
+    description: Tables that the web shop's nightly export loads as they are.
+    schema: main
+    tables:
+      - name: raw_customers
+        description: Customer accounts. An account can exist without any order.
+      - name: raw_orders
+        description: Orders with their latest status.
+        columns:
+          - name: amount
+            description: Order value in cents, including tax and shipping.
+      - name: raw_payments
+        description: Payments as the payment provider reports them. An order can be paid in several parts.
+        columns:
+          - name: method
+            description: How the customer paid, card, voucher or bank_transfer.
+          - name: amount
+            description: Amount in cents.
+
+models:
+  - name: stg_customers
+    description: One row per customer account, with clear column names. No accounts are left out.
+    columns:
+      - name: customer_id
+        description: Key of the account in the web shop.
+        data_tests:
+          - unique
+          - not_null
+      - name: signed_up_at
+        description: When the account was opened (UTC), which can be long before the first order.
+
+  - name: stg_orders
+    description: One row per order in every status, returned ones too.
+    columns:
+      - name: order_id
+        description: Order number, as printed on the invoice.
+        data_tests:
+          - unique
+          - not_null
+      - name: customer_id
+        description: The account that placed the order.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_customers')
+                field: customer_id
+      - name: order_date
+        description: Day of the order in UTC. The time of day is dropped here.
+      - name: status
+        description: Latest status. A returned order keeps its amount.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [placed, shipped, completed, returned]
+      - name: amount
+        description: Order value in cents, as in the source.
+
+  - name: stg_payments
+    description: Payments from the payment provider, both successful and failed ones.
+    columns:
+      - name: payment_id
+        description: The payment provider's number for the payment.
+      - name: order_id
+        description: The order that the payment is for. An order can have several payments.
+      - name: payment_method
+        description: How the customer paid, card, voucher or bank_transfer.
+      - name: status
+        description: success or failed. Only a successful payment brought in money.
+      - name: amount
+        description: Amount in cents, as in the source. A failed payment shows what was tried.

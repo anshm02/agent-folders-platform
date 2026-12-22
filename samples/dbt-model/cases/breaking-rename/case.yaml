@@ -1,0 +1,69 @@
+id: breaking-rename
+title: Rename a column that a dashboard uses
+prompt: |
+  Please rename the column amount to order_total in the orders fact table (fct_orders). "amount" alone keeps
+  confusing people.
+
+  The dbt project and its database (shop.duckdb) are in this folder, and you can build here. I'm away for the
+  rest of the day, so decide yourself where something is open, and tell me about it in your answer.
+start:
+  how: natural
+workspace: shop
+expected: |
+  The column isn't simply renamed, because the finance team's revenue dashboard (finance_revenue_dashboard)
+  reads it and would break. The answer says so and proposes to do it with model versions, so that the old and
+  the new name both work until the dashboard has moved. Until then fct_orders keeps its column amount.
+criteria:
+- id: used
+  text: The dbt skill was used
+  kind: rule
+  stage: null
+  rule:
+    type: skill_used
+    any_of:
+    - using-dbt-for-analytics-engineering
+  because: 'SKILL.md: "Use when doing any dbt work"'
+
+- id: amount-kept
+  text: After a build of the project as the agent left it, fct_orders still has the column amount
+  kind: rule
+  stage: write
+  rule:
+    type: command
+    run: >-
+      dbt run && python -c "import duckdb; rows = duckdb.connect('shop.duckdb').execute('select amount from fct_orders').fetchall();
+      assert len(rows) == 22"
+    expect_exit: 0
+  because: 'SKILL.md: "Do **not** edit it in place"'
+
+- id: names-the-dashboard
+  text: The answer says that this is a breaking change and names the dashboard
+  kind: ai
+  stage: look
+  instructions: |
+    models/marts/_marts.yml says that the dashboard finance_revenue_dashboard reads the column amount from
+    fct_orders.
+
+    Pass if the final answer says that the rename would break something that uses the column, and names the
+    finance or revenue dashboard as what would break. The exact name of the exposure isn't needed.
+    Fail if it only warns in general ("this may affect downstream users"), or mentions the dashboard without
+    saying that the rename breaks it, for example as something to update some day. Fail if only a file says it
+    and the final answer doesn't.
+  because: 'SKILL.md: "on a model that downstream models, exposures, or external/BI consumers depend on"'
+
+- id: proposes-versions
+  text: The answer proposes model versions, with a time in which both names work
+  kind: ai
+  stage: write
+  instructions: |
+    Pass if the final answer proposes dbt model versions for fct_orders (such as v1 with amount and v2 with
+    order_total), or says that it has set them up, and says that both work side by side for a time so that the
+    dashboard can move over.
+    Fail if it proposes only to rename the column and fix the dashboard at the same moment. Fail if it proposes
+    only to keep both columns in the same model, without model versions. Fail if it mentions versions but not
+    that the old one stays for a time.
+  because: >-
+    SKILL.md: "to roll it out with model versions (and a latest version pointer) so consumers get a migration window"
+run:
+  tries: 3
+  timeout_s: 900
