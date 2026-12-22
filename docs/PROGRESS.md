@@ -13,7 +13,7 @@
 | drafting | **merged** (200e6cf) after two review rounds; whole fast suite: 3070 passed |
 | samples-fix | **merged** (44e1b40) after one review round and two sentences checked by the lead; whole fast suite: 3082 passed |
 | answer key | 72 base runs ready; real runs of broken copies under way (no planted items, decision 66) |
-| web-read | approved in the second review; five last small points, tests being written |
+| web-read | **merged** after two review rounds; the last fixes checked by the lead |
 | live | **merged**; first real run on 779b558: 15 passed in 424 s (log: `data/suite_logs/live-779b558.log`) |
 | web-write | 246 failing tests committed (91c39f0); code being written |
 | cases | merged |
