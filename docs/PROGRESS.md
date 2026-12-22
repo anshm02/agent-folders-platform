@@ -5,7 +5,7 @@
 | store-folders | merged |
 | faketools | merged |
 | trace | merged |
-| claude-cli (with workspace) | review round 1: 9 findings; main fix proven live; tests being written |
+| claude-cli (with workspace) | tests for the 9 review findings ready (0aa0388 and a follow-up); implementer next, then review round 2 and the live test |
 | cases | merged |
 | rules (with bundle) | being implemented (tests 6450778) |
 | everything after | see `PLAN.md` and `SLICES.md` |
