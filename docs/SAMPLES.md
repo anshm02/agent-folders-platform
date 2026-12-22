@@ -53,7 +53,7 @@ The request gives today's date, and asks for `out/kyc_result.json` in the `kyc-r
 ## 4. prior-auth (local only; our data files are ours and can be committed)
 **Fake tools:** `cms-coverage`: `cms_search_all`, `cms_lcd_details`, `cpt_lookup`; `icd10-codes`: `icd10_validate`, `icd10_get_details`, `icd10_search_codes`; `npi-registry`: `npi_lookup_provider`, `npi_verify_credentials`. `cpt_lookup` stands in for the skill's web lookup of the CMS fee schedule, because runs have no web access; the skill allows a custom connector there.
 **Stages:** intake and assessment · decision and letter (by the two waypoint files and reference files).
-Requests give the file paths and say to accept the skill's own recommendation and not wait for replies. The rubric writes the pending outcome both as PEND and PENDING, so rules accept either.
+Requests give the file paths and say to accept the skill's own recommendation and not wait for replies. The rubric writes the pending outcome both as PEND and PENDING, so rules list both words (phrases match whole words only).
 
 | Test | Plants | Pass when |
 |---|---|---|

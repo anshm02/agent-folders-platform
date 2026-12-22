@@ -8,7 +8,7 @@
 | claude-cli (with workspace) | merged; both live isolation tests pass on 99767c6 |
 | runner-jobs | tests being written |
 | cases | merged |
-| rules (with bundle) | review round 1: 10 findings (5 false passes); tests being added |
+| rules (with bundle) | fixing review round 1 (tests a5e3cd9), then splitting the module, then review round 2 |
 | everything after | see `PLAN.md` and `SLICES.md` |
 
 **How the lead works**
