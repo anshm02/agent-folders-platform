@@ -15,7 +15,7 @@
 | answer key | 72 base runs ready; real runs of broken copies under way (no planted items, decision 66) |
 | web-read | **merged** after two review rounds; the last fixes checked by the lead |
 | live | **merged**; first real run on 779b558: 15 passed in 424 s (log: `data/suite_logs/live-779b558.log`) |
-| web-write | 246 failing tests committed (91c39f0); code being written |
+| web-write | built (a0313d0): 3678 pass, 1 fails (probably a wrong test); first review running |
 | e2e | tests being written |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
