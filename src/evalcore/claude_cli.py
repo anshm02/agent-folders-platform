@@ -39,6 +39,14 @@ class RateLimit:
     kind: str | None = None  # such as "five_hour"
 
 
+class RateLimited(Exception):
+    """The subscription's limit was reached. Try again after `resets_at` (seconds since 1970), if known."""
+
+    def __init__(self, resets_at: int | None = None):
+        super().__init__("The usage limit was reached")
+        self.resets_at = resets_at
+
+
 @dataclass(frozen=True)
 class RunResult:
     exit_code: int
