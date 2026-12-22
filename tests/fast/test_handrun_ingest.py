@@ -2,13 +2,16 @@
 
 import json
 import shutil
+import sqlite3
 import threading
+from contextlib import contextmanager
 
 import pytest
 from handrun_kit import (  # noqa: F401 (fixtures)
     RECORDED_ID,
     away_from_real_claude,
     hand,
+    killed_hook,
     make_plugin,
     tree,
 )  # fmt: skip
@@ -207,6 +210,72 @@ def test_the_registered_folder_can_become_what_a_copy_was(hand, ingest):
     assert folders.current_version(hand.store, "gl-reconciler")["hash"] == folders.hash_folder(copy)
 
 
+GO_ON = "What about the second break?"
+
+
+def versions_of(hand, run):
+    """The number of the run's version, and those of all versions that the session used."""
+    [folder] = json.loads((run_dir(hand, run) / "meta.json").read_text())["folders"]
+    numbers = {version["hash"]: version["number"] for version in versions(hand)}
+    ids = {version["id"]: version["number"] for version in versions(hand)}
+    return ids.get(run["version_id"]), [numbers.get(digest) for digest in folder["versions_used"]]
+
+
+@pytest.fixture(params=["ingested in between", "not ingested in between"])
+def in_between(request, ingest):
+    return ingest if request.param == "ingested in between" else lambda: None
+
+
+def test_editing_the_folder_does_not_change_which_version_was_used(hand, ingest, in_between):
+    session = hand.used().say("Done.")
+    hand.fire(session)
+    in_between()
+    make_plugin(hand.folder, body="Edited since.")
+
+    hand.fire(session.user(GO_ON).say("A timing difference."), "SessionEnd")
+    ingest()
+
+    [run] = runs(hand)
+    assert run["final_text"] == "A timing difference."
+    assert versions_of(hand, run) == (1, [1])
+
+
+def test_the_last_use_decides_and_all_versions_are_named(hand, ingest, in_between):
+    session = hand.used().say("Done.")
+    hand.fire(session)
+    in_between()
+    make_plugin(hand.folder, body="Edited since.")
+    hand.fire(session.user(GO_ON).skill(GL_SKILL, hand.skill_dir).say("A timing difference."))
+    in_between()
+    hand.fire(session.user("Thanks.").say("You're welcome."), "SessionEnd")
+    ingest()
+
+    [run] = runs(hand)
+    assert versions(hand)[-1]["hash"] == folders.hash_folder(hand.folder)
+    assert versions_of(hand, run) == (2, [1, 2])
+
+
+@pytest.mark.parametrize("used_again", [False, True])
+def test_a_continued_run_has_the_version_of_its_last_use(hand, ingest, used_again):
+    session = hand.used().say("Done.")
+    hand.fire(session)
+    ingest()
+    [reviewed] = runs(hand)
+    review(hand, reviewed)
+    before = stored(hand, reviewed)
+    make_plugin(hand.folder, body="Edited since.")
+
+    session.user(GO_ON)
+    if used_again:
+        session.skill(GL_SKILL, hand.skill_dir)
+    hand.fire(session.say("A timing difference."), "SessionEnd")
+    [new] = ingest()["runs"]
+
+    run = hand.store.one("SELECT * FROM runs WHERE id = ?", (new,))
+    assert versions_of(hand, run) == ((2, [1, 2]) if used_again else (1, [1]))
+    assert stored(hand, reviewed) == before
+
+
 # --- the same session again ------------------------------------------------
 
 
@@ -376,6 +445,136 @@ def test_a_cost_that_arrives_late_is_filled_in_and_nothing_else_changes(hand, in
     [after] = runs(hand)
     assert (after["id"], after["cost_usd"], after["title"]) == (run["id"], 0.25, run["title"])
     assert judgements(hand, run) == before
+
+
+@CHANGES
+@pytest.mark.parametrize("judge", [grade, review])
+def test_an_older_event_that_arrives_after_the_newer_one_was_ingested(hand, ingest, judge, change):
+    session = hand.used().write("report.md").say("Done.")
+    older = shutil.move(hand.fire(session), hand.tmp / "older")  # its hook was slower
+    go_on(hand, session, change)
+    ingest()
+    [run] = runs(hand)
+    judge(hand, run)
+    before, judged = stored(hand, run), judgements(hand, run)
+
+    shutil.move(older, hand.inbox / session.id)
+    assert ingest() == {"runs": [], "problems": []}
+
+    assert [r["id"] for r in runs(hand)] == [run["id"]]
+    assert stored(hand, run) == before and judgements(hand, run) == judged
+    assert list(hand.inbox.iterdir()) == []
+
+
+def test_an_entry_that_a_killed_hook_had_moved_away_is_ingested(hand, ingest):
+    killed_hook(hand.inbox, hand.fire(hand.used().say("Done.")), minutes=11)
+
+    report = ingest()
+
+    [run] = runs(hand)
+    assert report == {"runs": [run["id"]], "problems": []}
+    assert run["final_text"] == "Done."
+    assert list(hand.inbox.iterdir()) == []
+
+
+# --- when the database fails -----------------------------------------------
+
+
+@pytest.fixture
+def commit_fails_once(hand, monkeypatch):
+    """The first transaction that changes a run or its grades is rolled back at its end, as when the disk is full."""
+
+    def rows():
+        return runs(hand), hand.store.all("SELECT * FROM grades")
+
+    def start():
+        real, failed = hand.store.transaction, []
+
+        @contextmanager
+        def transaction():
+            before = rows()
+            with real():
+                yield
+                if rows() != before and not failed:
+                    failed.append(True)
+                    raise sqlite3.OperationalError("database or disk is full")
+
+        monkeypatch.setattr(hand.store, "transaction", transaction)
+        return failed
+
+    return start
+
+
+def run_folders(hand):
+    return sorted(p.name for p in (hand.data / "runs").glob("*"))
+
+
+def test_a_new_run_is_not_lost_when_the_commit_fails(hand, ingest, commit_fails_once):
+    hand.fire(hand.used().write("report.md").say("Done."))
+    failed = commit_fails_once()
+
+    report = ingest()
+    assert failed and report["runs"] == [] and len(report["problems"]) == 1
+    assert runs(hand) == [] and run_folders(hand) == []
+
+    report = ingest()
+    [run] = runs(hand)
+    assert report == {"runs": [run["id"]], "problems": []}
+    assert run_folders(hand) == [run["id"]]
+    assert run["final_text"] == "Done."
+    assert set(bundle.load(run_dir(hand, run), None).files) == {"report.md"}
+
+
+@CHANGES
+def test_an_update_is_not_lost_when_the_commit_fails(hand, ingest, commit_fails_once, change):
+    session = hand.used().write("report.md").say("Done.")
+    hand.fire(session)
+    ingest()
+    [run] = runs(hand)
+    grade(hand, run)
+    before = stored(hand, run)
+    go_on(hand, session, change)
+    failed = commit_fails_once()
+
+    report = ingest()
+    assert failed and report["runs"] == [] and len(report["problems"]) == 1
+    assert stored(hand, run) == before  # the row and the files still belong together
+    assert judgements(hand, run) == [1, 0, 1]
+    assert run_folders(hand) == [run["id"]]
+
+    assert ingest() == {"runs": [run["id"]], "problems": []}
+    assert judgements(hand, run) == [0, 0, 0]
+    assert run_folders(hand) == [run["id"]]
+    [after] = runs(hand)
+    if change == "another answer":
+        assert after["final_text"] == "There is a third break."
+    else:
+        assert bundle.load(run_dir(hand, after), None).file_text("report.md") == "Three breaks.\n"
+
+
+def test_a_review_that_arrives_at_the_last_moment_is_respected(hand, ingest, monkeypatch):
+    session = hand.used().write("report.md").say("Done.")
+    hand.fire(session)
+    ingest()
+    [run] = runs(hand)
+    before = stored(hand, run)
+    go_on(hand, session, "another answer")
+    real, reviewed = hand.store.transaction, []
+
+    @contextmanager
+    def transaction():
+        if not reviewed:
+            reviewed.append(True)
+            review(hand, run)  # just before ingest gets the database to itself
+        with real():
+            yield
+
+    monkeypatch.setattr(hand.store, "transaction", transaction)
+    [new] = ingest()["runs"]
+
+    assert reviewed and new != run["id"]
+    assert stored(hand, run) == before
+    assert judgements(hand, run) == [1, 1, 1]
 
 
 def test_two_page_loads_at_once_make_one_run(hand, ingest):

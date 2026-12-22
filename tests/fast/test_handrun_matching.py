@@ -31,6 +31,12 @@ def by_short_slash_command(hand, session):
     session.slash("gl-recon", hand.skill_dir)
 
 
+def by_short_slash_command_in_an_edited_copy(hand, session):
+    """Neither the name nor the contents say whose skill it is. The plugin.json around it does."""
+    copy = make_plugin(hand.home / ".claude" / "plugins" / "cache" / "1.2.0", body="Edited after installing.")
+    session.slash("gl-recon", copy / "skills" / "gl-recon")
+
+
 def by_the_registered_path(hand, session):
     session.skill("gl-recon", hand.skill_dir)
 
@@ -70,7 +76,8 @@ def by_a_subagent_only(hand, session):
 @pytest.mark.parametrize(
     "use",
     [
-        by_plugin_skill, by_plugin_agent, by_slash_command, by_short_slash_command, by_the_registered_path,
+        by_plugin_skill, by_plugin_agent, by_slash_command, by_short_slash_command,
+        by_short_slash_command_in_an_edited_copy, by_the_registered_path,
         by_a_link_to_it, by_a_copy_in_the_home_folder, by_a_renamed_copy_in_the_project, by_a_copy_of_an_older_version,
         by_starting_as_the_agent, by_a_subagent_only,
     ],

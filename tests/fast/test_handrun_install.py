@@ -1,7 +1,10 @@
 """Adding the hook to a Claude Code settings file and taking it out again."""
 
+import importlib.util
 import json
+import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -11,18 +14,16 @@ from pathlib import Path
 import pytest
 from handrun_kit import (  # noqa: F401 (fixtures)
     EVENTS,
-    HOOK,
     SEALED,
     at_most,
     away_from_real_claude,
+    checkout,
     child_env,
     cli,
     hand,
     tree,
 )  # fmt: skip
 from sample_folder import load, write
-
-import evalcore
 
 OTHERS = {
     "$schema": "https://json.schemastore.org/claude-code-settings.json",
@@ -41,8 +42,18 @@ def text_of(settings, indent=2, end="\n"):
 
 
 @pytest.fixture
-def install():
-    return load("evalcore.handrun.install")
+def hook(tmp_path):
+    return checkout(tmp_path / "checkout") / "evalcore" / "handrun" / "hook.py"
+
+
+@pytest.fixture
+def install(hook):
+    """The module from a copy of the package, as if that were the checkout."""
+    load("evalcore.handrun.install")
+    spec = importlib.util.spec_from_file_location("install_in_checkout", hook.with_name("install.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 @pytest.fixture
@@ -70,17 +81,17 @@ def ours(settings):
 # --- install ---------------------------------------------------------------
 
 
-def test_install_adds_one_hook_for_each_event(install, settings, data):
+def test_install_adds_one_hook_for_each_event(install, hook, settings, data):
     settings.write_text(text_of(OTHERS))
 
     install.install(settings, data)
 
     hooks = ours(settings)
     assert sorted(event for event, _ in hooks) == sorted(EVENTS)
-    for _, hook in hooks:
-        assert (hook["type"], hook["timeout"]) == ("command", 30)
-        assert hook["command"].startswith("/usr/bin/python3 -I ")
-        assert str(HOOK) in hook["command"] and str(data) in hook["command"]
+    for _, added in hooks:
+        assert (added["type"], added["timeout"]) == ("command", 30)
+        words = ["/usr/bin/python3", "-I", str(hook), "--data", str(data), "2>/dev/null", "||", "true"]
+        assert shlex.split(added["command"]) == words
 
 
 @pytest.mark.parametrize("end", ["\n", ""])
@@ -283,19 +294,123 @@ def test_a_full_disk_leaves_the_settings_whole(install, settings, data):
     assert {p.name for p in settings.parent.iterdir()} <= {"settings.json", "settings.json.evalcore-backup"}
 
 
+# --- edits by someone else at the same moment ------------------------------
+
+on_write_beside = None  # (folder, function): called once a file is opened for writing in that folder
+
+
+def watch_writes(event, args):
+    global on_write_beside
+    if event != "open" or not on_write_beside or not isinstance(args[0], str):
+        return
+    folder, act = on_write_beside
+    if os.path.dirname(args[0]) == str(folder) and args[2] & (os.O_WRONLY | os.O_RDWR):
+        on_write_beside = None
+        act()
+
+
+sys.addaudithook(watch_writes)
+
+
+@pytest.fixture
+def edit_during_write(settings):
+    """`start(times, text)`: someone saves this text with another model while the new version is being written."""
+    made = []
+
+    def start(times, text=None):
+        global on_write_beside
+        text = text or text_of(OTHERS)
+
+        def act():
+            if len(made) >= times:
+                return
+            made.append(f"op{len(made):02}")  # as long as before, so the size doesn't show it
+            settings.write_text(text.replace('"opus"', f'"{made[-1]}"'))
+            start(times, text)
+
+        on_write_beside = (settings.parent, act)
+        return made
+
+    yield start
+    globals()["on_write_beside"] = None
+
+
+@pytest.mark.parametrize("before", [text_of(OTHERS), None], ids=["changed", "created"])
+def test_install_starts_over_when_the_file_changed_meanwhile(install, settings, data, edit_during_write, before):
+    if before:
+        settings.write_text(before)
+    edit_during_write(1)
+
+    install.install(settings, data)
+
+    assert json.loads(settings.read_text())["model"] == "op00"
+    assert len(ours(settings)) == 3
+    install.uninstall(settings)
+    assert settings.read_text() == text_of({**OTHERS, "model": "op00"})
+
+
+def test_uninstall_starts_over_when_the_file_changed_meanwhile(install, settings, data, edit_during_write):
+    settings.write_text(text_of(OTHERS))
+    install.install(settings, data)
+    made = edit_during_write(1, settings.read_text())
+
+    install.uninstall(settings)
+
+    assert made == ["op00"]
+    assert settings.read_text() == text_of({**OTHERS, "model": "op00"})
+
+
+def test_install_gives_up_when_the_file_keeps_changing(install, settings, data, edit_during_write):
+    settings.write_text(text_of(OTHERS))
+    made = edit_during_write(1000)
+
+    with pytest.raises(ValueError, match=re.escape(str(settings))):
+        install.install(settings, data)
+
+    assert 2 <= len(made) < 100  # it tried again, but not forever
+    assert settings.read_text() == text_of({**OTHERS, "model": made[-1]})
+    assert {p.name for p in settings.parent.iterdir()} <= {"settings.json", "settings.json.evalcore-backup"}
+
+
 # --- the installed command works -------------------------------------------
 
 
-def fire_installed(hand, settings, data):
+def fire_installed(hand, settings, data, sealed=SEALED):
     """Run the Stop hook as Claude Code does: its command line, in a shell."""
     session = hand.used().save()
     [command] = [hook["command"] for event, hook in ours(settings) if event == "Stop"]
     done = subprocess.run(
-        [*SEALED, "/bin/sh", "-c", command], input=json.dumps(hand.event_of(session)), capture_output=True, text=True,
+        [*sealed, "/bin/sh", "-c", command], input=json.dumps(hand.event_of(session)), capture_output=True, text=True,
         env=child_env(hand.home), cwd=hand.project, timeout=30,
     )  # fmt: skip
     assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
     return (Path(data) / "inbox" / session.id / "raw.jsonl").is_file()
+
+
+def without_hook_file(hand, hook):
+    hook.unlink()
+
+
+def without_repository(hand, hook):
+    shutil.rmtree(hook.parents[2])
+
+
+def without_data_folder(hand, hook):
+    shutil.rmtree(hand.data)
+
+
+def without_python(hand, hook):
+    sandbox, option, profile = SEALED
+    return [sandbox, option, profile + '(deny process-exec* file-read* (literal "/usr/bin/python3"))']
+
+
+@pytest.mark.parametrize("gone", [without_hook_file, without_repository, without_data_folder, without_python])
+def test_what_is_left_of_an_installed_hook_never_disturbs_a_session(hand, install, hook, settings, gone):
+    """Claude Code takes exit code 2 as "don't stop", and that is what Python gives for a missing script."""
+    install.install(settings, hand.data)
+    sealed = gone(hand, hook) or SEALED
+
+    assert not fire_installed(hand, settings, hand.data, sealed)  # which checks the exit code and the silence
 
 
 AWKWARD = "it's \"my\" $HOME `x` \\ data"
@@ -311,13 +426,13 @@ def test_a_data_folder_with_spaces_and_quotes(hand, settings):
     assert fire_installed(hand, settings, data)
 
 
-def test_a_repository_with_spaces_and_quotes(hand, settings):
+def test_a_repository_with_spaces_and_quotes(hand, hook, settings):
     repo = hand.tmp / AWKWARD
-    shutil.copytree(Path(evalcore.__file__).parent, repo / "evalcore", ignore=shutil.ignore_patterns("__pycache__"))
+    checkout(repo)
     env = {"EVALCORE_DATA": str(hand.data)}
 
     assert cli(hand.home, "handrun", "install", "--settings", settings, env=env, path=repo).returncode == 0
-    assert str(HOOK) not in settings.read_text()
+    assert str(hook) not in settings.read_text()
     assert fire_installed(hand, settings, hand.data)
 
     # Then the repository moves away. The hooks it left can still be seen and removed.
@@ -325,6 +440,20 @@ def test_a_repository_with_spaces_and_quotes(hand, settings):
     assert "hook file is missing" in cli(hand.home, "handrun", "status", "--settings", settings, env=env).stdout
     assert cli(hand.home, "handrun", "uninstall", "--settings", settings, env=env).returncode == 0
     assert json.loads(settings.read_text()) == {}
+
+
+def test_a_checkout_that_is_a_worktree_is_refused(hand, settings):
+    """It is removed after the merge, and the hook with it."""
+    settings.write_text(text_of(OTHERS))
+    before = tree(settings.parent)
+    worktree = checkout(hand.tmp / "repo" / ".worktrees" / "handrun" / "src")
+    env = {"EVALCORE_DATA": str(hand.data)}
+
+    done = cli(hand.home, "handrun", "install", "--settings", settings, env=env, path=worktree)
+
+    assert done.returncode != 0
+    assert ".worktrees" in done.stderr and "Traceback" not in done.stderr
+    assert tree(settings.parent) == before
 
 
 # --- the commands ----------------------------------------------------------
@@ -367,7 +496,7 @@ def status(install, settings, data):
     return said
 
 
-def test_status(install, settings, data, tmp_path):
+def test_status(install, hook, settings, data, tmp_path):
     assert status(install, settings, data) == "not installed"
     settings.write_text(text_of(OTHERS))
     assert status(install, settings, data) == "not installed"
@@ -376,7 +505,7 @@ def test_status(install, settings, data, tmp_path):
     assert status(install, settings, data) == "installed"
     assert status(install, settings, tmp_path / "b") == f"installed for another data folder: {data}"
 
-    settings.write_text(settings.read_text().replace(str(HOOK), "/moved/evalcore/handrun/hook.py"))
+    settings.write_text(settings.read_text().replace(str(hook), "/moved/evalcore/handrun/hook.py"))
     assert status(install, settings, data) == (
         "installed, but the hook file is missing: /moved/evalcore/handrun/hook.py"
     )

@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import signal
 import subprocess
 import time
 
@@ -17,6 +18,7 @@ from handrun_kit import (  # noqa: F401 (fixtures)
     away_from_real_claude,
     child_env,
     hand,
+    killed_hook,
     make_plugin,
     rows_of,
     tree,
@@ -37,7 +39,9 @@ def test_a_recorded_session_is_stored_whole(hand):
     entry = hand.inbox / RECORDED_ID
     raw = (RECORDED / "raw.jsonl").read_text()
     raw = raw.replace(RECORDED_PLUGIN, str(hand.folder)).replace(RECORDED_CWD, str(hand.project))
-    assert rows_of(entry / "raw.jsonl") == [json.loads(line) for line in raw.splitlines()]
+    rows = [json.loads(line) for line in raw.splitlines()]
+    assert rows_of(entry / "raw.jsonl") == [row for row in rows if row["type"] != "system"]
+    assert hand.meta(entry)["dropped_rows"] == {"system:stop_hook_summary": 2}
     assert tree(entry / "subagents").keys() == tree(RECORDED / "subagents").keys()
     assert [s.kind for s in trace.parse(entry).steps] == [s.kind for s in trace.parse(RECORDED).steps]
     assert (entry / "after" / "notes" / "answer.md").read_text().startswith("The first workflow step")
@@ -66,7 +70,7 @@ def test_an_event_it_does_not_know_is_ignored(hand):
 
 
 KEPT = [
-    {"type": "system", "subtype": "stop_hook_summary", "hookCount": 1},
+    {"type": "system", "subtype": "task_notification", "tool_use_id": "t1", "status": "completed", "summary": "Done"},
     {"type": "agent-setting", "agentSetting": "gl-reconciler:gl-reconciler"},
     {"type": "cost-state", "totalCostUSD": 0.25},
     {"type": "summary", "summary": "Reconciled November"},
@@ -99,6 +103,14 @@ DROPPED_ROWS = {
     **{f"attachment:{t}": {"type": "attachment", "attachment": {"type": t, "content": PRIVATE}}
        for t in DROPPED_ATTACHMENTS},
     "attachment:unknown": {"type": "attachment", "attachment": PRIVATE},
+    # The owner's other hooks, with their command lines and what they printed.
+    "system:stop_hook_summary": {
+        "type": "system", "subtype": "stop_hook_summary", "hookInfos": [{"command": f"notify --to {PRIVATE}"}],
+    },
+    "system:a_subtype_from_a_later_version": {
+        "type": "system", "subtype": "a_subtype_from_a_later_version", "content": PRIVATE,
+    },
+    "system:unknown": {"type": "system", "content": PRIVATE},
     "unknown": {"content": PRIVATE},
 }  # fmt: skip
 
@@ -216,14 +228,47 @@ def test_a_large_file_is_named_but_not_copied(hand):
 @pytest.mark.parametrize(
     "name",
     [".env", ".env.production", "certs/server.pem", "id_rsa", ".ssh/id_ed25519", "private.key", "credentials.json",
-     ".aws/credentials", "SERVER.PEM"],
+     ".aws/credentials", "SERVER.PEM", ".git-credentials", ".envrc", "prod.env", ".claude.json", ".ssh/config",
+     ".ssh/keys/work/deploy", ".aws/config", ".kube/config", ".gnupg/pubring.kbx", ".claude/settings.json",
+     ".claude/settings.local.json"],
 )  # fmt: skip
 def test_a_file_that_looks_like_credentials_is_named_but_not_copied(hand, name):
-    entry = hand.fire(hand.used().write(name, "hunter2-on-disk").write("keynotes-environment.md"))
+    harmless = {"keynotes-environment.md", ".claude/agents/notes.md", "settings.json"}
+    session = hand.used().write(name, "hunter2-on-disk")
+    for other in harmless:
+        session.write(other)
 
-    assert after(entry) == {"keynotes-environment.md"}
+    entry = hand.fire(session)
+
+    assert after(entry) == harmless
     assert left_out(hand, entry) == {str(hand.project / name): "credentials"}
     assert not [name for name, (_, content) in tree(entry).items() if b"hunter2-on-disk" in (content or b"")]
+
+
+def test_a_link_does_not_hide_that_a_folder_holds_credentials(hand):
+    secret = write(hand.home / ".ssh" / "config", "hunter2-on-disk")
+    (hand.project / "notes").symlink_to(secret.parent)
+
+    entry = hand.fire(hand.used().wrote(hand.project / "notes" / "config"))
+
+    assert after(entry) == set()
+    assert left_out(hand, entry) == {str(hand.project / "notes" / "config"): "credentials"}
+
+
+def test_all_files_together_stay_under_50_mb(hand):
+    session = hand.used()
+    names = {f"{n}.bin" for n in range(11)}
+    for name in sorted(names):
+        with open(hand.project / name, "wb") as file:
+            file.truncate(5_000_000)
+        session.wrote(hand.project / name)
+
+    entry = hand.fire(session)
+
+    kept = after(entry)
+    shutil.rmtree(entry / "after")  # pytest keeps its folders for a while
+    assert len(kept) == 10
+    assert left_out(hand, entry) == {str(hand.project / name): "too_large" for name in names - kept}
 
 
 def test_links_are_not_followed_out_of_the_project(hand):
@@ -307,6 +352,19 @@ def test_events_at_the_same_time_do_not_mix(hand):
         assert rows_of(entry / "subagents" / "agent-a1.jsonl") == session.agents["a1"][1]
         assert (entry / "after" / "report.md").read_text() == f"By {session.id}.\n" * 20_000
         assert hand.meta(entry)["session_id"] == session.id
+
+
+def test_an_older_event_that_finishes_last_does_not_replace_the_entry(hand):
+    """Stop and SessionEnd come close together, and each hook reads the transcript when it starts."""
+    session = hand.used().say("First answer.")
+    older = write(hand.tmp / "as-the-older-hook-read-it.jsonl", session.save().transcript.read_text())
+    entry = hand.fire(session.user("And December?").write("report.md").say("Second answer."), "SessionEnd")
+    newest = tree(hand.inbox)
+
+    hand.run_hook(hand.event(session.id, older))
+
+    assert tree(hand.inbox) == newest and after(entry) == {"report.md"}
+    assert hand.errors() == []
 
 
 @pytest.mark.parametrize(
@@ -452,6 +510,60 @@ def test_a_full_disk_keeps_the_entry_from_before(hand):
     assert len(hand.errors()) == 1
     assert tree(entry) == {name.split("/", 1)[1]: v for name, v in before.items() if "/" in name}
     assert [p.name for p in hand.inbox.iterdir()] == [entry.name]  # and no half-written one
+
+
+def stopped_while_copying(hand, session):
+    """Start the hook and send SIGTERM, as after the 30 s timeout, once its temporary folder is there."""
+    stdin = write(hand.tmp / "event.json", json.dumps(hand.event_of(session)))
+    with open(stdin) as opened:
+        process = subprocess.Popen(
+            hand.command(), stdin=opened, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=child_env(hand.home)
+        )
+    try:
+        while process.poll() is None:
+            if any(hand.inbox.glob(".tmp-*")):
+                process.send_signal(signal.SIGTERM)
+                assert process.communicate(timeout=30)[0] == b""
+                return True
+        return False
+    finally:
+        process.kill()
+        process.communicate()
+
+
+def test_a_hook_that_is_stopped_leaves_nothing_behind(hand):
+    session = hand.used()
+    entry = hand.fire(session)
+    before = tree(entry)
+    for n in range(3000):  # enough to be stopped in the middle
+        write(hand.project / f"{n}.md", "private")
+        session.wrote(hand.project / f"{n}.md")
+    session.save()
+
+    assert any(stopped_while_copying(hand, session) for _ in range(5)), "it was always done before the signal"
+
+    assert [p.name for p in hand.inbox.iterdir()] == [session.id]
+    assert tree(entry) == before
+
+
+@pytest.mark.parametrize("newer_entry", [False, True])
+def test_the_next_event_cleans_up_after_a_hook_that_was_killed(hand, newer_entry):
+    """The power went between moving the old entry away and putting the new one in its place."""
+    session = hand.used(id="other").say("First answer.")
+    entry = hand.fire(session)
+    old = entry.rename(hand.tmp / "old")
+    if newer_entry:
+        hand.fire(session.user("Go on.").say("Second answer."))
+    expected = tree(entry if newer_entry else old)
+    killed = killed_hook(hand.inbox, old, minutes=11)
+    running = killed_hook(hand.inbox, None, minutes=1, name=".tmp-running")
+
+    hand.fire(hand.used(id="mine"))
+
+    assert not killed.exists() and running.exists()
+    assert sorted(p.name for p in hand.inbox.iterdir()) == [".tmp-running", "mine", "other"]
+    assert tree(entry) == expected
+    assert hand.errors() == []
 
 
 def test_a_damaged_line_is_dropped_and_the_rest_stored(hand):

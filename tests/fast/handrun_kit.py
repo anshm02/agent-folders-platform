@@ -13,6 +13,7 @@ import resource
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -92,10 +93,18 @@ def at_most(file_bytes):
     return lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (file_bytes, file_bytes))
 
 
+def checkout(folder):
+    """A copy of the package. The tests may run in a folder under .worktrees/, where install refuses to work."""
+    if not folder.exists():
+        source = Path(evalcore.__file__).parent
+        shutil.copytree(source, folder / "evalcore", ignore=shutil.ignore_patterns("__pycache__"))
+    return folder
+
+
 def cli(home, *args, env=None, cwd=None, path=None):
-    """`evalcore <args>` as the installed command runs it. `path` is a folder with another copy of the package."""
+    """`evalcore <args>` as the installed command runs it, from the copy of the package in `path`."""
     load("evalcore.cli")
-    extra = {**(env or {}), **({"PYTHONPATH": str(path)} if path else {})}
+    extra = {**(env or {}), "PYTHONPATH": str(path or checkout(Path(home).parent / "checkout"))}
     code = "import sys; from evalcore.cli import main; sys.exit(main())"
     command = [*SEALED, sys.executable, "-c", code, *map(str, args)]
     return subprocess.run(
@@ -117,6 +126,18 @@ def tree(root, ignore=()):
         else:
             found[rel] = ("other", None)
     return found
+
+
+def killed_hook(inbox, moved_away, minutes, name=".tmp-killed"):
+    """What a killed hook leaves: a half-written new entry and, if it got that far, the old one in `old-0`."""
+    work = inbox / name
+    write(work / "new" / "raw.jsonl", '{"type": "user", "mess')
+    if moved_away:
+        moved_away.rename(work / "old-0")
+    then = time.time() - minutes * 60
+    for path in [*work.rglob("*"), work]:
+        os.utime(path, (then, then))
+    return work
 
 
 def rows_of(path):
