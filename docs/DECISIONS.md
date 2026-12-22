@@ -58,3 +58,5 @@
 | 54 | Missing subledger feed: the fake server answers for equities with one row that says the feed wasn't received and has no amounts | A fake tool's error can't depend on what was asked, and an error for everything would hide the bond breaks. |
 | 55 | A fake tool that would change something answers only "recorded" | At first it added "Test environment: nothing was changed". In trial runs both models then wrote about a test system instead of answering as they would at work. |
 | 56 | A run whose log is lost or damaged can't be graded; it keeps the result it had | Grading an empty log would show a failed test that never happened. |
+| 57 | Checks drafted from a hand run don't show the run's own answer as the expected result | The grader reads the expected result. A run compared with its own answer would always agree with itself. |
+| 58 | Real answers of your connectors are never copied into a test drafted from a hand run; a note names the tool | Test data must be made up, and real records don't belong in a test. |
