@@ -2,8 +2,9 @@
 
 The runs and grades are put in the database; nothing is run or graded. What these tests fix beyond SLICES.md:
 
-- `test_result` returns {result, passed, counted, reason, batch_id, case_version, outdated, cost_usd, duration_ms,
-  tries}. `outdated`: the tries ran an older version of the test than its current one.
+- `test_result` returns {result, passed, counted, not_counted, reason, batch_id, case_version, outdated, cost_usd,
+  duration_ms, tries}. `not_counted` is how many tries ended without a verdict: an infrastructure error, cancelled,
+  not graded. `outdated`: the tries ran an older version of the test than its current one.
   `counted` is how many tries passed or failed. `reason` says why a test is `not_run`.
 - A try is {run_id, try_no, result, reason, status, error, cost_usd, duration_ms, final_text, grades, summary,
   summary_error}, and its result is passed, failed, not_graded or not_run.
@@ -13,8 +14,9 @@ The runs and grades are put in the database; nothing is run or graded. What thes
   `graded_as` what the rule or the AI grader said. Both are None when the criterion has no grade.
 - `batch_summary(store, version_id)` is a list with one entry per model: {model, passed, failed, flaky, not_run,
   total, cost_usd, duration_ms, tests}. `total` leaves out what didn't run. A test is {case_id, slug, title, result,
-  passed, counted, reason}.
-- A test in `compare` is {case_id, slug, title, base, new, reason}; `base` and `new` are {result, passed, counted}.
+  passed, counted, not_counted, reason}.
+- A test in `compare` is {case_id, slug, title, base, new, reason}; `base` and `new` are {result, passed, counted,
+  not_counted}.
 - `grader_stats` is {checked, agreed, by_version: [{version, checked, agreed}]}.
 - An entry of `to_check` and `corrections` is {grade_id, run_id, kind, title, model, criterion_id, text, reason,
   evidence, grader_version} plus `verdict`, or `ai_verdict`, `human_verdict` and `why`.
@@ -134,6 +136,36 @@ def test_a_cancelled_test_has_not_run(lab, result_of):
     assert "cancel" in found["reason"].lower()
 
 
+@pytest.mark.parametrize(
+    "tries, not_counted",
+    [
+        ([passed(), infra(), infra()], 2),
+        ([passed(), failed(), not_graded()], 1),
+        ([failed(), infra(), not_graded()], 2),
+        ([passed(), failed(), passed()], 0),
+        ([tried("error", error="Timeout"), infra(), infra()], 2),
+    ],
+)
+def test_it_is_said_how_many_tries_have_no_verdict(lab, results, result_of, tries, not_counted):
+    """Otherwise "Passed 1 of 1" would hide that two tries could not be run."""
+    case, cancelled, never = lab.case("november"), lab.case("cancelled"), lab.case("never")
+    old, new = lab.new_version()
+    lab.batch({case: [passed()] * 3}, version=old)
+    lab.batch({case: tries}, version=new)
+    runqueue.cancel(lab.store, jobs.start_batch(lab.store, "gl-reconciler", new, [cancelled], [MODEL], 3, "all"))
+
+    found = [result_of(one)["not_counted"] for one in (case, cancelled, never)]
+    assert found == [not_counted, 3, 0]
+    [summary] = results.batch_summary(lab.store, new)
+    assert {test["slug"]: test["not_counted"] for test in summary["tests"]} == {
+        "november": not_counted, "cancelled": 3, "never": 0,
+    }  # fmt: skip
+    compared = results.compare(lab.store, old, new, MODEL)
+    sides = {test["slug"]: (test["base"]["not_counted"], test["new"]["not_counted"])
+             for tests in compared.values() for test in tests}  # fmt: skip
+    assert sides == {"november": (0, not_counted), "cancelled": (0, 3), "never": (0, 0)}
+
+
 def test_a_test_that_was_never_started_has_not_run(lab, result_of):
     found = result_of(lab.case("november"))
 
@@ -194,7 +226,7 @@ def test_only_the_last_attempt_of_a_try_counts(lab, result_of):
 
     found = result_of(case)
 
-    assert counts(found) == ("flaky", 1, 2)
+    assert (counts(found), found["not_counted"]) == (("flaky", 1, 2), 0)
     assert [(one["try_no"], one["result"]) for one in found["tries"]] == [(1, "failed"), (2, "passed")]
     assert found["tries"][0]["run_id"] == again
 
@@ -361,6 +393,17 @@ def test_failed_only_is_every_test_that_did_not_pass_all_its_tries(lab, review):
     assert sorted(jobs.failed_cases(lab.store, lab.version, MODEL)) == sorted(wanted)
 
 
+@pytest.mark.parametrize("status", ["done", "error"])
+def test_failed_only_waits_until_every_try_is_graded(lab, status):
+    """Otherwise a second batch would start while the first one still gets its grades."""
+    case = lab.case("november")
+    batch = lab.batch({case: [failed(), tried(status, graded_at=None)]})
+    assert jobs.failed_cases(lab.store, lab.version, MODEL) == []
+
+    lab.store.execute("UPDATE runs SET graded_at = '2026-12-22T00:00:00Z' WHERE batch_id = ?", (batch,))
+    assert jobs.failed_cases(lab.store, lab.version, MODEL) == [case]
+
+
 def test_a_failed_test_stays_in_failed_only_until_it_passes_itself(lab):
     one, two = lab.case("one"), lab.case("two")
     lab.batch({one: [failed()], two: [failed()]})
@@ -432,6 +475,16 @@ def test_an_unknown_cost_is_not_zero(lab, results):
 
     assert summary["cost_usd"] == pytest.approx(0.30)
     assert results.test_result(lab.store, lab.version, unknown, MODEL)["cost_usd"] is None
+
+
+def test_a_known_cost_of_zero_counts(lab, results):
+    free, paid = lab.case("free"), lab.case("paid")
+    lab.batch({free: [passed(cost_usd=0.0)], paid: [passed(cost_usd=0.50)]})
+
+    [summary] = results.batch_summary(lab.store, lab.version)
+
+    assert summary["cost_usd"] == pytest.approx(0.25)
+    assert results.test_result(lab.store, lab.version, free, MODEL)["cost_usd"] == 0
 
 
 def test_each_model_has_its_own_summary(lab, results):
@@ -513,8 +566,8 @@ def test_compare_sorts_every_test_by_what_changed(lab, results):
     }
     [test] = [test for test in found["broke"] if test["slug"] == "broke-to-flaky"]
     assert (test["case_id"], test["title"]) == (ids["broke-to-flaky"], "Reconcile November")
-    assert test["base"] == {"result": "passed", "passed": 3, "counted": 3}
-    assert test["new"] == {"result": "flaky", "passed": 2, "counted": 3}
+    assert test["base"] == {"result": "passed", "passed": 3, "counted": 3, "not_counted": 0}
+    assert test["new"] == {"result": "flaky", "passed": 2, "counted": 3, "not_counted": 0}
 
 
 def test_a_test_that_was_changed_in_between_is_not_compared(lab, results):
@@ -574,7 +627,7 @@ def test_a_test_without_a_result_on_one_side_is_not_compared(lab, results, missi
 
     [test] = found["not_comparable"]
     assert test["slug"] == "november" and test["reason"].strip() and reason in test["reason"]
-    assert test[missing] == {"result": "not_run", "passed": 0, "counted": 0}
+    assert counts(test[missing]) == ("not_run", 0, 0)
     assert [test["slug"] for test in found["still_passes"]] == ["other"]
     assert found["broke"] == found["fixed"] == []
 
@@ -606,6 +659,14 @@ def test_the_statistics_compare_people_with_the_ai_grader(lab, results, review):
         "agreed": 4,
         "by_version": [{"version": "v1", "checked": 3, "agreed": 2}, {"version": "v2", "checked": 2, "agreed": 2}],
     }
+
+
+def test_the_versions_are_in_the_order_they_were_made(lab, results, review):
+    for version in ("v10", "v2", "v1"):
+        [grade] = ai_grades(lab, "passed", version=version)
+        review(grade, True)
+
+    assert [entry["version"] for entry in results.grader_stats(lab.store)["by_version"]] == ["v1", "v2", "v10"]
 
 
 def test_a_second_review_is_counted_once(lab, results, review):
@@ -676,16 +737,20 @@ def test_grades_without_a_verified_quote_are_checked_first(lab, results):
 def test_grades_to_check_keep_their_order_until_they_are_answered(lab, results, review):
     """So a grade doesn't jump away while somebody works through the list."""
     ai_grades(lab, *["passed"] * 6, *["failed"] * 3)
-    before = ids(results.to_check(lab.store, 9))
+    entries = results.to_check(lab.store, 9)
+    before = ids(entries)
     assert len(set(before)) == 9
     assert ids(results.to_check(lab.store, 9)) == before
     assert ids(results.to_check(lab.store, 4)) == before[:4]
 
-    review(before[1], False)
-    review(before[0], True)
+    # Two passes: if checked grades were dropped before mixing, the other passes would now move up.
+    answered = [entry["grade_id"] for entry in entries if entry["verdict"] == "passed"][:2]
+    for grade in answered:
+        review(grade, True)
 
-    assert ids(results.to_check(lab.store, 9)) == before[2:]
-    assert ids(results.to_check(lab.store, 4)) == before[2:6]
+    left = [grade for grade in before if grade not in answered]
+    assert ids(results.to_check(lab.store, 9)) == left
+    assert ids(results.to_check(lab.store, 4)) == left[:4]
 
 
 def test_corrections_show_where_a_person_disagreed_with_the_ai_grader(lab, results, review):

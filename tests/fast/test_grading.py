@@ -14,6 +14,9 @@ beyond SLICES.md:
 - Of several reviews of the same run and criterion, the one given last counts, whichever grade it was about.
 - Each grade of the AI grader also keeps `findings`, `left_out` (a JSON list), `fingerprint`, `grader_model`,
   `cost_usd` and `duration_ms`, in columns of these names. `failure_summaries.error` says why there is no summary.
+- A review holds only for the wording that the person saw.
+- A run without a whole log can't be graded: what is missing would look like the agent's failure. Only an agent that
+  failed or timed out may leave a log that stops early.
 - `check_run` grades a hand run with a test's criteria. The test and its version are noted on the run.
 """
 
@@ -40,12 +43,13 @@ from grading_kit import (
     USED,
     WROTE_REPORT,
     asked_for,
+    error_while_grading,
     says,
 )
 from run_dirs import make_run, skill
 from sample_folder import MODEL, load
 
-from evalcore import grader, jobs
+from evalcore import cases, grader, jobs
 from evalcore.runner import ClaudeCodeRunner
 
 THREE = (USED, CAUSE, POLITE)
@@ -170,6 +174,100 @@ def test_a_run_is_graded_by_the_version_of_the_test_that_it_ran(grading, lab, ai
 
     assert lab.grades(run) == {"used": "passed", "cause": "passed"}
     assert "Something new." not in ai.calls[0]["prompt"]
+
+
+def test_half_an_emoji_from_the_grader_does_not_stop_the_storing(grading, lab, ai, only_try):
+    """Models write one now and then. It isn't valid text, so the database refuses it."""
+    half = "\ud83d"
+    run = lab.finished_run()
+    ai.answers(
+        says(
+            "cause",
+            "failed",
+            reason=f"No cause {half}",
+            quote=f"Two fees {half}",
+        ),
+        {**ASKED_FOR_SUMMARY, "structured": {**SUMMARY, "result": f"Nobody can tell {half}"}},
+    )
+
+    grading.grade_run(lab.store, run)
+
+    found = only_try(run)
+    assert found["result"] == "failed"
+    [cause] = [grade for grade in found["grades"] if grade["criterion_id"] == "cause"]
+    assert cause["reason"].startswith("No cause") and cause["evidence"][0]["quote"].startswith("Two fees")
+    assert found["summary"]["result"].startswith("Nobody can tell")
+
+
+# --- a log that is lost or damaged --------------------------------------------------------
+
+LOST = ["no folder", "no log", "an empty log", "garbage"]
+NO_LOG = "The log of this run is missing or damaged"
+
+
+def damage(lab, run_id, how):
+    folder = lab.store.path("runs", run_id)
+    log = folder / "raw.jsonl"
+    if how == "no folder":
+        shutil.rmtree(folder)
+    elif how == "no log":
+        log.unlink()
+    elif how == "an empty log":
+        log.write_text("")
+    elif how == "garbage":
+        log.write_bytes(b"\x00\xff not a log\n" * 20)
+    else:
+        log.write_text("".join(log.read_text().splitlines(keepends=True)[:2]))
+
+
+@pytest.mark.parametrize("how", [*LOST, "cut off"])
+def test_a_run_without_its_log_is_never_a_failed_test(grading, lab, ai, only_try, how):
+    graded, ungraded = lab.finished_run(slug="graded"), lab.finished_run(slug="ungraded")
+    ai.answers(says("cause", "passed"))
+    grading.grade_run(lab.store, graded)
+    before = lab.store.all("SELECT * FROM grades")
+    ai.answers(says("cause", "failed"), EXPLAINS)
+    for run in (graded, ungraded):
+        damage(lab, run, how)
+        with pytest.raises(ValueError, match=NO_LOG):
+            grading.grade_run(lab.store, run)
+
+    report = grading.regrade(lab.store, [graded, ungraded], None)
+
+    assert report["graded"] == []
+    assert [problem["run_id"] for problem in report["problems"]] == [graded, ungraded]
+    assert all(NO_LOG in problem["reason"] for problem in report["problems"])
+    assert lab.store.all("SELECT * FROM grades") == before
+    assert (only_try(graded)["result"], only_try(ungraded)["result"]) == ("passed", "not_graded")
+    assert ai.calls == [], "there is nothing to show the grader"
+
+
+@pytest.mark.parametrize("how", LOST)
+def test_a_failed_agent_without_its_log_is_not_graded(grading, lab, ai, how):
+    run = lab.finished_run((USED, WROTE_REPORT), status="error", error="Timeout: the agent did not finish")
+    ai.answers(EXPLAINS)
+    damage(lab, run, how)
+
+    with pytest.raises(ValueError, match=NO_LOG):
+        grading.grade_run(lab.store, run)
+    assert lab.store.all("SELECT * FROM grades") == []
+    assert ai.calls == []
+
+
+def test_an_agent_that_timed_out_is_graded_on_a_log_that_stops_early(grading, lab, ai, only_try):
+    """The time ran out in the middle of a line. All grades pass, and still somebody has to say what went wrong."""
+    run = lab.finished_run((USED, WROTE_REPORT), status="error", error="Timeout: the agent did not finish")
+    log = lab.store.path("runs", run) / "raw.jsonl"
+    *lines, answer, _ = log.read_text().splitlines(keepends=True)
+    log.write_text("".join(lines) + answer[: len(answer) // 2])
+    ai.answers(EXPLAINS)
+
+    grading.grade_run(lab.store, run)
+
+    assert lab.grades(run) == {"used": "passed", "report": "passed"}
+    found = only_try(run)
+    assert (found["result"], found["summary"]) == ("failed", SUMMARY)
+    assert "Timeout" in ai.calls[0]["prompt"]
 
 
 # --- grading again ------------------------------------------------------------------------
@@ -490,6 +588,19 @@ def test_the_grade_of_a_rule_can_be_reviewed_too(grading, lab, ai, only_try):
     assert only_try(run)["result"] == "passed"
 
 
+def test_a_summary_that_explains_only_what_the_person_took_back_is_hidden(grading, lab, ai, only_try):
+    run = lab.finished_run(THREE)
+    ai.answers(says("cause", "failed"), says("polite", "passed"), EXPLAINS)
+    grading.grade_run(lab.store, run)
+    assert only_try(run)["summary"] == SUMMARY
+
+    grading.review(lab.store, lab.grade_id(run, "cause"), right=False, why="It is in the last line.")
+    grading.review(lab.store, lab.grade_id(run, "polite"), right=False, why="It is rude.")
+
+    found = only_try(run)
+    assert (found["result"], found["summary"], found["summary_error"]) == ("failed", None, None)
+
+
 def test_a_grade_that_does_not_exist_cannot_be_reviewed(grading, lab):
     with pytest.raises(ValueError):
         grading.review(lab.store, 12345, right=True, why="")
@@ -591,6 +702,91 @@ def test_what_does_not_belong_together_is_not_checked(grading, lab, ai, tmp_path
         grading.check_run(lab.store, run, case)
     assert lab.store.all("SELECT * FROM grades") == []
     assert ai.calls == []
+
+
+@pytest.mark.parametrize("how", [*LOST, "cut off"])
+def test_a_hand_run_without_its_log_is_not_checked(grading, lab, ai, results, how):
+    run, first, second = lab.finished_hand_run(OWN_PROMPT), lab.case("first"), lab.case("second", (USED, POLITE))
+    ai.answers(says("cause", "passed"))
+    grading.check_run(lab.store, run, first)
+    before = lab.store.all("SELECT * FROM grades")
+    damage(lab, run, how)
+    ai.answers(says("polite", "failed"), EXPLAINS)
+
+    with pytest.raises(ValueError, match=NO_LOG):
+        grading.check_run(lab.store, run, second)
+
+    assert lab.store.all("SELECT * FROM grades") == before
+    assert checked_with(lab, run) == (first, 1)
+    assert results.run_result(lab.store, run)["result"] == "passed"
+    assert ai.calls == []
+
+
+def test_a_slow_check_does_not_replace_one_that_was_started_later(grading, lab, ai):
+    run, slow, quick = lab.finished_hand_run(OWN_PROMPT), lab.case("slow"), lab.case("quick", (USED, POLITE))
+    ai.answers(says("cause", "failed", sleep_s=1.5), says("polite", "passed"), EXPLAINS)
+
+    error = error_while_grading(
+        ai,
+        lambda: grading.check_run(lab.store, run, slow),
+        lambda: grading.check_run(lab.store, run, quick),
+    )
+
+    assert isinstance(error, ValueError), error
+    assert lab.grades(run) == {"used": "passed", "polite": "passed"}
+    assert lab.grades(run, current=0) == {}
+    assert checked_with(lab, run) == (quick, 1)
+    assert summary_of(lab, run) is None
+
+
+def test_a_test_that_is_deleted_during_the_check_leaves_nothing(grading, lab, ai):
+    run, case = lab.finished_hand_run(OWN_PROMPT), lab.case("november")
+    ai.answers(says("cause", "failed", sleep_s=0.7), EXPLAINS)
+
+    error = error_while_grading(
+        ai, lambda: grading.check_run(lab.store, run, case), lambda: cases.delete(lab.store, case)
+    )
+
+    assert isinstance(error, ValueError), f"{type(error).__name__}: {error}"
+    assert "test" in str(error) and "FOREIGN KEY" not in str(error)
+    assert lab.store.all("SELECT * FROM grades") == []
+    assert summary_of(lab, run) is None
+    assert checked_with(lab, run) == (None, None)
+
+
+def test_a_review_holds_only_for_the_wording_that_the_person_saw(grading, lab, ai, results):
+    """Two tests can have a criterion with the same id that asks for something else."""
+    run, first = lab.finished_hand_run(OWN_PROMPT), lab.case("first")
+    second = lab.case("second", (USED, {**CAUSE, "text": "Names the bank"}))
+    ai.answers(says("cause", "passed"))
+
+    def cause():
+        [grade] = [one for one in results.run_result(lab.store, run)["grades"] if one["criterion_id"] == "cause"]
+        return grade["graded_as"], grade["verdict"], (grade["review"] or {}).get("why")
+
+    grading.check_run(lab.store, run, first)
+    grading.review(lab.store, lab.grade_id(run), right=False, why="It names no fee.")
+    assert cause() == ("passed", "failed", "It names no fee.")
+
+    grading.check_run(lab.store, run, second)
+    assert cause() == ("passed", "passed", None)
+    assert lab.grade_id(run) in [entry["grade_id"] for entry in results.to_check(lab.store, 10)]
+
+    grading.check_run(lab.store, run, first)
+    assert cause() == ("passed", "failed", "It names no fee.")
+
+
+def test_a_replaced_grade_of_a_hand_run_cannot_be_reviewed(grading, lab, ai):
+    """It may come from another test, so nobody could say what the person's answer is about."""
+    run, first, second = lab.finished_hand_run(OWN_PROMPT), lab.case("first"), lab.case("second", (USED, POLITE))
+    ai.answers(says("cause", "passed"), says("polite", "passed"))
+    grading.check_run(lab.store, run, first)
+    old = lab.grade_id(run)
+    grading.check_run(lab.store, run, second)
+
+    with pytest.raises(ValueError):
+        grading.review(lab.store, old, right=False, why="It names no fee.")
+    assert lab.store.all("SELECT * FROM reviews") == []
 
 
 # --- with the worker, a fake agent and the real grade_run ---------------------------------

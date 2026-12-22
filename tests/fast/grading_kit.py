@@ -4,6 +4,7 @@
 """
 
 import json
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,7 +12,7 @@ import pytest
 from fake_programs import fake_claude
 from handrun_kit import Session
 from run_dirs import answering, call, make_run, skill, write_rows
-from sample_folder import MODEL, case_doc, json_lines
+from sample_folder import MODEL, case_doc, json_lines, wait_for
 
 from evalcore import cases, folders, jobs
 from evalcore.runqueue import new_run_id
@@ -263,6 +264,29 @@ class Lab:
     def grade_id(self, run_id, criterion_id="cause"):
         [found] = [row["id"] for row in self.rows(run_id) if row["criterion_id"] == criterion_id]
         return found
+
+
+def error_while_grading(ai, grade, meanwhile):
+    """Calls `grade` in a thread and `meanwhile` as soon as the AI grader is asked. Returns what `grade` raised.
+
+    The grader's answer needs a `sleep_s` that is long enough for `meanwhile`.
+    """
+    raised = []
+
+    def work():
+        try:
+            grade()
+        except Exception as error:
+            raised.append(error)
+
+    thread = threading.Thread(target=work)
+    thread.start()
+    try:
+        wait_for(lambda: ai.calls, "the grader is asked")
+        meanwhile()
+    finally:
+        thread.join()
+    return raised[0] if raised else None
 
 
 @pytest.fixture
