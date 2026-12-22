@@ -9,7 +9,7 @@
 | runner-jobs | merged after two review rounds; last five fixes checked by the lead; 1420 tests pass |
 | handrun | merged after two review rounds; last fixes checked by the lead, with a real simulated hand run |
 | samples | gl-reconciler and kyc-screener built; the lead tries each folder's tests with real runs as they arrive |
-| grading-results | review round 1: one real bug and small points; tests committed (cd4a25d), fixes being written |
+| grading-results | review findings fixed (00e372d), 2241 tests pass; short second review running |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
 | grader | merged after two review rounds; the last nine points fixed and checked by the lead. Tuning waits for the answer key |
