@@ -16,7 +16,6 @@ from evalcore.drafting.answers import (
     without_broken_characters,
 )
 from evalcore.drafting.folder import Folder, read_folder, show_files, show_stages, show_tools
-from evalcore.drafting.new_tests import free_name, is_skill_rule, save, slug_of
 from evalcore.grader.render import render_run
 from evalcore.store import Store
 from evalcore.trace import Step
@@ -49,7 +48,7 @@ def case_from_run(store: Store, run_id: str, with_checks: bool = False, model: s
         if run["kind"] == "hand":
             hide_real_answers(material)
         add_checks(folder, doc, material, model or MODEL, "other_data" if run["kind"] == "hand" else "same_data")
-    return save(store, folder, without_broken_characters(doc), source=FROM_RUN, source_ref=run_id)
+    return cases.add(store, folder.id, without_broken_characters(doc), source=FROM_RUN, source_ref=run_id)
 
 
 def checks_for_run(store: Store, run_id: str, model: str | None = None) -> dict:
@@ -67,8 +66,8 @@ def checks_for_run(store: Store, run_id: str, model: str | None = None) -> dict:
     doc["expected"] = ONLY_CHECKS
     add_checks(folder, doc, material, model or MODEL, "session")
     with store.transaction():  # somebody else may have asked for them meanwhile
-        return made_before(store, source_ref) or save(
-            store, folder, without_broken_characters(doc), source=cases.RUN_CHECKS, source_ref=source_ref
+        return made_before(store, source_ref) or cases.add(
+            store, folder.id, without_broken_characters(doc), source=cases.RUN_CHECKS, source_ref=source_ref
         )
 
 
@@ -110,7 +109,7 @@ def start_of_session(run: dict, folder: Folder, material: RunBundle) -> tuple[di
     tools, incomplete = logged_tables(material.tool_calls, folder.catalogue)
     names = folder.names_used([name for name, _ in skill_uses(material)])
     doc = {
-        "id": slug_of(title),
+        "id": cases.slug_of(title),
         "title": title,
         **start_of(typed[0], folder),
         **({"tools": tools} if tools else {}),
@@ -203,7 +202,7 @@ def add_checks(folder: Folder, doc: dict, material: RunBundle, model: str, use: 
         raise DraftingError("\n".join(["None of the drafted checks can be used.", *left_out]))
     taken = [criterion["id"] for criterion in doc["criteria"]]
     for criterion in good:
-        criterion["id"] = free_name(criterion["id"], taken)
+        criterion["id"] = cases.free_name(criterion["id"], taken)
         taken.append(criterion["id"])
     doc["criteria"] = [*doc["criteria"], *good]
     if left_out:
@@ -212,7 +211,7 @@ def add_checks(folder: Folder, doc: dict, material: RunBundle, model: str, use: 
 
 def without_skill_rules(criteria: list) -> list:
     """Every draft has one already."""
-    return [criterion for criterion in criteria if not is_skill_rule(criterion)]
+    return [criterion for criterion in criteria if not cases.is_skill_rule(criterion)]
 
 
 def session_problems(criterion) -> list[str]:

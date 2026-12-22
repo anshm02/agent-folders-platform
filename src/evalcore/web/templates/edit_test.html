@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+{% import "forms.html" as forms %}
+{% set heading = "Edit test" if case else "Write a test" %}
+{% set is_draft = not case or case.status == "draft" %}
+{% block title %}{{ heading }} · {{ folder.name }}{% endblock %}
+{% block content %}
+<p class="way"><a href="/">Folders</a> / <a href="{{ to.folder(folder.id) }}">{{ folder.name }}</a> / <a href="{{ to.drafts(folder.id) if is_draft else to.tests(folder.id) }}">{{ "Drafts" if is_draft else "Tests" }}</a></p>
+<form class="form test-form" method="post" action="{{ to.edit_test(folder.id, case.slug) if case else to.folder(folder.id, 'write-test') }}" data-test="test-form">
+{{ forms.key() }}
+{% if case %}
+<input type="hidden" name="opened" value="{{ opened }}">
+<input type="hidden" name="version" value="{{ version }}">
+{% endif %}
+<div class="bar">
+<h1>{{ heading }}</h1>
+<div class="actions">
+<a href="{{ (to.drafts(folder.id) if is_draft else to.test(folder.id, case.slug)) if case else to.folder(folder.id, 'add-tests') }}">Cancel</a>
+<button class="main">Save{% if newer %} mine instead{% elif not case %} as a draft{% endif %}</button>
+</div>
+</div>
+{% if problems %}
+<p class="note bad">Nothing was saved yet. What is wrong is marked below.</p>
+{{ forms.problem(problems, "") }}
+{% endif %}
+{% if newer %}
+<section class="sheet" data-test="newer">
+<h2>This test was changed since you opened it</h2>
+<p>Nothing was saved yet. This is the newer version. Your own is below. If you save again, yours replaces it; the other one stays in the history.</p>
+<dl class="listed">
+<div><dt>Title</dt><dd>{{ newer.title }}</dd></div>
+<div><dt>Request</dt><dd class="lines">{{ newer.prompt }}</dd></div>
+<div><dt>Expected result</dt><dd class="lines">{{ newer.expected }}</dd></div>
+<div><dt>Checks</dt><dd><ul>{% for one in newer.criteria %}<li>{{ one.text }}</li>{% endfor %}</ul></dd></div>
+</dl>
+</section>
+{% endif %}
+{% if not_ready %}<p class="note">You can't approve this draft yet. {{ not_ready }}</p>{% endif %}
+
+<section>
+<h2>Request</h2>
+{{ forms.line("Title", "title", form.title, problems, "Shown in the list of tests.") }}
+{{ forms.text("What the agent is asked", "prompt", form.prompt, problems, "In the words that a person would use.", 6) }}
+{% if case and case.doc.start is defined and case.doc.start and case.doc.start.how == "named" %}
+<p class="help">It starts by naming the skill {{ case.doc.start.name }}.</p>
+{% endif %}
+</section>
+
+<section>
+<h2>Files</h2>
+<p class="help">What the agent finds in its folder. Only text can be typed in here.</p>
+{% for row in form.files %}
+{% set name = "file-" ~ row.number %}
+<fieldset class="row">
+<legend>File {{ loop.index }}</legend>
+<input type="hidden" name="{{ name }}-was" value="{{ row.was }}">
+{{ forms.line("Path in the agent's folder", name ~ "-path", row.path, problems, "Such as inputs/statement.csv") }}
+{% if row.text is not none %}
+{{ forms.text("Text", name ~ "-text", row.text, problems, "", 8, true) }}
+{% elif row.source %}
+<p class="help">A copy of {{ row.source.removeprefix("folder:") }} in this folder.</p>
+{% else %}
+<p class="help">This file can't be edited here. It stays as it is.</p>
+{% endif %}
+<label class="tick remove"><input type="checkbox" name="{{ name }}-remove" value="yes"{% if row.is_removed %} checked{% endif %}> Remove this file when I save</label>
+</fieldset>
+{% endfor %}
+<button name="add" value="file" data-test="add-file">Add a file</button>
+{% if case and case.doc.workspace is defined and case.doc.workspace %}
+<p class="help">It also works in a copy of the workspace {{ case.doc.workspace }}, which can't be changed here.</p>
+{% endif %}
+</section>
+
+<section>
+<h2>Fake tool data</h2>
+{% if folder.config.tools is defined and folder.config.tools %}
+{{ forms.text("What the fake tools find", "tools", form.tools, problems, "For each system its tables and their rows. Nothing real is reached.", 12, true) }}
+<details>
+<summary>Which systems and tables there are</summary>
+<ul>
+{% for server, tools in folder.config.tools.items() %}
+<li>{{ server }}: {% for name, tool in tools.items() %}{{ name }}{% if tool.answer is defined and tool.answer.table is defined %} reads the table {{ tool.answer.table }}{% elif tool.writes is defined and tool.writes %} is only noted down{% endif %}{{ ", " if not loop.last }}{% endfor %}</li>
+{% endfor %}
+</ul>
+</details>
+{% else %}
+{{ forms.text("What the fake tools find", "tools", form.tools, problems, "This folder has no fake tools, so leave this empty.", 2, true) }}
+{% endif %}
+</section>
+
+<section>
+<h2>Expected result</h2>
+{{ forms.text("What a good result looks like", "expected", form.expected, problems, "The AI grader reads this too.", 6) }}
+</section>
+
+<section{{ forms.described(problems, "criteria") }}>
+<h2>Checks</h2>
+<p class="help">The test passes only if every check passes. Use a rule for what can be checked exactly.</p>
+{{ forms.problem(problems, "criteria") }}
+{% for row in form.checks %}
+{% set name = "criterion-" ~ row.number %}
+<fieldset class="row check">
+<legend>Check {{ loop.index }}</legend>
+<input type="hidden" name="{{ name }}-was" value="{{ row.was }}">
+{{ forms.line("What is checked", name ~ "-text", row.text, problems) }}
+<div class="beside">
+<div class="field" role="group" aria-label="Who decides"{{ forms.described(problems, name ~ "-kind") }}>
+<span class="label">Who decides</span>
+{% for value, words in [("rule", "A rule"), ("ai", "The AI grader")] %}
+<label class="tick"><input type="radio" name="{{ name }}-kind" value="{{ value }}"{% if value == row.kind %} checked{% endif %}> {{ words }}</label>
+{% endfor %}
+{{ forms.problem(problems, name ~ "-kind") }}
+</div>
+{{ forms.choice("Stage", name ~ "-stage", row.stage, [("", "No stage")] + stages, problems) }}
+</div>
+<div class="for-ai">
+{{ forms.text("Instructions for the AI grader", name ~ "-instructions", row.instructions, problems, "When it passes and when it fails.", 3) }}
+</div>
+<div class="for-rule">
+{{ forms.choice("What the rule checks", name ~ "-type", row.type, [("", "Choose a rule")] + rule_choices, problems) }}
+{{ forms.text("Settings of the rule", name ~ "-settings", row.settings, problems, "One on each line. “What each rule needs” below has examples.", 4, true) }}
+</div>
+<label class="tick remove"><input type="checkbox" name="{{ name }}-remove" value="yes"{% if row.is_removed %} checked{% endif %}> Remove this check when I save</label>
+</fieldset>
+{% endfor %}
+<button name="add" value="check" data-test="add-criterion">Add a check</button>
+<details>
+<summary>What each rule needs</summary>
+<dl class="listed">
+{% for type, (words, example) in RULES.items() %}
+<div><dt>{{ words }}</dt><dd><pre data-example="{{ type }}">{{ "\n" }}{{ example }}</pre></dd></div>
+{% endfor %}
+</dl>
+</details>
+</section>
+
+<section>
+<h2>Run settings</h2>
+<div class="beside">
+{{ forms.number("Tries", "tries", form.tries, problems, "How often it usually runs, from 1 to 10.") }}
+{{ forms.number("Time limit in seconds", "timeout_s", form.timeout_s, problems, "From 30 to 3600.") }}
+</div>
+</section>
+</form>
+{% endblock %}

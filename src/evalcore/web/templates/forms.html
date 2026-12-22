@@ -1,0 +1,104 @@
+{# What forms are made of. `problems` holds the messages by the name of the field that they are about. #}
+
+{# So that sending the form twice does its work once. #}
+{% macro key() %}
+<input type="hidden" name="key" value="{{ new_key() }}">
+{%- endmacro %}
+
+{# For the tag of a field: the messages that belong to it. #}
+{% macro described(problems, name) %}
+{% if name in problems %} aria-invalid="true" aria-describedby="problem-{{ name }}"{% endif %}
+{%- endmacro %}
+
+{% macro problem(problems, name) %}
+{% if name in problems %}
+<p class="problem" data-test="problem" id="problem-{{ name or 'form' }}">{{ problems[name]|join(" ") }}</p>
+{% endif %}
+{% endmacro %}
+
+{% macro line(label, name, value, problems, help="", type="text", attributes={}) %}
+<div class="field">
+<label for="{{ name }}">{{ label }}</label>
+{% if help %}<p class="help">{{ help }}</p>{% endif %}
+<input type="{{ type }}" id="{{ name }}" name="{{ name }}" value="{{ value }}"{{ attributes|xmlattr }}{{ described(problems, name) }}>
+{{ problem(problems, name) }}
+</div>
+{% endmacro %}
+
+{# A number is a text field: a browser would send nothing at all for "many", and that would be lost. #}
+{% macro number(label, name, value, problems, help="") %}
+{{ line(label, name, value, problems, help, attributes={"inputmode": "numeric", "class": "short", "autocomplete": "off"}) }}
+{% endmacro %}
+
+{% macro text(label, name, value, problems, help="", rows=4, is_code=false) %}
+<div class="field">
+<label for="{{ name }}">{{ label }}</label>
+{% if help %}<p class="help">{{ help }}</p>{% endif %}
+<textarea id="{{ name }}" name="{{ name }}" rows="{{ rows }}"{% if is_code %} class="code" spellcheck="false"{% endif %}{{ described(problems, name) }}>
+{{ value }}</textarea>
+{{ problem(problems, name) }}
+</div>
+{% endmacro %}
+
+{% macro choice(label, name, chosen, options, problems={}, help="") %}
+<div class="field">
+<label for="{{ name }}">{{ label }}</label>
+{% if help %}<p class="help">{{ help }}</p>{% endif %}
+<select id="{{ name }}" name="{{ name }}"{{ described(problems, name) }}>
+{% for value, words in options %}
+<option value="{{ value }}"{% if value == chosen %} selected{% endif %}>{{ words }}</option>
+{% endfor %}
+</select>
+{{ problem(problems, name) }}
+</div>
+{% endmacro %}
+
+{% macro models(options, chosen, problems, about={}) %}
+<fieldset{{ described(problems, "models") }}>
+<legend>Models</legend>
+{% for name, words in options %}
+<label class="tick"><input type="checkbox" name="models" value="{{ name }}"{% if name in chosen %} checked{% endif %}> {{ words }}
+{% if name in about %} <span class="quiet">{{ about[name] }}</span>{% endif %}</label>
+{% endfor %}
+{{ problem(problems, "models") }}
+</fieldset>
+{% endmacro %}
+
+{# What was started from this page and goes on by itself. #}
+{% macro job(job) %}
+{% if job %}
+<section class="job {{ job.state }}" id="job" data-test="job" data-state="{{ job.state }}"{% if job.state == "working" %} data-live{% endif %} aria-live="polite">
+<h2>{{ job.task }}</h2>
+{% if job.state == "working" %}
+<p>Claude is at work since {{ job.started_at|when }}. This takes some minutes. You can leave this page and come back.</p>
+{% elif job.state == "interrupted" %}
+<p>This was interrupted, because evalcore was stopped. Start it again.</p>
+{% elif job.state == "failed" %}
+<p class="problem">It didn't work: {{ job.reason }}</p>
+<p>You can start it again.</p>
+{% else %}
+<p>Done {{ job.ended_at|when }}.
+{% if job.result.cases is defined %}{{ count(job.result.cases|length, "draft") }} written. Cost: {{ job.result.cost_usd|cost }}{% if job.result.cost_usd is not none %} (estimate, at API prices){% endif %}.{% endif %}
+{% if job.result.graded is defined %}{{ count(job.result.graded, "try", "tries") }} graded.{% endif %}
+{% if job.result.draft is defined %}<a href="{{ job.result.draft }}">Open the draft</a>{% endif %}</p>
+{% if job.result.dropped is defined and job.result.dropped %}
+<p>Left out, because {{ "it" if job.result.dropped|length == 1 else "they" }} couldn't be used:</p>
+<ul>{% for one in job.result.dropped %}<li>{{ one.title }}: {{ one.reason }}</li>{% endfor %}</ul>
+{% endif %}
+{% if job.result.problems is defined and job.result.problems %}
+<p>Not graded, so the old grades still count:</p>
+<ul>{% for one in job.result.problems %}<li>{{ count(one.tries, "try", "tries") }}: {{ one.reason }}</li>{% endfor %}</ul>
+{% endif %}
+{% endif %}
+</section>
+{% endif %}
+{% endmacro %}
+
+{% macro regrade_fields(regrading) %}
+{{ choice("Grader version", "grader_version", regrading.in_use, regrading.versions) }}
+{% endmacro %}
+
+{% macro regrade_costs(regrading) %}
+<p class="help">Uses your subscription. The agent doesn't run again.
+{% if regrading.last_cost is not none %}Grading {{ "it" if regrading.tries == 1 else "all " ~ regrading.tries ~ " tries" }} last time cost {{ regrading.last_cost|cost }} (estimate, at API prices).{% endif %}</p>
+{% endmacro %}

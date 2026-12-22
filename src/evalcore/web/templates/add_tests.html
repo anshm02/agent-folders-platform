@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% import "forms.html" as forms %}
+{% block title %}Add tests · {{ folder.name }}{% endblock %}
+{% block content %}
+<p class="way"><a href="/">Folders</a> / <a href="{{ to.folder(folder.id) }}">{{ folder.name }}</a> / <a href="{{ to.tests(folder.id) }}">Tests</a></p>
+<h1>Add tests</h1>
+<p class="about">A test is a real task and the result you expect. A new one is a draft until you approve it.</p>
+<ul class="cards">
+<li>
+<div>
+<h2>Draft for me</h2>
+<p>Claude reads the skills and files of this folder and writes tests for them.</p>
+<p class="help">Takes two to four minutes.
+{% if job and job.state == "done" and job.result.cost_usd is not none %}The last time cost {{ job.result.cost_usd|cost }} for {{ count(job.result.cases|length, "draft") }} (estimate, at API prices).{% endif %}</p>
+{% if job and job.state == "working" %}<p class="note">Claude is drafting tests for this folder right now. <a href="{{ to.drafts(folder.id) }}">See the drafts</a></p>{% endif %}
+</div>
+<form method="post" action="{{ to.folder(folder.id, 'draft-tests') }}" data-test="draft-form">
+{{ forms.key() }}
+{{ forms.choice("How many", "n", usual, numbers, problems) }}
+<p class="help">Uses your subscription.</p>
+<button class="main">Draft tests</button>
+</form>
+</li>
+<li>
+<div>
+<h2>Write one</h2>
+<p>Type a request and what a good result looks like.</p>
+</div>
+<p><a class="button" href="{{ to.folder(folder.id, 'write-test') }}" data-test="write-test">Write a test</a></p>
+</li>
+<li>
+<div>
+<h2>From a run</h2>
+<p>Open one of your own sessions or a test's run, and choose “Turn into a test”.</p>
+</div>
+<p><a class="button" href="{{ to.runs(folder.id) }}">See the runs</a></p>
+</li>
+</ul>
+{% endblock %}

@@ -20,6 +20,7 @@ __all__ = [
     "compare",
     "corrections",
     "drafts_waiting",
+    "gradable_runs",
     "grader_scores",
     "grader_stats",
     "hand_runs",
@@ -227,6 +228,12 @@ def _tried_versions(store: Store, folder_id: str, case_id: int | None = None) ->
         "WHERE kind = 'test' AND status IN ('done', 'error') AND case_id = coalesce(?, case_id)) ORDER BY number DESC",
         (folder_id, case_id),
     )
+
+
+def gradable_runs(store: Store, version_id: int, case_id: int | None = None, model: str | None = None) -> list[str]:
+    """The ids of the counting tries that have been graded once, so that they can be graded again."""
+    runs = store.all(NEWEST_TRIES, {"version": version_id, "model": model, "case": case_id})
+    return [run["id"] for run in runs if run["status"] in ("done", "error") and run["graded_at"]]
 
 
 def _results(store: Store, version_id: int, model: str | None = None, case_id: int | None = None) -> dict:

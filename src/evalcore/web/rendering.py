@@ -5,7 +5,7 @@ from pathlib import Path
 from fastapi.responses import HTMLResponse
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-from evalcore.web import addresses, content, markdown, run_view, words
+from evalcore.web import addresses, content, markdown, posting, run_view, words
 
 STATIC = Path(__file__).parent / "static"
 
@@ -22,12 +22,15 @@ _templates.globals |= {
     "RESULTS": words.RESULTS,
     "around": run_view.around,
     "step_of": run_view.step_of,
+    "new_key": posting.new_key,
+    "RULES": words.RULES,
 }
 _templates.filters |= {
     "when": words.when,
     "clock": words.clock,
     "cost": words.cost,
     "duration": words.duration,
+    "minutes": words.minutes,
     "per_run": words.per_run,
     "percent": words.percent,
     "model": words.model,
