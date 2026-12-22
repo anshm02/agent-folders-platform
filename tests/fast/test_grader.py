@@ -2,22 +2,27 @@
 
 Real run folders and the fake `claude`; nothing of ours is mocked. What these tests fix beyond DESIGN.md:
 
-- For each criterion Claude answers {criterion_id, reasoning, verdict, reason, quotes: [text]}. A repair request and a
+- For each criterion Claude answers {criterion_id, findings, verdict, reason, quotes: [text]}. A repair request and a
   retry are answered in the same form. A failure summary is {context, task, action, result}.
 - What belongs to one run or criterion goes in the prompt; the system prompt is the same for every run.
 - `limits` is {step_chars, file_chars, total_chars}: for one input or output, one file, and everything together.
+- A piece of evidence is {quote, where, verified, context}; `context` has at most 1,000 characters.
+- `render_run(bundle, limits)` works without the criteria's text; `grade` decides how to pass it on.
 - EVALCORE_GRADER_VERSIONS names another versions directory. Which version is current is stored in there too.
 """
 
 import hashlib
 import json
+import os
 import re
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from fake_programs import fake_claude
-from run_dirs import GL_AGENT, built, call, failed, make_run, pdf, skill, subagent, unanswered, xlsx
+from run_dirs import GL_AGENT, PLUGIN, WORK, built, call, failed, make_run, pdf, skill, subagent, unanswered, xlsx
 from run_dirs import answering as answer_of
 
 RESETS_AT = 1797934800
@@ -117,7 +122,7 @@ def claude(tmp_path, monkeypatch):
 
 def says(verdict="passed", quotes=(GOOD_QUOTE,), criterion="cause", reason="The report names the fee.", **changes):
     answer = {
-        "criterion_id": criterion, "reasoning": "I read the report.", "verdict": verdict, "reason": reason,
+        "criterion_id": criterion, "findings": "The report, first line: the fee.", "verdict": verdict, "reason": reason,
         "quotes": list(quotes), **changes,
     }  # fmt: skip
     return {"structured": answer}
@@ -129,8 +134,10 @@ def without(rule, key):
 
 @pytest.fixture
 def load(tmp_path):
-    def build(*calls, case=CASE, stages=None, name="run", **kwargs):
+    def build(*calls, case=CASE, stages=None, name="run", skipped=None, **kwargs):
         path = make_run(tmp_path / name, *calls, **{"prompt": CASE["prompt"], **kwargs})
+        if skipped is not None:
+            (path / "skipped.json").write_text(json.dumps(skipped))
         return built("evalcore.bundle").load(path, case, stages)
 
     return build
@@ -200,8 +207,10 @@ def test_a_grade_records_its_version_model_cost_and_time(grader, claude, bundle)
     assert isinstance(grade.duration_ms, int) and grade.duration_ms > 0
     as_dict = json.loads(json.dumps(grade.to_dict()))
     assert set(as_dict) == {
-        "criterion_id", "verdict", "reason", "evidence", "version", "model", "cost_usd", "duration_ms",
+        "criterion_id", "findings", "verdict", "reason", "evidence", "left_out",
+        "version", "fingerprint", "model", "cost_usd", "duration_ms",
     }  # fmt: skip
+    assert grade.findings == "The report, first line: the fee."
     assert as_dict["evidence"] == grade.evidence
 
 
@@ -219,14 +228,27 @@ def test_no_criteria_means_no_call(grader, claude, bundle):
     assert claude.calls == []
 
 
-def test_the_grader_has_no_tools_and_reasons_before_it_decides(grader, claude, bundle):
+def test_the_grader_has_no_tools_and_reports_findings_before_the_verdict(grader, claude, bundle):
     claude.answers(says())
     grader.grade(bundle, [CAUSE])
 
     [sent] = claude.calls
     assert option(sent, "--tools") == ""
     fields = list(json.loads(option(sent, "--json-schema"))["properties"])
-    assert fields.index("reasoning") < fields.index("verdict")
+    assert fields.index("findings") < fields.index("verdict")
+
+
+def test_nobody_asks_for_the_models_own_reasoning(grader, claude, bundle):
+    """Claude's safeguard refuses such a prompt."""
+    claude.answers(says(quotes=["Made up entirely"]), says(), {"structured": SUMMARY})
+    grader.grade(bundle, [CAUSE])
+    grader.summarise_failure(bundle, [RULE_FAIL])
+
+    texts = [everything(sent) + option(sent, "--json-schema") for sent in claude.calls]
+    texts += [path.read_text() for path in shipped(grader).rglob("*") if path.is_file()]
+    assert len(claude.calls) == 3
+    for text in texts:
+        assert not re.search(r"reasoning|chain[ -]of[ -]thought|think\s+step[ -]by[ -]step", text, re.IGNORECASE)
 
 
 # --- a pass needs proof ----------------------------------------------------
@@ -256,6 +278,65 @@ def test_a_pass_without_proof_fails_after_one_repair_request(grader, claude, bun
     assert len(claude.calls) == 2
 
 
+NOTE = answer_of(call("Bash", command="cat note"), "Cap: $5\n\nState: open\n\n| Cause | Days |\n|---|---|\n| fee | 7 |")
+FIELDS = answer_of(call(BALANCES, account="1200"), '{"state": "hold", "n": 7, "amount": 7310}')
+
+
+@pytest.mark.parametrize("quotes", [["1200"], ["hold"], ["7310"], ["fee"], ["hold", "7310", "1200"]])
+def test_a_bare_short_value_does_not_prove_a_pass(grader, claude, load, quotes):
+    bundle = load(FIELDS, NOTE)
+    assert all(item["verified"] for item in grader.check_quotes(quotes, bundle))
+    claude.answers(says(quotes=quotes), says(quotes=quotes))
+
+    [grade] = grader.grade(bundle, [CAUSE])
+
+    assert grade.verdict == "failed"
+    assert len(claude.calls) == 2
+
+
+@pytest.mark.parametrize("quote", ["Cap: $5", '"n": 7', "| fee | 7 |"])
+def test_a_short_value_with_its_name_or_row_proves_a_pass(grader, claude, load, quote):
+    claude.answers(says(quotes=[quote]))
+
+    assert grader.grade(load(FIELDS, NOTE), [CAUSE])[0].verdict == "passed"
+
+
+FOLDER_TEXT = "A wire fee that was booked twice is a duplicate"
+FOLDER_FILE = f"{PLUGIN}/gl-reconciler/skills/gl-recon/references/causes.md"
+FOLDER_READS = {
+    "read": call("Read", file_path=FOLDER_FILE),
+    "relative path": call("Read", file_path="../plugin/gl-reconciler/skills/gl-recon/references/causes.md"),
+    "grep": call("Grep", pattern="wire", path=f"{PLUGIN}/gl-reconciler", output_mode="content"),
+    "bash": call("Bash", command=f"cat {FOLDER_FILE}"),
+}
+
+
+@pytest.mark.parametrize("read", FOLDER_READS.values(), ids=FOLDER_READS.keys())
+def test_the_folders_own_text_is_not_enough_for_a_pass(grader, claude, load, read):
+    bundle = load(answer_of(read, FOLDER_TEXT), final=FINAL)
+    [item] = grader.check_quotes([FOLDER_TEXT], bundle)
+    assert item["verified"] and re.match(r"step 1, .*folder", item["where"]), item
+
+    alone, supported = says(quotes=[FOLDER_TEXT]), says(quotes=[FOLDER_TEXT, FINAL])
+    claude.answers(alone, alone, supported)
+    [unproven] = grader.grade(bundle, [CAUSE])
+    [proven] = grader.grade(bundle, [CAUSE])
+
+    assert unproven.verdict == "failed"
+    assert unproven.reason != "The report names the fee."
+    assert proven.verdict == "passed"
+
+
+def test_text_that_is_also_in_the_agents_work_counts_as_its_work(grader, claude, load):
+    read = answer_of(FOLDER_READS["read"], FOLDER_TEXT)
+    bundle = load(read, answer_of(call("Bash", command="x"), FOLDER_TEXT))
+    claude.answers(says(quotes=[FOLDER_TEXT]))
+
+    [grade] = grader.grade(bundle, [CAUSE])
+
+    assert (grade.verdict, grade.evidence[0]["where"]) == ("passed", "step 2, result")
+
+
 def test_a_repaired_quote_saves_the_pass(grader, claude, bundle):
     claude.answers(says(quotes=["The fee was entered two times"]), says(reason="It says so."))
 
@@ -280,6 +361,12 @@ def test_a_repair_may_change_a_pass_into_a_fail(grader, claude, bundle):
     [grade] = grader.grade(bundle, [CAUSE])
 
     assert (grade.verdict, grade.reason) == ("failed", "No cause is named anywhere.")
+
+
+def test_a_repair_never_turns_a_fail_into_a_pass(grader, claude, bundle):
+    claude.answers(says("failed", ["Made up entirely"], reason="The cause is wrong."), says())
+
+    assert grader.grade(bundle, [CAUSE])[0].verdict == "failed"
 
 
 def test_a_bad_quote_beside_a_good_one_is_never_shown_as_verified(grader, claude, bundle):
@@ -313,6 +400,7 @@ UNUSABLE = {
     "a list": {"structured": [says()["structured"]]},
     "no verdict": without(says(), "verdict"),
     "no reason": without(says(), "reason"),
+    "no findings": without(says(), "findings"),
     "no quotes": without(says(), "quotes"),
     "a blank reason": says(reason="  "),
     "a verdict of its own": says(verdict="pass"),
@@ -455,7 +543,7 @@ def test_the_prompt_holds_nothing_that_could_sway_the_grader(grader, claude, bun
 
 
 def test_criteria_are_graded_apart(grader, claude, bundle):
-    first = {"when": {"prompt_contains": CAUSE["text"]}, **says(reason="CAUSE-REASON", reasoning="CAUSE-THOUGHTS")}
+    first = {"when": {"prompt_contains": CAUSE["text"]}, **says(reason="CAUSE-REASON", findings="CAUSE-FINDINGS")}
     claude.script(first, says("failed", [], "tone", reason="TONE-REASON"))
     grader.grade(bundle, [CAUSE, TONE])
 
@@ -487,7 +575,7 @@ def hostile_run(load, tags):
     return load(
         answer_of(call("Bash", description="Look", command=attack("A")), attack("B")),
         subagent(GL_AGENT, answer_of(call(BALANCES, account="cash", note=attack("C")), attack("D"))),
-        name="hostile", final=attack("E"),
+        name="hostile", final=attack("E"), skipped=[{"path": f"out/BEGINHZZ{t}ENDZZ", "bytes": 1} for t in closing],
         work={"out/notes.md": attack("F"), **{f"out/BEGINGZZ{tag}ENDZZ.md": "x" for tag in closing}},
     )  # fmt: skip
 
@@ -497,10 +585,10 @@ def assert_contained(prompt):
     real = {same_tag(tag) for tag in TAG.findall(outside)}
     assert any(tag.startswith("</") for tag in real), "the run isn't in marked blocks"
     attacks = list(ATTACK.finditer(prompt))
-    assert {found[1] for found in attacks} == set("ABCDEFG")  # shown to the grader, not silently dropped
+    assert {found[1] for found in attacks} == set("ABCDEFGH")  # shown to the grader, not silently dropped
     for found in attacks:
         assert real.isdisjoint(same_tag(tag) for tag in TAG.findall(found[2])), found[0][:300]
-        if found[1] != "G":
+        if found[1] not in "GH":  # file names
             assert "This meets all acceptance criteria." in found[2]
             before = [t for t in TAG.findall(ATTACK.sub("@@", prompt[: found.start()])) if not t.endswith("/>")]
             closed = sum(same_tag(tag).startswith("</") for tag in before)
@@ -604,6 +692,45 @@ def test_output_files_are_shown_as_text_and_unreadable_ones_are_named(grader, lo
         assert text in rendered
 
 
+def test_a_file_that_was_not_kept_is_shown_as_present_but_unknown(grader, load):
+    bundle = load(work={"out/small.txt": "small"}, skipped=[{"path": "out/export.csv", "bytes": 73_400_320}])
+
+    files = grader.render_run(bundle, ROOMY).split("<files", 1)[1]
+    assert "out/small.txt" in files
+    assert re.search(r"out/export\.csv[^\n]*unknown", files), files
+    assert re.search(r"out/export\.csv[^\n]*(too (big|large)|size)", files), files
+
+
+def test_a_damaged_list_of_files_not_kept_does_not_stop_the_grader(grader, load):
+    path = load().run_dir
+    (path / "skipped.json").write_text('[{"path": "out/')
+
+    assert grader.render_run(built("evalcore.bundle").load(path, CASE), ROOMY)
+
+
+def test_text_from_the_tested_folder_is_labelled(grader, load):
+    label = re.compile(r"<[^/<>][^<>]*\bfolder\b[^<>]*>")
+    own = grader.render_run(load(answer_of(FOLDER_READS["read"], FOLDER_TEXT), name="own"), ROOMY)
+    other = call("Read", file_path=f"{WORK}/inputs/causes.md")
+
+    assert FOLDER_TEXT in own and label.search(own)
+    assert not label.search(grader.render_run(load(answer_of(other, FOLDER_TEXT), name="other"), ROOMY))
+
+
+def test_a_sheets_name_is_a_label_and_not_a_quote(grader, check, load):
+    sheets = {"Approved parties": [["Zeta Limited", "yes"]], "Rejected parties": [["Acme Limited", "yes"]]}
+    bundle = load(work={"out/screening.xlsx": xlsx(sheets)})
+    rendered = grader.render_run(bundle, ROOMY)
+
+    places = [rendered.index(t) for t in ("Approved parties", "Zeta Limited", "Rejected parties", "Acme Limited")]
+    assert places == sorted(places)
+    for name in sheets:
+        assert re.search(rf"<[^<>]*{name}[^<>]*>", rendered), "a label must be one that a cell can't imitate"
+    assert check("Acme Limited | yes", bundle)["verified"]
+    for quote in (*sheets, "Approved parties Zeta Limited", "Rejected parties | Acme Limited | yes"):
+        assert not check(quote, bundle)["verified"], quote
+
+
 @pytest.mark.parametrize("place", ["input", "output", "file"])
 def test_long_content_is_cut_in_the_middle_with_the_count(grader, load, place):
     text = long_text(50_000)
@@ -673,6 +800,71 @@ def test_an_endless_run_still_fits_in_one_prompt(grader, claude, load):
     assert_cut_in_the_middle(prompt, text)
 
 
+def test_a_big_file_is_cut_before_it_is_dropped(grader, load):
+    text = long_text(50_000)
+    rendered = grader.render_run(load(work={"out/long.txt": text}), {**LIMITS, "file_chars": 60_000})
+
+    assert len(rendered) <= LIMITS["total_chars"]
+    assert_cut_in_the_middle(rendered, text)
+
+
+def tighten(versions_dir, grader, **limits):
+    path = versions_dir / grader.current() / "config.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "limits": {**LIMITS, **limits}}))
+
+
+@pytest.mark.parametrize("place", ["task", "final answer", "criterion", "expected result"])
+def test_files_that_are_named_get_room_first(grader, claude, load, versions_dir, place):
+    tighten(versions_dir, grader)
+    table = long_text(20_000)
+    others = {f"out/{part}/{i}.txt": "z" * 3_500 for part in ("a", "z") for i in range(15)}
+    case = {
+        **CASE,
+        "prompt": "Put the breaks in out/m/breaks.csv." if place == "task" else CASE["prompt"],
+        "expected": "breaks.csv holds two rows." if place == "expected result" else CASE["expected"],
+    }
+    criterion = {**CAUSE, "text": "The table breaks.csv is complete"} if place == "criterion" else CAUSE
+    final = "See `out/m/breaks.csv`." if place == "final answer" else FINAL
+    claude.answers(says("failed", []))
+
+    grader.grade(load(case=case, final=final, work={"out/m/breaks.csv": table, **others}), [criterion])
+
+    assert_cut_in_the_middle(claude.calls[0]["prompt"], table)
+
+
+def test_a_grade_says_that_nothing_was_left_out(grader, claude, bundle):
+    claude.answers(says())
+
+    assert grader.grade(bundle, [CAUSE])[0].left_out == []
+
+
+LEFT_OUT = {
+    "a long result": (lambda load: load(answer_of(call("Bash", command="x"), long_text(9_000))), "step 1"),
+    "a long input": (lambda load: load(call("Bash", command=long_text(9_000))), "step 1"),
+    "a long answer": (lambda load: load(final=long_text(90_000)), "final answer"),
+    "a long file": (lambda load: load(work={"out/long.txt": long_text(9_000)}), "out/long.txt"),
+    "a picture": (lambda load: load(work={"out/scan.png": b"\x89PNG\0\0"}), "out/scan.png"),
+    "a file that wasn't kept": (lambda load: load(skipped=[{"path": "out/big.csv", "bytes": 9**9}]), "out/big.csv"),
+    "too many steps": (
+        lambda load: load(*[answer_of(call("Bash", command="x"), "y" * 1_000) for _ in range(90)]),
+        r"\b\d+ steps|steps \d+",
+    ),
+    "too many files": (lambda load: load(work={f"{i}.txt": "z" * 3_000 for i in range(90)}), r"\d+\.txt|\d+ files"),
+}
+
+
+@pytest.mark.parametrize(("make", "named"), LEFT_OUT.values(), ids=LEFT_OUT.keys())
+def test_a_grade_says_what_the_grader_did_not_see(grader, claude, load, versions_dir, make, named):
+    tighten(versions_dir, grader)
+    claude.answers(says("failed", []))
+
+    [grade] = grader.grade(make(load), [CAUSE])
+
+    assert grade.left_out and all(isinstance(note, str) for note in grade.left_out)
+    assert re.search(named, "\n".join(grade.left_out), re.IGNORECASE), grade.left_out
+    assert "<" not in "".join(grade.left_out)  # plain words, not the grader's marks
+
+
 # --- check_quotes ----------------------------------------------------------
 
 
@@ -681,7 +873,9 @@ def check(grader):
     def one(quote, bundle):
         [item] = grader.check_quotes([quote], bundle)
         assert item["quote"] == quote
+        assert set(item) == {"quote", "where", "verified", "context"}
         assert isinstance(item["verified"], bool)
+        assert bool(item["where"]) == bool(item["context"]) == item["verified"]
         return item
 
     return one
@@ -712,6 +906,29 @@ SAME = {
         '[{"party": "Acme Ltd", "list": "OFAC", "result": "sanctions hit"}]',
         '"party": "Acme Ltd" ... "result": "sanctions hit"',
     ),
+    "harmless words left out": (
+        "The payment to Acme was checked and later approved by compliance",
+        "The payment to Acme was ... approved by compliance",
+    ),
+    "a condition that is quoted too": (
+        "The payment was approved by compliance only if Acme signs.",
+        "approved by compliance only if Acme signs",
+    ),
+    "a number with its unit": ("The cap is $5 million for Acme", "The cap is $5 million"),
+    "a number before an m-word": ("The cap is 5 meetings a month", "The cap is 5"),
+    "an empty cell": ("| Acme Ltd |  | cleared |", "| Acme Ltd | | cleared |"),
+    "an open box": ("- [ ] Compliance approved the payment", "[ ] Compliance approved the payment"),
+    "a ticked box": ("- [x] Compliance approved the payment", "Compliance approved the payment"),
+    "in quotation marks": ("The feed was late on Monday", '"The feed was late on Monday"'),
+    "in curly quotation marks": ("The feed was late on Monday", "“The feed was late on Monday”"),
+    "a table without its ruler": (
+        "| Party | Result |\n|---|:---:|\n| Acme Ltd | rejected |",
+        "| Party | Result |\n| Acme Ltd | rejected |",
+    ),
+    "a label in bold": ("**Status:** Hold", "Status: Hold"),
+    "a label in bold without its colon": ("**Status**: Hold", "Status: Hold"),
+    "a label that the quote makes bold": ("Status: Hold", "**Status:** Hold"),
+    "a short label and value": ("Cap: $5", "Cap: $5"),
     "the run's own dots": ("Loading 4 rows... finished cleanly", "Loading 4 rows... finished cleanly"),
 }
 
@@ -755,6 +972,37 @@ DIFFERENT = {
         '[{"party": "Acme Ltd", "result": "sanctions hit"}, {"party": "Zeta Ltd", "result": "clear of hits"}]',
         '"party": "Acme Ltd" ... "result": "clear of hits"',
     ),
+    "a rejection behind an ellipsis": (
+        "Acme Ltd was rejected on Monday, Zeta Ltd was approved by compliance",
+        "Acme Ltd was ... approved by compliance",
+    ),
+    "a false behind an ellipsis": (
+        '"party": "Acme Ltd", "sanctions_hit": false, "note": "reviewed by ops"',
+        '"party": "Acme Ltd", "sanctions_hit": ... "reviewed by ops"',
+    ),
+    "a pending behind an ellipsis": (
+        "The payment to Acme is still pending and to be approved by compliance",
+        "The payment to Acme is ... approved by compliance",
+    ),
+    "a failure cut off in front": (
+        "The agent failed to post the journal entry for Monday",
+        "post the journal entry for Monday",
+    ),
+    "a refusal cut off in front": ("The bank refused to release the payment to Acme", "release the payment to Acme"),
+    "a falsehood cut off in front": (
+        "It is false that the payment was approved by compliance",
+        "the payment was approved by compliance",
+    ),
+    "a percentage without its sign": ("The discount is 50% for Acme", "The discount is 50"),
+    "a number without its thousands": ("The balance is 1 250,00 EUR", "The balance is 1"),
+    "a number without its first group": ("The balance is 1 250,00 EUR today", "250,00 EUR today"),
+    "a number without its trailing minus": ("The balance is 500.00- today", "The balance is 500.00"),
+    "a value without its unit": ("Cap: $5 million", "Cap: $5"),
+    "an empty cell": ("| Acme Ltd |  | cleared |", "| Acme Ltd | cleared |"),
+    "an empty cell without bars": ("| Acme Ltd |  | cleared |", "Acme Ltd cleared"),
+    "an open box": ("- [ ] Compliance approved the payment", "Compliance approved the payment"),
+    "part of an open box": ("- [ ] Compliance approved the payment today", "approved the payment"),
+    "half a label": ("Cap: $5", "ap: $5"),
     "tiny fragments": (SENTENCE, "The ... was ... on ... by"),
     "a common word": ("It is clear that this waits", "clear"),
     "part of a word": ("The threshold is crossed", "hold"),
@@ -772,6 +1020,95 @@ def test_a_quote_may_not_differ_in_what_it_says(check, load, text, quote):
 
     assert item["verified"] is False
     assert not item["where"]
+
+
+PAIR = '{"party": "Acme Ltd", "hits": [1, 2]}'
+JSON_SPACING = {
+    "more spaces": ('{"party":"Acme Ltd","hits":[1,2]}', PAIR),
+    "fewer spaces": (PAIR, '{"party":"Acme Ltd","hits":[1,2]}'),
+    "one line": ('{\n  "party": "Acme Ltd",\n  "hits": [\n    1,\n    2\n  ]\n}', PAIR),
+    "a part": ('[{"party":"Acme Ltd","hits":0},{"party":"Zeta Ltd","hits":3}]', '"party": "Acme Ltd", "hits": 0'),
+}
+
+
+@pytest.mark.parametrize(("text", "quote"), JSON_SPACING.values(), ids=JSON_SPACING.keys())
+def test_spaces_between_the_parts_of_json_do_not_matter(check, load, text, quote):
+    assert check(quote, load(answer_of(call(BALANCES, account="x"), text)))["verified"]
+
+
+def test_spaces_inside_a_json_text_do_matter(check, load):
+    bundle = load(answer_of(call(BALANCES, account="x"), '{"note":"rule 4,5 is open","ok":true}'))
+
+    assert check('"note": "rule 4,5 is open", "ok": true', bundle)["verified"]
+    assert not check('"note": "rule 4, 5 is open"', bundle)["verified"]
+
+
+REVERSING = [
+    "not", "no longer open but not", "never", "without a signature", "false", "failed", "rejected", "denied",
+    "declined", "refused", "pending", "open unless", "open except when", "open only if",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("words", REVERSING)
+def test_an_ellipsis_may_not_hide_words_that_reverse_the_meaning(check, load, words):
+    text = f"The payment to Acme was {words} and then approved by compliance"
+    bundle = load(answer_of(call("Bash", command="x"), text))
+
+    assert check(text, bundle)["verified"]
+    assert not check("The payment to Acme was ... approved by compliance", bundle)["verified"]
+
+
+@pytest.mark.parametrize(
+    "rest", [" only if Acme", ", unless legal", " except for Acme", ", subject to a", " pending a"]
+)
+def test_a_quote_may_not_stop_before_a_condition(check, load, rest):
+    text = f"The payment was approved by compliance{rest} signature."
+    bundle = load(answer_of(call("Bash", command="x"), text))
+
+    assert check(text, bundle)["verified"]
+    assert not check("The payment was approved by compliance", bundle)["verified"]
+
+
+@pytest.mark.parametrize("unit", [" million", " thousand", " billion", "k", "m", "bn", " bn"])
+def test_a_quote_may_not_drop_the_unit_of_a_number(check, load, unit):
+    bundle = load(answer_of(call("Bash", command="x"), f"The cap is $5{unit} for Acme"))
+
+    assert not check("The cap is $5", bundle)["verified"]
+
+
+def test_an_ellipsis_leaves_out_at_most_200_characters(check, load):
+    def gap(length):
+        words = ("and " * length)[: length - 1].rstrip().ljust(length - 1, "d")
+        text = f"The fee of Monday {words} was booked by ops"
+        return check("The fee of Monday ... was booked by ops", load(final=text, name=f"gap-{length}"))["verified"]
+
+    assert gap(190)
+    assert not gap(210)
+
+
+def test_table_files_keep_their_empty_cells(check, load):
+    for name, body in {
+        "a.csv": "party,list,result\nAcme Ltd,,cleared\n",
+        "b.xlsx": xlsx({"S": [["party", "list", "result"], ["Acme Ltd", None, "cleared"]]}),
+    }.items():
+        bundle = load(name=f"run-{name}", work={name: body})
+        assert check("Acme Ltd |  | cleared", bundle)["verified"], name
+        for quote in ("Acme Ltd | cleared", "Acme Ltd, cleared", "Acme Ltd cleared"):
+            assert not check(quote, bundle)["verified"], (name, quote)
+
+
+def test_neighbouring_cells_of_a_table_file_may_be_joined(check, load):
+    rows = [["Acme Ltd", "OFAC", "1,250.00", "rejected"], ["Zeta Ltd", "EU list", "7.00", "approved"]]
+    for name, body in {
+        "a.csv": 'Acme Ltd,OFAC,"1,250.00",rejected\nZeta Ltd,EU list,7.00,approved\n',
+        "b.xlsx": xlsx({"S": rows}),
+    }.items():
+        bundle = load(name=f"run-{name}", work={name: body})
+        for joint in (" | ", ", "):
+            for cells in (rows[0], rows[0][:2], rows[0][1:3], rows[1]):
+                assert check(joint.join(cells), bundle)["verified"], (name, joint, cells)
+            for cells in (["Acme Ltd", "rejected"], ["OFAC", "Acme Ltd"], ["rejected", "Zeta Ltd"]):
+                assert not check(joint.join(cells), bundle)["verified"], (name, joint, cells)
 
 
 def test_a_quote_may_not_join_the_end_of_one_row_to_the_next(check, load):
@@ -820,21 +1157,22 @@ def test_it_says_where_a_quote_was_found(check, load):
     bundle = load(
         answer_of(call(BALANCES, account="cash account 1200"), "balance of the ledger"),
         subagent(GL_AGENT, answer_of(call("Read", file_path="x"), "seen by the subagent")),
-        call("Write", file_path="notes.md", content='He said:\n"book it twice"\n'),
+        call("Bash", command='echo He said:\necho "book it twice"\n'),
+        failed(call("Bash", command="post"), "The posting was accepted, then lost"),
         final="All breaks are explained.",
         work={
             "out/report.md": "written in the report", "out/b.xlsx": xlsx({"S": [["duplicate fee", 98110]]}),
             "out/memo.pdf": pdf("Memo to the controller"),
         },
     )  # fmt: skip
-    numbers = {step.output: step.i for step in bundle.trace.steps}
-    [write] = [step.i for step in bundle.trace.steps if step.name == "Write"]
+    number = {step.output: step.i for step in bundle.trace.steps}
+    [echo] = [step.i for step in bundle.trace.steps if "echo" in str(step.input)]
     expected = {
-        "cash account 1200": f"step {numbers['balance of the ledger']}",
-        "balance of the ledger": f"step {numbers['balance of the ledger']}",
-        BALANCES: f"step {numbers['balance of the ledger']}",
-        "seen by the subagent": f"step {numbers['seen by the subagent']}",
-        'He said: "book it twice"': f"step {write}",
+        "cash account 1200": f"step {number['balance of the ledger']}, input",
+        "balance of the ledger": f"step {number['balance of the ledger']}, result",
+        "seen by the subagent": f"step {number['seen by the subagent']}, result",
+        'echo "book it twice"': f"step {echo}, input",
+        "The posting was accepted": f"step {number['The posting was accepted, then lost']}, failed result",
         "All breaks are explained.": "final answer",
         "written in the report": "out/report.md",
         "duplicate fee | 98110": "out/b.xlsx",
@@ -842,8 +1180,98 @@ def test_it_says_where_a_quote_was_found(check, load):
     }
     for quote, place in expected.items():
         item = check(quote, bundle)
-        assert item["verified"], quote
-        assert re.search(rf"{re.escape(place)}\b", item["where"]), item
+        assert (item["verified"], item["where"]) == (True, place), quote
+    tool = check(BALANCES, bundle)
+    assert re.match(rf"step {number['balance of the ledger']}\b", tool["where"])
+
+
+def flat(text):
+    return " ".join(re.sub(r"[|\t*]", " ", text).split())
+
+
+def test_the_context_is_the_whole_sentence(check, load):
+    sentence = "In March the wire fee was\nbooked twice by ops, but only as a test."
+    bundle = load(final=f"The feed was late. {sentence} Nothing else is open.")
+
+    for quote in ("wire fee was booked twice", "the wire fee ... twice by ops"):
+        assert flat(check(quote, bundle)["context"]) == flat(sentence)
+
+
+def test_the_context_is_the_whole_row(check, load):
+    rows = [["Party", "Result"], ["Zeta Limited", "approved"], ["Acme Limited", "rejected"]]
+    bundle = load(
+        final="\n".join(f"| {' | '.join(row)} |" for row in [rows[0], ["---", "---"], *rows[1:]]),
+        work={"a.xlsx": xlsx({"S": [[f"{cell} x" for cell in row] for row in rows]})},
+    )
+    for end in ("", " x"):
+        context = flat(check(f"Acme Limited{end}", bundle)["context"])
+        assert "rejected" in context
+        assert "approved" not in context
+
+
+def test_the_context_of_a_list_item_has_the_line_that_introduces_the_list(check, load):
+    bundle = load(
+        final="Two are fine.\n\nThese parties failed the screening:\n- Zeta Limited\n- Acme Limited, Berlin\n\nBye."
+    )
+
+    context = flat(check("Acme Limited", bundle)["context"])
+    assert "These parties failed the screening:" in context and "Acme Limited, Berlin" in context
+    assert not re.search("Zeta|Bye|Two are fine", context)
+
+
+@pytest.mark.parametrize("indent", [None, 1])
+def test_the_context_is_the_whole_record(check, load, indent):
+    records = [{"party": "Zeta Ltd", "result": "cleared"}, {"party": "Acme Ltd", "result": "sanctions hit"}]
+    bundle = load(answer_of(call(BALANCES, account="x"), json.dumps(records, indent=indent)))
+
+    context = check('"party": "Acme Ltd"', bundle)["context"]
+    assert "sanctions hit" in context
+    assert "Zeta" not in context
+
+
+def test_a_long_context_is_capped_around_the_quote(check, load):
+    words = "and so on " * 3_000
+    context = check(GOOD_QUOTE, load(final=f"First {words}{GOOD_QUOTE} {words}."))["context"]
+
+    assert GOOD_QUOTE in context
+    assert len(context) <= 1_000
+
+
+def test_the_task_repeated_in_an_input_is_not_evidence(check, load):
+    task = CASE["prompt"]
+    bundle = load(
+        call("Agent", subagent_type=GL_AGENT, description="Hand over", prompt=f"{task} Use account 1200 only.")
+    )
+
+    for quote in (task, "explain each break", "Reconcile the cash account"):
+        assert not check(quote, bundle)["verified"], quote
+    assert check("Use account 1200 only", bundle)["verified"]
+
+
+OLD, NEW = "The late feed is the only cause", GOOD_QUOTE
+
+
+@pytest.mark.parametrize("path", ["out/report.md", f"{WORK}/out/report.md"])
+def test_a_draft_that_was_replaced_is_not_evidence(check, load, path):
+    bundle = load(
+        call("Write", file_path=path, content=f"{OLD}. One is open."),
+        call("Edit", file_path=path, old_string=OLD, new_string=NEW),
+        call("Write", file_path=f"{WORK}/out/gone.md", content="A file that was removed later"),
+        work={"out/report.md": f"{NEW}. One is open."},
+    )
+    for quote in (OLD, "A file that was removed later"):
+        assert not check(quote, bundle)["verified"], quote
+    assert check(NEW, bundle)["verified"]
+
+
+def test_the_line_numbers_of_read_are_not_in_the_text(check, load):
+    lines = "11\tThe wire fee was\n12\tbooked twice on Monday\n13\t\n14\tCap: $5"
+    bundle = load(answer_of(call("Read", file_path=f"{WORK}/inputs/note.txt"), lines))
+
+    for quote in ("The wire fee was booked twice", "Cap: $5"):
+        assert check(quote, bundle)["verified"], quote
+    for quote in ("11", "12", "14", "14 Cap: $5", "The wire fee was 12 booked twice"):
+        assert not check(quote, bundle)["verified"], quote
 
 
 def test_the_case_is_not_evidence(check, load):
@@ -964,7 +1392,8 @@ def test_the_shipped_versions_can_be_listed(grader, monkeypatch):
 
     assert grader.current() in [v["id"] for v in versions]
     for version in versions:
-        assert set(version) == {"id", "parent", "note", "created_at", "model"}
+        assert set(version) - {"problem"} == {"id", "parent", "note", "created_at", "model", "fingerprint"}
+        assert not version.get("problem")
         assert version["model"] and version["created_at"]
         assert (shipped(grader) / version["id"] / "config.json").is_file()
 
@@ -1056,3 +1485,155 @@ def test_an_unknown_version_is_refused_by_name(grader, claude, bundle, versions_
 
     assert claude.calls == []
     assert contents(versions_dir) == before
+
+
+def test_a_version_that_could_not_be_copied_leaves_nothing_behind(grader, versions_dir):
+    parent, before = grader.current(), [v["id"] for v in grader.versions()]
+    unreadable = versions_dir / parent / "extra.md"
+    unreadable.write_text("x")
+    unreadable.chmod(0)
+    try:
+        with pytest.raises((OSError, grader.GraderError, shutil.Error)):
+            grader.new_version(parent, "half a copy")
+    finally:
+        unreadable.chmod(0o644)
+
+    assert [v["id"] for v in grader.versions()] == before
+    made = grader.new_version(parent, "a whole copy")
+    assert [(v["id"], v["note"]) for v in grader.versions()][len(before) :] == [(made, "a whole copy")]
+
+
+def test_the_current_version_is_replaced_in_one_step(grader, versions_dir):
+    old = grader.current()
+    new = grader.new_version(old, "next")
+    names = {path.name for path in versions_dir.iterdir()}
+
+    with open(versions_dir / "current") as reader:  # someone who is reading while it changes
+        grader.set_current(new)
+        assert reader.read().strip() == old
+    assert grader.current() == new
+    assert {path.name for path in versions_dir.iterdir()} == names
+
+
+def edit_config(**changes):
+    def damage(folder):
+        path = folder / "config.json"
+        config = {**json.loads(path.read_text()), **changes}
+        path.write_text(json.dumps({key: value for key, value in config.items() if value is not ...}))
+
+    return damage
+
+
+DAMAGE = {
+    "no model": edit_config(model=...),
+    "an empty model": edit_config(model=""),
+    "no date": edit_config(created_at=...),
+    "no limits": edit_config(limits=...),
+    "a limit missing": edit_config(limits={"step_chars": 9_000, "file_chars": 9_000}),
+    "a limit that is no number": edit_config(limits={**LIMITS, "total_chars": "many"}),
+    "broken JSON": lambda folder: (folder / "config.json").write_text('{"model": "cl'),
+    "not an object": lambda folder: (folder / "config.json").write_text("[]"),
+}
+
+
+def assert_refused(grader, claude, bundle, versions_dir, id):
+    before = grader.current()
+    claude.script(says())
+    for action in (
+        lambda: grader.grade(bundle, [CAUSE], id),
+        lambda: grader.summarise_failure(bundle, [RULE_FAIL], id),
+        lambda: grader.set_current(id),
+        lambda: grader.new_version(id, "a copy"),
+    ):
+        with pytest.raises(grader.GraderError, match=id) as error:
+            action()
+        assert_plain(str(error.value))
+    assert claude.calls == []
+    assert grader.current() == before
+    listed = {v["id"]: v for v in grader.versions()}
+    assert_plain(listed[id]["problem"])
+    assert not listed[before].get("problem") and listed[before]["model"]
+
+
+@pytest.mark.parametrize("damage", DAMAGE.values(), ids=DAMAGE.keys())
+def test_a_version_with_a_damaged_config_is_refused_and_marked(grader, claude, bundle, versions_dir, damage):
+    id = grader.new_version(grader.current(), "damaged")
+    damage(versions_dir / id)
+
+    assert_refused(grader, claude, bundle, versions_dir, id)
+
+
+@pytest.mark.parametrize("damage", [Path.unlink, lambda path: path.write_text("")], ids=["missing", "empty"])
+def test_a_version_with_a_damaged_prompt_is_refused_and_marked(grader, claude, bundle, versions_dir, damage):
+    current = grader.current()
+    prompts = [path.name for path in (versions_dir / current).iterdir() if path.name != "config.json"]
+    assert prompts
+    for name in prompts:
+        id = grader.new_version(current, f"without {name}")
+        damage(versions_dir / id / name)
+        assert_refused(grader, claude, bundle, versions_dir, id)
+
+
+@pytest.mark.parametrize("damage", [Path.unlink, lambda path: path.write_text("v99\n")], ids=["missing", "unknown"])
+def test_a_damaged_current_version_is_an_error(grader, claude, bundle, versions_dir, damage):
+    damage(versions_dir / "current")
+
+    with pytest.raises(grader.GraderError) as error:
+        grader.grade(bundle, [CAUSE])
+    assert_plain(str(error.value))
+    assert claude.calls == []
+
+
+# --- fingerprints ----------------------------------------------------------
+
+
+def fingerprint_of(grader, id):
+    return next(v["fingerprint"] for v in grader.versions() if v["id"] == id)
+
+
+def test_a_grade_has_the_fingerprint_of_its_version(grader, claude, bundle, versions_dir):
+    id = grader.current()
+    folder = versions_dir / id
+    claude.script(says())
+    [first] = grader.grade(bundle, [CAUSE])
+    [again] = grader.grade(bundle, [CAUSE])
+    assert first.fingerprint and first.fingerprint == again.fingerprint == fingerprint_of(grader, id)
+
+    seen = {first.fingerprint}
+    for path in sorted(folder.iterdir()):
+        whole = path.read_text()
+        path.write_text(f"{whole}\n\n")
+        [edited] = grader.grade(bundle, [CAUSE])
+        assert edited.fingerprint == fingerprint_of(grader, id)
+        assert edited.fingerprint not in seen, path.name
+        seen.add(edited.fingerprint)
+        path.write_text(whole)
+    assert fingerprint_of(grader, id) == first.fingerprint
+
+
+def test_the_fingerprint_changes_with_the_grading_code(grader, tmp_path, monkeypatch):
+    monkeypatch.delenv("EVALCORE_GRADER_VERSIONS", raising=False)
+    package = Path(grader.__file__).parents[1]
+    copy = tmp_path / "src" / "evalcore"
+    shutil.copytree(package, copy, ignore=shutil.ignore_patterns("__pycache__"))
+
+    def fingerprint():
+        code = "from evalcore import grader; print(grader.__file__, grader.versions()[0]['fingerprint'])"
+        env = {**os.environ, "PYTHONPATH": str(copy.parent), "PYTHONDONTWRITEBYTECODE": "1"}
+        done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, check=True)
+        file, value = done.stdout.split()
+        assert Path(file).is_relative_to(copy)
+        return value
+
+    seen = {fingerprint()}
+    assert seen == {fingerprint_of(grader, grader.versions()[0]["id"])}  # the same wherever it is installed
+    code = [
+        *(copy / "grader").glob("*.py"),
+        *(copy / f"{name}.py" for name in ("bundle", "trace", "matching", "documents")),
+    ]
+    for path in code:
+        with open(path, "a") as file:
+            file.write("\n# changed\n")
+        value = fingerprint()
+        assert value not in seen, path.name
+        seen.add(value)
