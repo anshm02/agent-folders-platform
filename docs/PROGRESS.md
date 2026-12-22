@@ -8,7 +8,7 @@
 | claude-cli (with workspace) | merged; both live isolation tests pass on 99767c6 |
 | runner-jobs | merged after two review rounds; last five fixes checked by the lead; 1420 tests pass |
 | handrun | merged after two review rounds; last fixes checked by the lead, with a real simulated hand run |
-| samples | review round 1 fixed (921b95b), 2464 tests pass; second review running |
+| samples | second review: three small points, tests committed (78ba4ae), fixes being written |
 | grading-results | merged, approved in the second review |
 | drafting | built (226d798), 2310 tests pass, 4 real calls tried; first review running |
 | cases | merged |
@@ -44,3 +44,5 @@ To resume: read `DESIGN.md`, `PLAN.md`, `SAMPLES.md`, this file and `git log --a
 **Trial of dbt-model (one try each, 524 s with grading):** 5 of 6 on both models. Real findings: Haiku did one task without the skill; Sonnet queried the database with Python although the folder says "you must use `dbt show`".
 
 **Trial of prior-auth (one try each, 473 s with grading):** 5 of 6 on both models. Real finding: Sonnet approved a request although it found no coverage policy; both rubrics say that needs a person. Our own mistake: the registry had no name for the sample's provider, so a careful Haiku run held the request back; corrected. `unverified-npi` without the sentence "Decide by the folder's current decision rubric": 6 of 6 tries still came out PENDING (3 per model), so the folder's contradiction doesn't show in the default version.
+
+**Trial of prior-auth with the strict rubric (one try each, 505 s):** against the default version exactly `invalid-code` and `unverified-npi` flip from pending to denied, on both models. `no-policy` fails on Sonnet in both versions (approves without a policy); on Haiku it failed only because our AI criterion asked for more than the rubric does (corrected, decision 61).
