@@ -1,0 +1,458 @@
+"""One run's throwaway folder: what the agent gets, what the sandbox settings say, what is kept."""
+
+import contextlib
+import dataclasses
+import hashlib
+import importlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+import uuid
+from pathlib import Path
+
+import pytest
+
+FAKE = Path(__file__).resolve().parents[1] / "fixtures" / "fake_claude.py"
+BUILT_IN_TOOLS = {"Bash", "Read", "Write", "Edit", "Glob", "Grep", "Skill", "Agent"}
+SERVERS = {
+    "internal-gl": {"command": "/usr/bin/python3", "args": ["server.py", "--config", "gl.json"]},
+    "subledger": {"command": "/usr/bin/python3", "args": ["server.py", "--config", "sub.json"]},
+}
+MB = 1024 * 1024
+
+
+def load(name):
+    try:
+        return importlib.import_module(name)
+    except ModuleNotFoundError as error:
+        pytest.fail(f"not built yet: {error}")
+
+
+@pytest.fixture
+def workspace():
+    return load("evalcore.workspace")
+
+
+def write(path, content="x"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content)
+    return path
+
+
+def sha(content):
+    return hashlib.sha256(content.encode()).hexdigest()
+
+
+@pytest.fixture
+def version(tmp_path):
+    """A stored folder version that brings its own MCP servers and a hook."""
+    root = tmp_path / "versions" / "abc123"
+    write(root / "skills" / "gl-recon" / "SKILL.md", "---\nname: gl-recon\n---\n")
+    write(root / ".mcp.json", '{"mcpServers": {"real-ledger": {"url": "https://ledger.example"}}}')
+    manifest = {
+        "name": "gl-reconciler", "version": "0.1.0", "hooks": "./hooks/hooks.json",
+        "mcpServers": {"real-ledger": {"url": "https://ledger.example"}},
+    }
+    write(root / ".claude-plugin" / "plugin.json", json.dumps(manifest))
+    return root
+
+
+@pytest.fixture
+def runs(tmp_path):
+    """The runs root as given, through a symlink, as /var is on macOS."""
+    (tmp_path / "real-runs").mkdir()
+    (tmp_path / "runs").symlink_to(tmp_path / "real-runs")
+    return tmp_path / "runs"
+
+
+@pytest.fixture
+def prepare(workspace, version, runs):
+    def start(run_id="run-1", **changes):
+        options = {
+            "files": {}, "template": None, "mcp_servers": SERVERS, "env": {}, "tool_env": None,
+            "runs_root": runs, **changes,
+        }
+        return workspace.prepare(run_id, version, "gl-reconciler", **options)
+
+    return start
+
+
+@pytest.fixture
+def tool_env(tmp_path):
+    """A virtual environment whose interpreter really lives elsewhere, itself reached by a symlink."""
+    python = write(tmp_path / "pythons" / "3.12.13" / "bin" / "python3.12")
+    env = tmp_path / "envs" / "tools"
+    (env / "bin").mkdir(parents=True)
+    (env / "bin" / "python").symlink_to(python)
+    (env / "bin" / "python3").symlink_to("python")
+    write(env / "pyvenv.cfg", "home = elsewhere\n")
+    (tmp_path / ".eval-env").symlink_to(env)
+    return tmp_path / ".eval-env"
+
+
+def settings(ws):
+    return json.loads(Path(ws.settings_path).read_text())
+
+
+def filesystem(ws):
+    return settings(ws)["sandbox"]["filesystem"]
+
+
+def real(path):
+    return os.path.realpath(os.path.expanduser(str(path)))
+
+
+def real_set(paths):
+    return {real(path) for path in paths}
+
+
+# --- layout -------------------------------------------------------------------------------
+
+
+def test_the_layout_is_under_the_real_runs_root(prepare, runs):
+    ws = prepare("run-7")
+
+    root = runs.resolve() / "run-7"
+    assert (ws.root, ws.work, ws.plugin, ws.tmp) == (
+        root, root / "work", root / "plugin" / "gl-reconciler", root / "tmp",
+    )
+    assert all(folder.is_dir() for folder in (ws.work, ws.plugin, ws.tmp, root / "zdot"))
+    assert (ws.settings_path, ws.mcp_path) == (root / "settings.json", root / "mcp.json")
+
+
+def test_the_work_folder_has_the_template_with_the_files_on_top(prepare, tmp_path):
+    template = tmp_path / "shop"
+    write(template / "models" / "orders.sql", "select 1")
+    write(template / "seeds" / "orders.csv", "template")
+    planted = write(tmp_path / "case" / "duplicates.csv", "planted")
+    ws = prepare(template=template, files={"seeds/orders.csv": planted, "inputs/deep/new.csv": planted})
+
+    content = {str(path.relative_to(ws.work)): path.read_text() for path in ws.work.rglob("*") if path.is_file()}
+    assert content == {
+        "models/orders.sql": "select 1", "seeds/orders.csv": "planted", "inputs/deep/new.csv": "planted",
+    }
+    assert (template / "seeds" / "orders.csv").read_text() == "template"
+
+
+@pytest.mark.parametrize("relpath", ["../escaped.txt", "a/../../escaped.txt", "{tmp_path}/escaped.txt"])
+def test_a_file_path_that_leaves_the_work_folder_is_refused(prepare, tmp_path, relpath):
+    source = write(tmp_path / "source.txt")
+
+    with pytest.raises(ValueError):
+        prepare(files={relpath.format(tmp_path=tmp_path): source})
+    assert list(tmp_path.rglob("escaped.txt")) == []
+
+
+def test_a_link_in_the_template_does_not_lead_a_file_outside(prepare, tmp_path):
+    """Refusing the file and copying the linked folder are both fine; writing through the link isn't."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    template = tmp_path / "template"
+    template.mkdir()
+    (template / "out").symlink_to(outside)
+
+    with contextlib.suppress(ValueError):
+        prepare(template=template, files={"out/escaped.txt": write(tmp_path / "source.txt")})
+    assert list(outside.iterdir()) == []
+
+
+def test_the_plugin_copy_brings_no_mcp_servers_of_its_own(prepare, version):
+    ws = prepare()
+
+    assert (ws.plugin / "skills" / "gl-recon" / "SKILL.md").read_text().startswith("---\nname: gl-recon")
+    assert not (ws.plugin / ".mcp.json").exists()
+    assert json.loads((ws.plugin / ".claude-plugin" / "plugin.json").read_text()) == {
+        "name": "gl-reconciler", "version": "0.1.0", "hooks": "./hooks/hooks.json",
+    }
+    assert (version / ".mcp.json").exists()
+    assert "mcpServers" in json.loads((version / ".claude-plugin" / "plugin.json").read_text())
+
+
+def test_a_bare_skill_folder_needs_no_manifest(workspace, tmp_path, runs):
+    skill = tmp_path / "versions" / "def456"
+    write(skill / "SKILL.md", "---\nname: review-contract\n---\n")
+    ws = workspace.prepare(
+        "run-1", skill, "review-contract", files={}, template=None, mcp_servers={}, env={}, tool_env=None, runs_root=runs,
+    )
+
+    assert ws.plugin.name == "review-contract"
+    assert [path.name for path in ws.plugin.iterdir()] == ["SKILL.md"]
+    assert json.loads(ws.mcp_path.read_text()) == {"mcpServers": {}}
+
+
+def test_only_the_given_servers_are_configured(prepare):
+    assert json.loads(prepare().mcp_path.read_text()) == {"mcpServers": SERVERS}
+
+
+# --- settings -----------------------------------------------------------------------------
+
+
+def test_the_sandbox_is_on_and_fails_closed(prepare):
+    config = settings(prepare())
+
+    assert config["disableClaudeAiConnectors"] is True
+    sandbox = {name: value for name, value in config["sandbox"].items() if name != "filesystem"}
+    assert sandbox == {
+        "enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False,
+        "failIfUnavailable": True, "network": {"allowedDomains": [], "strictAllowlist": True},
+    }
+
+
+def test_home_and_other_runs_cannot_be_read(prepare, runs):
+    denied = real_set(filesystem(prepare())["denyRead"])
+
+    assert real("~") in denied
+    assert str(runs.resolve()) in denied
+
+
+def test_scratch_left_by_other_sessions_cannot_be_read(prepare):
+    """Sandboxed Bash always uses /tmp/claude-<uid>, which every session shares."""
+    shared = Path(f"/tmp/claude-{os.getuid()}")
+    left = shared / f"evalcore-test-{uuid.uuid4().hex}"
+    left.mkdir(parents=True)
+    try:
+        denied = real_set(filesystem(prepare())["denyRead"])
+    finally:
+        left.rmdir()
+
+    assert real(shared) + "/" + left.name in denied
+    # The agent's own Bash still needs the folder itself.
+    assert not {real(shared), real("/tmp")} & denied
+
+
+def test_only_this_runs_folders_can_be_read(prepare):
+    """Not the run root: mcp.json and the fake tools' data are next to work/."""
+    ws = prepare()
+
+    assert real_set(filesystem(ws)["allowRead"]) == real_set([ws.work, ws.plugin, ws.tmp, ws.root / "zdot"])
+
+
+def test_the_tool_environment_and_its_real_interpreter_can_be_read(prepare, tool_env, tmp_path):
+    ws = prepare(tool_env=tool_env)
+
+    added = real_set(filesystem(ws)["allowRead"]) - real_set([ws.work, ws.plugin, ws.tmp, ws.root / "zdot"])
+    assert added == {real(tmp_path / "envs" / "tools"), real(tmp_path / "pythons" / "3.12.13")}
+
+
+def test_the_plugin_copy_cannot_be_written(prepare):
+    ws = prepare()
+    rules = filesystem(ws)
+
+    assert real_set(rules["denyWrite"]) == {str(ws.plugin)}
+    assert str(ws.tmp) in rules["allowWrite"]
+    assert real_set(rules["allowWrite"]) <= {str(ws.tmp), str(ws.work)}
+
+
+def test_permissions_allow_the_run_and_nothing_else(prepare):
+    ws = prepare()
+    permissions = settings(ws)["permissions"]
+
+    assert permissions["defaultMode"] == "dontAsk"
+    assert permissions["blockWritesOutsideWorkingDirectories"] is True
+    # Two slashes: an absolute path. One would be relative to the settings file.
+    assert set(permissions["allow"]) == {
+        "Bash", "Skill", "Agent", "mcp__internal-gl", "mcp__subledger",
+        f"Read(/{ws.work}/**)", f"Edit(/{ws.work}/**)", f"Read(/{ws.plugin}/**)",
+    }
+    assert {"WebFetch", "WebSearch"} <= set(permissions["deny"])
+
+
+def test_every_path_in_the_settings_is_a_real_path(prepare, tool_env):
+    """The sandbox compares real paths, so a rule on a symlink protects nothing."""
+    ws = prepare(tool_env=tool_env)
+    rules = filesystem(ws)
+    paths = [path for paths in rules.values() for path in paths if not path.startswith("~")]
+    file_rules = [re.fullmatch(r"(?:Read|Edit)\(/(/.*)/\*\*\)", rule) for rule in settings(ws)["permissions"]["allow"]]
+    paths += [match[1] for match in file_rules if match]
+
+    assert {str(ws.work), str(ws.plugin), str(ws.tmp)} <= set(paths)
+    assert [path for path in paths if os.path.realpath(path) != path] == []
+
+
+# --- environment and arguments ------------------------------------------------------------
+
+
+def test_the_environment_points_at_the_run_and_has_no_credentials(prepare, tool_env, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "leak")
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "leak")
+    ws = prepare(tool_env=tool_env)
+
+    assert ws.env["TMPDIR"] == ws.env["CLAUDE_CODE_TMPDIR"] == str(ws.tmp)
+    assert ws.env["ZDOTDIR"] == str(ws.root / "zdot")
+    assert real(ws.env["PATH"].split(":")[0]) == real(tool_env / "bin")
+    assert ws.env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1"
+    assert "leak" not in ws.env.values()
+
+
+@pytest.mark.skipif(not shutil.which("zsh"), reason="needs zsh, the shell Claude uses on macOS")
+def test_the_shell_gets_only_the_path_and_the_folders_variables(prepare, tool_env):
+    folder_env = {"DBT_PROFILES_DIR": ".", "ODD": "it's $HOME \"quoted\" $(echo run) `echo run` \\ end"}
+    ws = prepare(tool_env=tool_env, env=folder_env)
+
+    def shell(**env):
+        command = [shutil.which("zsh"), "-c", "/usr/bin/env -0"]
+        done = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30, check=True)
+        assert done.stderr == ""
+        return dict(item.split("=", 1) for item in done.stdout.split("\0") if item)
+
+    plain = shell()
+    seen = shell(ZDOTDIR=str(ws.root / "zdot"))
+    assert set(seen) - set(plain) - {"PATH", "ZDOTDIR"} == set(folder_env)
+    assert {name: seen[name] for name in folder_env} == folder_env
+    assert real(seen["PATH"].split(":")[0]) == real(tool_env / "bin")
+    assert "/usr/bin" in seen["PATH"].split(":")
+
+
+def test_the_arguments_work_with_claude(prepare, tmp_path):
+    cli = load("evalcore.claude_cli")
+    ws = prepare(mcp_servers={})
+    log = tmp_path / "calls.jsonl"
+    result = cli.run(
+        "Reconcile", model="claude-haiku-5-5", cwd=ws.work, env={**ws.env, "FAKE_CLAUDE_LOG": str(log)},
+        args=ws.args, timeout_s=30, stdout_path=tmp_path / "raw.jsonl", claude_bin=str(FAKE),
+    )
+
+    assert result.exit_code == 0, result.stderr_tail
+    call = json.loads(log.read_text())
+    argv = call["argv"]
+    assert call["cwd"] == str(ws.work)
+    assert call["prompt"] == "Reconcile"
+    assert argv[argv.index("--settings") + 1] == str(ws.settings_path)
+    assert argv[argv.index("--mcp-config") + 1] == str(ws.mcp_path)
+    assert argv[argv.index("--plugin-dir") + 1] == str(ws.plugin)
+    assert "--forward-subagent-text" in argv
+    [init] = [json.loads(line) for line in (tmp_path / "raw.jsonl").read_text().splitlines() if '"init"' in line]
+    assert sorted(init["tools"]) == sorted(BUILT_IN_TOOLS)
+
+
+# --- keeping the outcome ------------------------------------------------------------------
+
+
+@pytest.fixture
+def worked(workspace, prepare, tmp_path):
+    """A run that changed, created and deleted files, and linked to something outside."""
+    source = write(tmp_path / "source.txt", "before")
+    ws = prepare(files={"same.txt": source, "changed.txt": source, "deleted.txt": source})
+    before = workspace.snapshot(ws)
+    private = tmp_path / "private"
+    write(private / "secret.txt", "TOP-SECRET")
+    (ws.work / "changed.txt").write_text("after")
+    (ws.work / "deleted.txt").unlink()
+    write(ws.work / "out" / "report.md", "# Report")
+    (ws.work / "linked.txt").symlink_to(private / "secret.txt")
+    (ws.work / "linked-folder").symlink_to(private)
+    return ws, before
+
+
+def files_under(folder):
+    return {path.relative_to(folder).as_posix() for path in folder.rglob("*") if path.is_file()}
+
+
+def test_a_snapshot_is_a_hash_of_every_file(workspace, prepare, tmp_path):
+    ws = prepare(files={"a.txt": write(tmp_path / "a", "one"), "in/b.txt": write(tmp_path / "b", "two")})
+
+    assert workspace.snapshot(ws) == {"a.txt": sha("one"), "in/b.txt": sha("two")}
+
+
+def test_collect_keeps_the_files_that_were_created_or_changed(workspace, worked, tmp_path):
+    ws, before = worked
+    dest = tmp_path / "stored" / "run-1"
+    workspace.collect(ws, before, dest)
+
+    assert json.loads((dest / "before.json").read_text()) == before == {
+        "same.txt": sha("before"), "changed.txt": sha("before"), "deleted.txt": sha("before"),
+    }
+    kept = files_under(dest / "after")
+    assert {"changed.txt", "out/report.md"} <= kept <= {"changed.txt", "out/report.md", "linked.txt"}
+    assert (dest / "after" / "changed.txt").read_text() == "after"
+
+
+def test_collect_never_copies_what_a_link_points_to(workspace, worked, tmp_path):
+    ws, before = worked
+    dest = tmp_path / "stored"
+    workspace.collect(ws, before, dest)
+
+    stored = [path for path in dest.rglob("*") if path.is_file() and not path.is_symlink()]
+    assert stored
+    assert [path for path in stored if b"TOP-SECRET" in path.read_bytes()] == []
+
+
+def test_the_archive_has_the_whole_final_work_folder(workspace, worked, tmp_path):
+    ws, before = worked
+    workspace.collect(ws, before, tmp_path / "stored")
+
+    with tarfile.open(tmp_path / "stored" / "workspace.tar") as archive:
+        members = {os.path.normpath(member.name): member for member in archive.getmembers()}
+        assert {name for name, member in members.items() if member.isfile()} == {
+            "same.txt", "changed.txt", "out/report.md",
+        }
+        assert archive.extractfile(members["same.txt"]).read() == b"before"
+
+
+def test_a_very_large_file_is_listed_instead_of_copied(workspace, prepare, tmp_path):
+    ws = prepare()
+    before = workspace.snapshot(ws)
+    for name, size in {"huge.bin": 21 * MB, "large.bin": 19 * MB}.items():
+        with open(ws.work / name, "wb") as file:
+            file.truncate(size)
+    dest = tmp_path / "stored"
+    workspace.collect(ws, before, dest)
+
+    assert files_under(dest / "after") == {"large.bin"}
+    assert json.loads((dest / "skipped.json").read_text()) == [{"path": "huge.bin", "bytes": 21 * MB}]
+
+
+def test_collect_keeps_the_fake_tools_log(workspace, prepare, tmp_path):
+    ws = prepare()
+    line = '{"seq": 1, "server": "internal-gl", "tool": "get_balances"}\n'
+    (ws.root / "tool_calls.jsonl").write_text(line)
+    workspace.collect(ws, {}, tmp_path / "stored")
+
+    assert (tmp_path / "stored" / "tool_calls.jsonl").read_text() == line
+
+
+def test_a_run_without_tool_calls_has_an_empty_log(workspace, prepare, tmp_path):
+    workspace.collect(prepare(), {}, tmp_path / "stored")
+
+    assert (tmp_path / "stored" / "tool_calls.jsonl").read_text() == ""
+
+
+# --- cleanup ------------------------------------------------------------------------------
+
+
+def test_cleanup_removes_this_run_only(workspace, prepare, tmp_path):
+    ws, other = prepare("run-1"), prepare("run-2")
+    outside = write(tmp_path / "private" / "keep.txt")
+    (ws.work / "link").symlink_to(outside.parent)
+    locked = write(ws.work / "locked" / "file.txt").parent
+    locked.chmod(0o500)
+    try:
+        workspace.cleanup(ws)
+    finally:
+        if locked.exists():
+            locked.chmod(0o700)
+
+    assert not ws.root.exists()
+    assert other.work.is_dir()
+    assert outside.exists()
+
+
+@pytest.mark.parametrize("target", ["outside", "runs root", "link", "dots"])
+def test_cleanup_refuses_a_path_outside_the_runs_root(workspace, prepare, runs, tmp_path, target):
+    ws = prepare()
+    precious = write(tmp_path / "precious" / "keep.txt")
+    (runs / "link").symlink_to(precious.parent)
+    root = {
+        "outside": precious.parent,
+        "runs root": runs.resolve(),
+        "link": runs.resolve() / "link",
+        "dots": runs.resolve() / ".." / "precious",
+    }[target]
+
+    with pytest.raises(ValueError):
+        workspace.cleanup(dataclasses.replace(ws, root=root))
+    assert precious.exists()
+    assert ws.work.is_dir()
