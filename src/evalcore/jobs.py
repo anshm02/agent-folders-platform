@@ -184,6 +184,7 @@ class Worker:
 
     def _loop(self, until_idle: bool) -> None:
         with self._looping:
+            self._queue.open()
             try:
                 while not self._stopping.is_set():
                     try:
@@ -204,6 +205,7 @@ class Worker:
                     self._discard(job)
                 for job in self._jobs:
                     job.thread.join()
+                self._queue.close()
 
     def _step(self) -> bool:
         """Do what can be done now. True if a run was started or taken up for grading."""

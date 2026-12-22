@@ -49,12 +49,12 @@ def check_selection(case_ids: list[int], models: list[str], tries: int) -> None:
 
 
 def _per_run(store: Store, folder_id: str, case_id: int, model: str) -> tuple[tuple, str]:
-    # A run without a cost was cut off, so its length and tokens say nothing.
+    # A run without a cost was cut off or refused, so its length and tokens say nothing.
     for basis, column, value in (("case", "case_id", case_id), ("folder", "folder_id", folder_id)):
         mean = store.one(
             "SELECT avg(duration_ms) / 1000 AS seconds, avg(tokens_in + tokens_out) AS tokens, "
             f"avg(cost_usd) AS cost FROM runs WHERE {column} = ? AND model = ? "
-            "AND kind = 'test' AND status IN ('done', 'error') AND duration_ms IS NOT NULL AND cost_usd IS NOT NULL",
+            "AND kind = 'test' AND status IN ('done', 'error') AND duration_ms IS NOT NULL AND cost_usd > 0",
             (value, model),
         )
         if mean["seconds"] is not None:

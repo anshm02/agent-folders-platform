@@ -16,7 +16,8 @@ from evalcore import claude_cli
 from evalcore.runner import RunOutcome
 from evalcore.store import Store, now
 
-MAX_ATTEMPTS = 3  # of one try, whatever goes wrong; those that hit a rate limit don't count
+# Of one try. Crashes, results that can't be stored and killed processes count; rate limits and normal stops don't.
+MAX_ATTEMPTS = 3
 MAX_GRADINGS_LOST = 3
 FIRST_WAIT_S, LONGEST_WAIT_S = 60, 900
 GRADING_FAILED = "Grading failed: "
@@ -24,6 +25,8 @@ GRADING_FAILED = "Grading failed: "
 NEWEST = "SELECT max(rowid) FROM runs WHERE batch_id = ? GROUP BY case_id, model, try_no"
 TO_GRADE = "batch_id IS NOT NULL AND status IN ('done', 'error') AND graded_at IS NULL"
 CLAIMABLE = f"owner IS NULL AND (status = 'queued' OR ({TO_GRADE}))"
+
+_working: set[str] = set()  # the owner ids of the workers whose loop is running in this process
 
 
 def cancel(store: Store, batch_id: int) -> None:
@@ -65,6 +68,14 @@ class Queue:
         self._pid = os.getpid()
         self._start = claude_cli.process_start(self._pid)
         self._owner = f"{uuid.uuid4().hex} {self._pid} {self._start}"
+
+    def open(self) -> None:
+        """This worker's loop starts."""
+        _working.add(self._owner)
+
+    def close(self) -> None:
+        """It has ended, with all its threads. Whatever it still owns can be taken back."""
+        _working.discard(self._owner)
 
     # --- taking work
 
@@ -132,7 +143,7 @@ class Queue:
             elif outcome.rate_limit:
                 self._try_again(run, run["retried"], run["attempt"])
             else:
-                self._try_again(run, run["retried"] + (not stopping), run["attempt"] + 1)
+                self._try_again(run, run["retried"] + (not stopping), run["attempt"] + (not stopping))
             return False
 
     def graded(self, run: dict, problem: str | None = None) -> None:
@@ -210,15 +221,21 @@ class Queue:
     # --- what was left behind
 
     def abandoned(self, active: set[str]) -> list[dict]:
-        """What dead processes were doing, and what this worker was doing outside its `active` runs."""
+        """Left `running` or half graded by dead processes, ended workers, or this worker outside its `active` runs."""
         rows = self._store.all("SELECT * FROM runs WHERE owner IS NOT NULL")
         lost = [row for row in rows if row["owner"] == self._owner and row["id"] not in active]
         others = [row for row in rows if row["owner"] != self._owner]
-        if others and claude_cli.process_start(self._pid) == self._start:
+        if others and self._start and claude_cli.process_start(self._pid) == self._start:
             # If even this process weren't found, the list of processes would prove nothing.
-            alive = {owner for owner in {row["owner"] for row in others} if _is_alive(owner)}
+            alive = {owner for owner in {row["owner"] for row in others} if self._is_alive(owner)}
             lost += [row for row in others if row["owner"] not in alive]
         return lost
+
+    def _is_alive(self, owner: str) -> bool:
+        _, pid, start = owner.split(" ", 2)
+        if (int(pid), start) == (self._pid, self._start):
+            return owner in _working
+        return claude_cli.process_start(int(pid)) == start
 
     def take_back(self, run: dict, note: str = "") -> None:
         """Put abandoned work back in the queue: the run, or only its grading. Not without end."""
@@ -247,8 +264,3 @@ def _clean(text: str | None) -> str | None:
 
 def new_run_id() -> str:
     return uuid.uuid4().hex
-
-
-def _is_alive(owner: str) -> bool:
-    _, pid, start = owner.split(" ", 2)
-    return claude_cli.process_start(int(pid)) == start

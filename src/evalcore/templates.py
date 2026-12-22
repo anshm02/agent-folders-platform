@@ -58,7 +58,7 @@ def ready(
     if not (source / SCRIPT).is_file():
         return source
     for path in (source.resolve(), (source / SCRIPT).resolve()):
-        if not any(path.is_relative_to(root) for root in trusted_roots):
+        if not any(_is_inside(path, root) for root in trusted_roots):
             reason = f"{path} is outside the trusted folders"
             raise ValueError(f"{SCRIPT} of the workspace {source.name!r} was not run: {reason}")
 
@@ -70,6 +70,11 @@ def ready(
         if not _is_intact(home):
             _build(source, digest, home, env, tool_env, check_stop)
     return home / "files"
+
+
+def _is_inside(path: Path, root: Path) -> bool:
+    """By identity and not by name, because most Macs ignore letter case. `path` has its links resolved."""
+    return root.exists() and any(parent.samefile(root) for parent in (path, *path.parents))
 
 
 def _packages(tool_env: Path | None) -> list[str]:

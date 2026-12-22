@@ -49,7 +49,7 @@ class RunOutcome:
     final_text: str | None = None
     rate_limit: RateLimit | None = None
     login_required: bool = False
-    refused: str | None = None  # "account" or "model": what Claude refuses, now and for later runs
+    refused: str | None = None  # "account" or "model": what Claude would refuse in other runs too
 
 
 class AgentRunner(Protocol):
@@ -250,6 +250,9 @@ def _judge(done: RunResult, dest: Path, timeout_s: float, servers: set[str]) -> 
     stderr = done.stderr_tail.strip()
     reported = str(result.get("result") or "") if result.get("is_error") else "" if started else stderr
     api_status = result.get("api_error_status") or 0
+    # Claude Code's own messages have an `error`. After a real answer, account and model work, and what was
+    # refused is something that only this run asked for, such as a subagent's model.
+    answered = any(row.get("type") == "assistant" and not row.get("error") for row in rows)
 
     if done.rate_limit:
         return failed("infra_error", f"Rate limit: {reported or 'no answer'}", rate_limit=done.rate_limit)
@@ -257,9 +260,9 @@ def _judge(done: RunResult, dest: Path, timeout_s: float, servers: set[str]) -> 
         advice = f"Claude Code has no valid login. Start `claude` in a terminal and log in. ({reported})"
         return failed("infra_error", advice, login_required=True)
     if api_status in (402, 403) or NO_ACCESS.search(reported):
-        return failed("infra_error", f"Claude refused this account: {reported}", refused="account")
+        return failed("infra_error", f"Claude refused access: {reported}", refused=None if answered else "account")
     if api_status == 404 or NO_MODEL.search(reported):
-        return failed("infra_error", f"Claude refused this model: {reported}", refused="model")
+        return failed("infra_error", f"Claude refused a model: {reported}", refused=None if answered else "model")
     if api_status >= 500 or SERVICE_DOWN.search(reported):
         return failed("infra_error", f"Claude could not be reached: {reported}")
     if not started:
