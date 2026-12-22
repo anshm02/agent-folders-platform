@@ -229,6 +229,47 @@ def test_the_plugin_copy_leaves_out_everything_that_starts_programs(prepare, ver
     }
 
 
+def test_what_is_left_out_is_named_in_a_fixed_order(workspace, prepare, version):
+    assert workspace.left_out(version) == ["MCP servers", "hooks", "language servers", "monitors"]
+    assert workspace.left_out(prepare().plugin) == []
+
+
+@pytest.mark.parametrize(
+    ("path", "key", "name"),
+    [
+        (".mcp.json", "mcpServers", "MCP servers"),
+        ("hooks/hooks.json", "hooks", "hooks"),
+        (".lsp.json", "lspServers", "language servers"),
+        ("monitors/monitors.json", "monitors", "monitors"),
+    ],
+)
+def test_a_file_or_a_manifest_key_is_enough_to_be_named(workspace, tmp_path, path, key, name):
+    by_file, by_key = tmp_path / "by-file", tmp_path / "by-key"
+    write(by_file / path, "{}")
+    write(by_key / ".claude-plugin" / "plugin.json", json.dumps({"name": "x", key: "./elsewhere.json"}))
+
+    assert workspace.left_out(by_file) == [name]
+    assert workspace.left_out(by_key) == [name]
+
+
+@pytest.mark.parametrize("manifest", [None, '{"name": "x"}', "{broken", "[]", b"\xff\xfe"])
+def test_nothing_is_named_for_a_clean_folder_or_a_broken_manifest(workspace, tmp_path, manifest):
+    folder = tmp_path / "folder"
+    write(folder / "skills" / "x" / "hooks" / "notes.md", "Not a hook")
+    if manifest is not None:
+        path = write(folder / ".claude-plugin" / "plugin.json")
+        path.write_bytes(manifest if isinstance(manifest, bytes) else manifest.encode())
+
+    assert workspace.left_out(folder) == []
+
+
+def test_a_broken_manifest_does_not_hide_the_files(workspace, tmp_path):
+    write(tmp_path / "folder" / ".claude-plugin" / "plugin.json", "{broken")
+    write(tmp_path / "folder" / ".mcp.json", "{}")
+
+    assert workspace.left_out(tmp_path / "folder") == ["MCP servers"]
+
+
 def test_the_stored_version_is_not_changed(prepare, version):
     before = {name: (version / name).read_bytes() for name in files_under(version)}
     prepare()

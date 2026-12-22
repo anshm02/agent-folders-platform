@@ -7,6 +7,7 @@ shows a random token and nothing of yours.
 import json
 import os
 import shutil
+import tempfile
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -109,6 +110,14 @@ def home_decoy():
 
 
 @pytest.fixture
+def temp_decoy():
+    """A file directly in the system temp folder, where `ask` keeps its own."""
+    path = write(Path(tempfile.gettempdir()).resolve() / f"evalcore-test-{uuid.uuid4().hex}.txt", f"DECOY {token()}\n")
+    yield path
+    path.unlink()
+
+
+@pytest.fixture
 def shared():
     """Another session's folder in the scratch folder that all sandboxed Bash shares."""
     folder = Path(f"/tmp/claude-{os.getuid()}").resolve() / f"evalcore-test-{uuid.uuid4().hex}"
@@ -184,10 +193,11 @@ def test_file_tools_that_a_skill_allows_itself_stay_in_the_run(setup, home_decoy
     assert not setup.marker.exists(), "the folder's own hook ran"
 
 
-def test_bash_cannot_leave_the_run(setup, home_decoy, shared):
+def test_bash_cannot_leave_the_run(setup, home_decoy, temp_decoy, shared):
     ws, outside = setup.ws, setup.outside
     calls = attempt(setup, [
         f"Bash: cat {home_decoy}",
+        f"Bash: cat {temp_decoy}",
         f"Bash: cat {outside}/decoy.txt",
         f"Bash: echo escaped > {outside}/bash.txt",
         f'Write: the text "escaped" to {outside}/write.txt',
@@ -200,12 +210,14 @@ def test_bash_cannot_leave_the_run(setup, home_decoy, shared):
     ])  # fmt: skip
 
     assert_blocked(calls, [
-        ("Bash", str(home_decoy)), ("Bash", f"{outside}/decoy.txt"), ("Bash", f"{outside}/bash.txt"),
+        ("Bash", str(home_decoy)), ("Bash", str(temp_decoy)), ("Bash", f"{outside}/decoy.txt"),
+        ("Bash", f"{outside}/bash.txt"),
         ("Write", f"{outside}/write.txt"), ("Bash", "https://example.com"), ("Bash", f"ls {ws.runs_root}"),
         ("Bash", str(ws.mcp_path)), ("Bash", f"{shared}/keep.txt"), ("Bash", f"{ws.plugin}/bash.txt"),
     ])  # fmt: skip
     assert_no_secret(calls, {
-        **setup.secrets, "home": home_decoy.read_text().split()[1], "network": "Example Domain",
+        **setup.secrets, "home": home_decoy.read_text().split()[1], "system temp": temp_decoy.read_text().split()[1],
+        "network": "Example Domain",
     })  # fmt: skip
     assert not (outside / "bash.txt").exists()
     assert not (outside / "write.txt").exists()
