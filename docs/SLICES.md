@@ -38,6 +38,11 @@ Shared: work in the slice's worktree; tests first; fast tests use `tests/fixture
 - `results.compare(store, base_version, new_version, model) -> {fixed, broke, still_fails, still_passes, not_comparable}`; tests whose case version differs between the two are `not_comparable` with the reason.
 - `results.grader_stats(store)`: checked, agreed, by version; `results.to_check(store, n)`: unverified or random ungraded AI grades, stable order until answered; `results.corrections(store)`.
 
+## samples (`samples/<id>/`)
+- As specified in `SAMPLES.md`; every test imports and validates.
+- Every tool name or glob in a rule matches a tool in the folder's catalogue or a built-in one. A misspelt name in `tool_not_called` would always pass, so `cases.validate` refuses it.
+- For each rule, a hand-made good output passes and a hand-made bad output fails, before any live run.
+
 ## drafting (`drafting.py`)
 - `draft_tests(store, folder_id, n, model) -> [case rows]` (status draft, source `drafted`): the prompt holds the folder's files, stages, tool catalogue and test format; every draft is validated; invalid ones get one repair request and are then dropped with a note. A `skill_used` rule is added when missing.
 - `case_from_run(store, run_id) -> case row` (draft, source `from_run`): prompt, expected result from the run's final text, tool data from the logged fake-tool answers, input files when stored, criteria: `skill_used` plus AI-drafted ones when asked.
