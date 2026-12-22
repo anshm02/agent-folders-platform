@@ -1,1 +1,48 @@
-# agent-folders-platform
+# Agent folder platform: evaluation core
+
+Tests a skill folder by running it for real with Claude Code, in a sealed throwaway folder with fake tools. Grades each run with rules and an AI grader, and shows what failed and why in a local web page.
+
+*Draft: written during the build, checked against the finished product before it is called done.*
+
+## You need
+- macOS, [uv](https://docs.astral.sh/uv/), and Claude Code logged in with your subscription. No API key is used.
+
+## Start
+```
+scripts/setup.sh          # once
+uv run evalcore serve     # then open http://127.0.0.1:8300
+```
+Costs in the UI are what the same tokens would cost through the API. On a subscription you aren't billed for them, but they count toward your usage limits.
+
+## Test suites
+| Suite | Command | Uses your subscription |
+|---|---|---|
+| Fast | `uv run pytest -n auto` | no |
+| Live | `uv run pytest tests/live -m live` | yes, a few cents' worth |
+| Grader | `uv run python scripts/score_grader.py --version <version> --set held_out --repeats 3 --check` | yes |
+| UI | `uv run pytest tests/e2e -m e2e` | no |
+
+## Log your own sessions
+```
+uv run evalcore handrun install      # adds three hooks to ~/.claude/settings.json, after a backup
+uv run evalcore handrun status
+uv run evalcore handrun uninstall    # takes out exactly those hooks
+```
+After that, work in Claude Code as usual. A session is logged only if it used a skill or agent from a folder you registered; it then shows under **Runs → By hand**. Logs stay in `data/` on your laptop. They include what you typed and the files the session wrote.
+
+To try it without touching your settings:
+```
+uv run evalcore handrun settings --out /tmp/handrun.json
+claude --settings /tmp/handrun.json
+```
+
+## Good to know
+- **What a test run can reach:** its own folder, the fake tools, and Claude. Not your files, the internet or your real connectors.
+- **What is left out:** a folder's own hooks, language servers, monitors and MCP servers don't run in tests, because they would run outside the sandbox. The UI says when that applies.
+- **Don't open a terminal inside a run's temp folder:** when the run ends, everything still working in there is stopped.
+- **"Choose another runs root":** your shell's `TMPDIR` points into Claude Code's shared temp folder. Start from a normal terminal.
+- **`data/` isn't in git.** Back it up if you want to keep runs, labels and the grader's answer-key runs.
+
+## More
+- [Architecture](docs/ARCHITECTURE.md) · [Decisions](docs/DECISIONS.md) · [Design](docs/DESIGN.md) · [Answer key](docs/ANSWER_KEY.md)
+- Sample folders are exact copies of public ones; `samples/*/SOURCE.md` gives the source and licence. The prior-auth folder isn't openly licensed, so it is fetched for local use and never committed.
