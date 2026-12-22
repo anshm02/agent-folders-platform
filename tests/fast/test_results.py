@@ -144,10 +144,13 @@ def test_a_cancelled_test_has_not_run(lab, result_of):
         ([failed(), infra(), not_graded()], 2),
         ([passed(), failed(), passed()], 0),
         ([tried("error", error="Timeout"), infra(), infra()], 2),
+        ([passed(), QUEUED, RUNNING], 0),
+        ([failed(), tried(graded_at=None), infra()], 1),
     ],
 )
 def test_it_is_said_how_many_tries_have_no_verdict(lab, results, result_of, tries, not_counted):
-    """Otherwise "Passed 1 of 1" would hide that two tries could not be run."""
+    """Otherwise "Passed 1 of 1" would hide that two tries could not be run. A try whose verdict is still to come
+    is no such try."""
     case, cancelled, never = lab.case("november"), lab.case("cancelled"), lab.case("never")
     old, new = lab.new_version()
     lab.batch({case: [passed()] * 3}, version=old)

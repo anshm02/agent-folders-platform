@@ -3,9 +3,10 @@
 import time
 from dataclasses import asdict, dataclass
 
+from evalcore.asking import is_filled, object_schema
 from evalcore.bundle import RunBundle
 from evalcore.grader import version_store
-from evalcore.grader.asking import ask, is_filled, object_schema
+from evalcore.grader.asking import ask
 from evalcore.grader.quotes import Evidence, look_up
 from evalcore.grader.render import render
 from evalcore.grader.tags import block

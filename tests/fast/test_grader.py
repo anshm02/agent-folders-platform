@@ -41,6 +41,8 @@ from run_dirs import (
 )
 from run_dirs import answering as answer_of
 
+from evalcore import claude_cli
+
 RESETS_AT = 1797934800
 CALL_COST = 0.0125  # what the fake reports
 BALANCES = "mcp__internal-gl__get_balances"
@@ -588,6 +590,35 @@ def test_a_missing_claude_is_an_error_that_says_so(grader, bundle, tmp_path, mon
         grader.grade(bundle, [CAUSE])
 
     assert_plain(str(error.value))
+
+
+@pytest.mark.parametrize("trouble", ["no answer", "no claude"])
+def test_an_error_says_that_it_was_the_grader(grader, claude, bundle, tmp_path, monkeypatch, trouble):
+    """Drafting asks Claude too, through the same code."""
+    claude.script({"exit_code": 1, "stderr": "Not logged in. Please run /login"})
+    if trouble == "no claude":
+        monkeypatch.setenv("EVALCORE_CLAUDE_BIN", str(tmp_path / "gone" / "claude"))
+
+    with pytest.raises(grader.GraderError) as error:
+        grader.grade(bundle, [CAUSE])
+
+    assert str(error.value).startswith("The grader")
+
+
+def test_the_grader_has_ten_minutes_for_an_answer(grader, claude, bundle, monkeypatch):
+    limits = []
+    real = claude_cli.ask
+
+    def ask(prompt, **options):
+        limits.append(options["timeout_s"])
+        return real(prompt, **options)
+
+    monkeypatch.setattr(claude_cli, "ask", ask)
+    claude.script(says())
+
+    grader.grade(bundle, [CAUSE])
+
+    assert limits == [600]
 
 
 def store_nothing(path):

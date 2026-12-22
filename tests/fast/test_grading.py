@@ -216,11 +216,15 @@ def damage(lab, run_id, how):
         log.write_text("")
     elif how == "garbage":
         log.write_bytes(b"\x00\xff not a log\n" * 20)
+    elif how == "a line in the middle":
+        lines = log.read_text().splitlines(keepends=True)
+        lines[len(lines) // 2] = lines[len(lines) // 2][:20] + "\n"
+        log.write_text("".join(lines))
     else:
         log.write_text("".join(log.read_text().splitlines(keepends=True)[:2]))
 
 
-@pytest.mark.parametrize("how", [*LOST, "cut off"])
+@pytest.mark.parametrize("how", [*LOST, "cut off", "a line in the middle"])
 def test_a_run_without_its_log_is_never_a_failed_test(grading, lab, ai, only_try, how):
     graded, ungraded = lab.finished_run(slug="graded"), lab.finished_run(slug="ungraded")
     ai.answers(says("cause", "passed"))
