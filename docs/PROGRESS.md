@@ -10,7 +10,7 @@
 | handrun | merged after two review rounds; last fixes checked by the lead, with a real simulated hand run |
 | samples | second review: three small points, tests committed (78ba4ae), fixes being written |
 | grading-results | merged, approved in the second review |
-| drafting | built (226d798), 2310 tests pass, 4 real calls tried; first review running |
+| drafting | review round 1: seven points to fix before merging and some smaller ones, all accepted; tests being written |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
 | grader | merged after two review rounds; the last nine points fixed and checked by the lead. Tuning waits for the answer key |
