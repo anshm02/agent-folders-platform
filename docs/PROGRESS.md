@@ -8,9 +8,9 @@
 | claude-cli (with workspace) | merged; both live isolation tests pass on 99767c6 |
 | runner-jobs | merged after two review rounds; last five fixes checked by the lead; 1420 tests pass |
 | handrun | merged after two review rounds; last fixes checked by the lead, with a real simulated hand run |
-| samples | review round 1: tests committed (21e3e7b), fixes being written |
+| samples | review round 1 fixed (921b95b), 2464 tests pass; second review running |
 | grading-results | merged, approved in the second review |
-| drafting | failing tests committed (a2ff11c); code being written |
+| drafting | built (226d798), 2310 tests pass, 4 real calls tried; first review running |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
 | grader | merged after two review rounds; the last nine points fixed and checked by the lead. Tuning waits for the answer key |
