@@ -432,6 +432,24 @@ def test_a_wrong_step_is_a_problem(cases, place, step, words):
     assert_problem(cases.validate(with_rule(rule), CONFIG), "probe", place, *words)
 
 
+@pytest.mark.parametrize(
+    ("rule", "field"),
+    [
+        ({"type": "text", "in": "final", "regex": ""}, "regex"),
+        ({"type": "json_field", "path": "r.json", "field": "risk", "matches": ""}, "matches"),
+        ({"type": "tool_called", "tool": "Bash", "args": {"command": ""}}, "command"),
+        ({"type": "tool_not_called", "tool": "Bash", "args": {"command": ""}}, "command"),
+        (
+            {"type": "step_order", "first": {"tool": "Bash", "args": {"command": ""}}, "then": {"tool": "Edit"}},
+            "command",
+        ),
+    ],
+    ids=["text", "json_field", "tool_called", "tool_not_called", "step_order"],
+)
+def test_an_empty_regex_is_refused_because_it_matches_everything(cases, rule, field):
+    assert_problem(cases.validate(with_rule(rule), CONFIG), "probe", field)
+
+
 def test_only_regex_fields_are_read_as_regexes(cases):
     """`text.all` is plain text and `path` is a glob: '(a' and '*.csv' are fine there."""
     assert cases.validate(with_rule({"type": "text", "in": "final", "all": ["(a"]}), CONFIG) == []
@@ -593,9 +611,7 @@ def test_expected_rows_have_the_key_and_every_column(cases, missing):
 
 
 def test_contains_names_some_of_the_columns(cases):
-    rule = make_rule(
-        "table_rows", expected=[{"id": "A", "delta": 1, "cause": "fee"}], columns=["delta", "cause"]
-    )
+    rule = make_rule("table_rows", expected=[{"id": "A", "delta": 1, "cause": "fee"}], columns=["delta", "cause"])
     assert cases.validate(with_rule({**rule, "contains": ["cause"]}), CONFIG) == []
     assert_problem(cases.validate(with_rule({**rule, "contains": ["owner"]}), CONFIG), "contains", "owner")
     assert_problem(cases.validate(with_rule({**rule, "contains": "cause"}), CONFIG), "contains")
