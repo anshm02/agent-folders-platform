@@ -1,0 +1,4 @@
+#!/bin/sh
+# Every fake program of the tests is a symlink to this file. It runs the <link>.sh beside the link.
+# Never write a new executable instead: macOS scans each one on its first run, which takes seconds.
+exec /bin/sh "$0.sh" "$@"
