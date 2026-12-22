@@ -16,6 +16,7 @@
 | web-read | **merged** after two review rounds; the last fixes checked by the lead |
 | live | **merged**; first real run on 779b558: 15 passed in 424 s (log: `data/suite_logs/live-779b558.log`) |
 | web-write | 246 failing tests committed (91c39f0); code being written |
+| e2e | tests being written |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
 | grader | merged after two review rounds; the last nine points fixed and checked by the lead. Tuning waits for the answer key |
