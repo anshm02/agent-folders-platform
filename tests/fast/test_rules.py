@@ -1072,13 +1072,12 @@ def test_the_tool_environment_can_be_set(run, monkeypatch, tmp_path):
     bin = tmp_path / "other-env" / "bin"
     bin.mkdir(parents=True)
     (bin / "python").symlink_to(TOOL_PYTHON.resolve())
-    (bin / "only-here").write_text("#!/bin/sh\nexit 7\n")
-    (bin / "only-here").chmod(0o755)
+    (bin / "only-here").symlink_to("/usr/bin/false")  # exits with 1; a command that isn't found, with 127
     bundle = run(work=NOTES)
 
-    fails(command("only-here", exit=7), bundle)
+    fails(command("only-here", exit=1), bundle)
     monkeypatch.setenv("EVALCORE_TOOL_ENV", str(bin.parent))
-    passes(command("only-here", exit=7), bundle)
+    passes(command("only-here", exit=1), bundle)
 
 
 def test_a_command_can_write_in_its_copy_and_its_temp_folder(run):
