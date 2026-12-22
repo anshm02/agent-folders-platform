@@ -21,4 +21,8 @@
 **Known test problem**
 - `test_a_timeout_leaves_no_grandchild` fails now and then. Cause, measured: macOS scans every new executable on its first run (median 1.4 s, up to 8.5 s), and the tests create many. A fixed launcher is being built. Longer time limits did not fix it.
 
+**First real runs through the queue (22 December 2026, `slice/runner-jobs` at 65f944d)**
+- `gl-reconciler`, Haiku, 2 tries at once: 13 s in total, about $0.005 each (API-equivalent). Both found exactly the two planted breaks; output, tool calls and trace were stored, and a rule judged them.
+- Haiku used the `gl-recon` skill in one try and not in the other, so sample tests must not assume a skill is always used.
+
 To resume: read `DESIGN.md`, `PLAN.md`, `SAMPLES.md`, this file and `git log --all --oneline`.
