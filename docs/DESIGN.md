@@ -45,6 +45,7 @@ flowchart LR
 | `faketools/server.py` | stdio MCP server, standard library only |
 | `trace.py` | raw stream or session transcript → steps |
 | `cases.py` | test format, validation, versions |
+| `bundle.py` | `load(run_dir, case, stages=None) -> RunBundle(run_dir, case, trace, files, tool_calls)`: everything grading may look at |
 | `rules.py` | deterministic checks |
 | `runner.py` | one try; `AgentRunner` protocol |
 | `jobs.py` | queue, concurrency, back-off, estimate |
@@ -140,7 +141,7 @@ Each call appends `{seq, server, tool, arguments, result, writes, is_error, ts}`
 - `command` and `sql` run on a fresh copy of the stored workspace, inside `sandbox-exec` with no network and writes only in that copy, because they execute files an agent wrote.
 
 ### AI grader (`grader/`)
-`grade(bundle, criteria, version) -> list[AIGrade(criterion_id, verdict, reason, evidence[{quote, where}], verified)]`. A version is a directory `grader/versions/vN/` with `config.json` (model, effort, options, note, parent) and prompts. The grader sees the task, expected result, criterion and instructions, the steps, and the output files, all marked as untrusted data. It answers with JSON (`--json-schema`), with no tools. Quotes are checked in code against the run (whitespace and quote marks normalised). A bad quote gets one repair request. **A pass with no verified quote becomes a fail** and joins the check queue: a false pass is the worst error.
+`grade(bundle, criteria, version) -> list[AIGrade(criterion_id, verdict, reason, evidence[{quote, where, verified}])]`, raising `RateLimited`. A version is a directory `grader/versions/vN/` with `config.json` (model, effort, options, note, parent) and prompts. The grader sees the task, expected result, criterion and instructions, the steps, and the output files, all marked as untrusted data. It answers with JSON (`--json-schema`), with no tools. Quotes are checked in code against the run (whitespace and quote marks normalised). A bad quote gets one repair request. **A pass with no verified quote becomes a fail** and joins the check queue: a false pass is the worst error.
 
 ## Isolation
 Each run gets `<tmp>/agent-evals/<run_id>/` with `work/` (cwd), `plugin/<name>/` (read-only copy of the folder version), `tmp/`, `zdot/`, `settings.json` and `mcp.json`.
@@ -157,6 +158,7 @@ A `Stop` + `SubagentStop` + `SessionEnd` hook runs a standard-library script. It
 - **Sources:** good runs; runs from broken copies (`answer_key/broken/<folder>/<what>/`); planted mistakes made by editing the output of a stored run.
 - **Target:** about 60 items and 150 or more labels over all five folders, with at least 40% fails.
 - **Split:** by item and stratified by folder and source. Items derived from the same base run stay on the same side. Labels in `answer_key/{tuning,held_out}/`, run copies in `data/answer_key/{tuning,held_out}/`.
+- **Label file:** `{run_id, folder, case, source: good|broken|planted, base, note, labels: [{criterion_id, verdict, because}]}`. Its run copy is a run directory plus `case.json`.
 - **Human labels** come from `reviews`, are merged at scoring time, and win.
 - **Score** with `scripts/score_grader.py`: agreement, false passes (as a share of labels that should fail), false fails, 3× repeat consistency, quote verification.
 
