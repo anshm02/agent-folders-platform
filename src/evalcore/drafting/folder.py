@@ -20,7 +20,6 @@ FILE_LIMIT = 100_000
 MIN_SHOWN = 500
 NAMES_LIMIT = 20_000  # of the files that don't fit
 INSTRUCTIONS = re.compile(r"(.*/)?SKILL\.md|(\.claude/)?(agents|commands)/.*\.md")
-NOT_SECRET = re.compile(r"\.claude/((skills|agents|commands)/.*\.md)")
 
 
 @dataclass(frozen=True)
@@ -97,15 +96,9 @@ def fit(root: Path, names: list[str], limit: int, room: int) -> tuple[list[str],
     return texts[:count], names[count:]
 
 
-def is_hidden(name: str) -> bool:
-    """Hidden files may hold keys. The instructions in .claude don't."""
-    known = NOT_SECRET.fullmatch(name)
-    return any(part.startswith(".") for part in (known[1] if known else name).split("/"))
-
-
 def file_renderer(root: Path, name: str) -> Callable[[int], str]:
     """Gives the file's block with at most so many characters of its text."""
-    if is_hidden(name):
+    if folders.is_hidden(name):
         return lambda limit: wrap("file", "", path=name, status="hidden, so only its name is shown")
     document = documents.read(root / name, READ_TIMEOUT_S)
     if document is None:

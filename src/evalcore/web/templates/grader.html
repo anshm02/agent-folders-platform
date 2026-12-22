@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% import "parts.html" as parts %}
+{% macro as_is(text) %}{{ text }}{% endmacro %}
+{% block title %}Grader{% endblock %}
+{% block content %}
+<h1>How grading works</h1>
+<dl class="summary">
+<div><dt>Rule</dt><dd>For what can be checked exactly, such as which tool was called or what a file holds. Code decides.</dd></div>
+<div><dt>AI grader</dt><dd>For what is written in words. {% if in_use and in_use.model %}{{ in_use.model|model }}{% else %}A model{% endif %} reads the run, marks a criterion as passed or failed, and quotes its evidence. Code checks that each quote is really in the run.</dd></div>
+<div><dt>Person</dt><dd>When someone disagrees with a grade, their own counts instead.</dd></div>
+</dl>
+
+<section>
+<h2>Can you trust the AI grader?</h2>
+{% if checked.checked %}
+<p class="score">{{ checked.agreed }} of {{ checked.checked }} checked grades were right</p>
+{% else %}
+<p>Nobody has checked a grade yet.</p>
+{% endif %}
+</section>
+
+<section>
+<h2>Versions</h2>
+<p>The answer key holds runs whose right grades are known. The score says how often a version gave the right one.</p>
+<ul class="cards">
+{% for version in versions %}
+<li data-test="grader-version">
+<div>
+<h3>{{ version.id }} <span class="note-of">{{ version.note or "" }}</span>
+{% if in_use and version.id == in_use.id %}<span class="tag">In use</span>{% endif %}</h3>
+{% if version.problem is defined %}
+<p class="problem">{{ version.problem }}</p>
+{% else %}
+<p class="quiet">{{ version.model|model }} · {{ version.created_at|when }}</p>
+{% endif %}
+<p>{% if version.id in checked_by_version %}{% set people = checked_by_version[version.id] %}People found {{ people.agreed }} of {{ people.checked }} right{% else %}No grade checked by a person{% endif %}</p>
+</div>
+<div>
+{% for name, label in [("held_out", "Answer key, items kept aside"), ("tuning", "Answer key, items it was tuned on")] if name in scores.get(version.id, {}) %}
+{% set score = scores[version.id][name] %}
+<h4>{{ label }}</h4>
+<table class="facts">
+<tr><th scope="row">Right grades</th><td>{{ score.agreement|default(none)|percent }}</td></tr>
+<tr><th scope="row">Passed what should fail</th><td>{{ score.false_pass_rate|default(none)|percent }}</td></tr>
+<tr><th scope="row">Same grade when asked again</th><td>{{ score.consistency|default(none)|percent }}</td></tr>
+<tr><th scope="row">Quotes found in the run</th><td>{{ score.quotes_verified|default(none)|percent }}</td></tr>
+</table>
+{% else %}
+<p class="quiet">Not scored on the answer key yet</p>
+{% endfor %}
+</div>
+</li>
+{% endfor %}
+</ul>
+</section>
+
+<section>
+<h2>Grades to check</h2>
+{% if to_check %}
+<p>First those without a quote that code found in the run, then a random mix.</p>
+{% else %}
+<p>There is nothing to check.</p>
+{% endif %}
+{% for grade in to_check %}
+<article class="criterion" data-test="to-check">
+<header><h3>{{ grade.text }}</h3>{{ parts.result(grade.verdict) }}</header>
+<p class="quiet"><a href="{{ to.run(grade.run_id) }}">{{ grade.title or "Untitled run" }}</a> on {{ grade.model|model }} · AI grader {{ grade.grader_version }}</p>
+<p>{{ grade.reason }}</p>
+{% if grade.evidence %}
+<details><summary>Evidence</summary>{{ parts.quotes(grade.evidence, as_is) }}</details>
+{% endif %}
+</article>
+{% endfor %}
+</section>
+
+<section>
+<h2>Where people corrected the grader</h2>
+{% if corrections %}
+<table class="stacked">
+<thead><tr><th scope="col">Test and criterion</th><th scope="col">AI grader</th><th scope="col">Person</th><th scope="col">Why</th></tr></thead>
+<tbody>
+{% for one in corrections %}
+<tr data-test="correction">
+<td><a href="{{ to.run(one.run_id) }}">{{ one.title or "Untitled run" }}</a> <span class="quiet">{{ one.text }}</span></td>
+<td data-label="AI grader">{{ parts.result(one.ai_verdict) }}</td>
+<td data-label="Person">{{ parts.result(one.human_verdict) }}</td>
+<td data-label="Why">{{ one.why or "No reason given" }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% else %}
+<p>Nobody has corrected a grade yet.</p>
+{% endif %}
+</section>
+{% endblock %}

@@ -22,6 +22,7 @@ SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 SKILL_PATH = re.compile(r"(\.claude/)?skills/[^/]+/SKILL\.md")
 AGENT_PATH = re.compile(r"(\.claude/)?agents/[^/]+\.md")
 FRONTMATTER = re.compile(r"\A---[ \t]*\n(.*?)^---[ \t]*$", re.DOTALL | re.MULTILINE)
+INSTRUCTIONS_IN_CLAUDE = re.compile(r"\.claude/((skills|agents|commands)/.*\.md)")
 COMMA_OUTSIDE_PARENTHESES = re.compile(r",(?![^()]*\))")
 
 
@@ -60,6 +61,12 @@ def read_file(root: str | Path, rel: str) -> bytes:
     if not path.is_relative_to(Path(root).resolve()):
         raise ValueError(f"Path leaves the folder: {rel}")
     return path.read_bytes()
+
+
+def is_hidden(name: str) -> bool:
+    """Hidden files may hold keys, so they are shown by name only. The instructions in .claude aren't hidden."""
+    known = INSTRUCTIONS_IN_CLAUDE.fullmatch(name)
+    return any(part.startswith(".") for part in (known[1] if known else name).split("/"))
 
 
 def hash_folder(root: str | Path) -> str:
@@ -136,19 +143,24 @@ def _read_manifest(root: Path) -> dict:
 
 
 def _frontmatter(root: Path, rel: str) -> dict:
-    """The YAML block at the top of a file. Real folders have broken ones, so this never fails."""
-    text = read_file(root, rel).decode("utf-8-sig", errors="replace").replace("\r\n", "\n")
+    return split_front_matter(read_file(root, rel).decode("utf-8-sig", errors="replace"))[0]
+
+
+def split_front_matter(text: str) -> tuple[dict, str]:
+    """The YAML block at the top of a file, and the text without it. Real folders have broken ones, so this never
+    fails. A block with nothing usable in it stays in the text."""
+    text = text.replace("\r\n", "\n")
     match = FRONTMATTER.match(text)
     if not match:
-        return {}
+        return {}, text
     try:
         meta = yaml.safe_load(match[1])
     except (yaml.YAMLError, ValueError):
         meta = None
-    if isinstance(meta, dict):
-        return meta
-    pairs = (line.split(":", 1) for line in match[1].splitlines() if re.match(r"[\w-]+:", line))
-    return {key: value.strip().strip("\"'") for key, value in pairs}
+    if not isinstance(meta, dict):
+        pairs = (line.split(":", 1) for line in match[1].splitlines() if re.match(r"[\w-]+:", line))
+        meta = {key: value.strip().strip("\"'") for key, value in pairs}
+    return meta, text[match.end() :] if meta else text
 
 
 # --- Registered folders
@@ -256,6 +268,11 @@ def current_version(store: Store, folder_id: str) -> dict | None:
     )
 
 
+def versions(store: Store, folder_id: str) -> list[dict]:
+    """The newest first, also the copies that a session used."""
+    return store.all("SELECT * FROM folder_versions WHERE folder_id = ? ORDER BY number DESC", (folder_id,))
+
+
 def version_id(store: Store, folder_id: str, digest: str) -> int | None:
     """The newest version with these contents."""
     row = store.one("SELECT max(id) AS id FROM folder_versions WHERE folder_id = ? AND hash = ?", (folder_id, digest))
@@ -283,7 +300,7 @@ def _add_version(store: Store, folder_id: str, digest: str, *, from_copy: bool =
     from evalcore.handrun import registry  # here, because it needs this module
 
     current = current_version(store, folder_id)
-    changed = _changed_files(store, current["hash"], digest) if current else []
+    changed = changed_files(store, current["hash"], digest) if current else []
     number = store.one("SELECT max(number) AS last FROM folder_versions WHERE folder_id = ?", (folder_id,))["last"]
     cursor = store.execute(
         "INSERT INTO folder_versions (folder_id, number, hash, created_at, files_changed, from_copy) "
@@ -317,6 +334,6 @@ def _snapshot(store: Store, source: Path) -> str:
     return digest
 
 
-def _changed_files(store: Store, old_hash: str, new_hash: str) -> list[str]:
+def changed_files(store: Store, old_hash: str, new_hash: str) -> list[str]:
     old, new = (_digests(store.path("versions", digest)) for digest in (old_hash, new_hash))
     return sorted(rel for rel in old.keys() | new.keys() if old.get(rel) != new.get(rel))

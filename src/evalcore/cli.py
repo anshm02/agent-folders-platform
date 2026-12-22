@@ -1,12 +1,19 @@
 """`evalcore …`"""
 
 import argparse
+import errno
 import os
+import socket
 import sys
+import webbrowser
 from pathlib import Path
 
 from evalcore.handrun import install, registry
 from evalcore.store import Store
+
+HOST, PORT = "127.0.0.1", 8300
+REPOSITORY = Path(__file__).parents[2]
+TOOL_ENV = REPOSITORY / ".eval-env"  # programs that agents may use, such as dbt; scripts/setup.sh makes it
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -21,12 +28,18 @@ def main(argv: list[str] | None = None) -> int:
 
 def data_dir() -> Path:
     """`data/` in the repository, unless EVALCORE_DATA names another folder."""
-    return Path(os.environ.get("EVALCORE_DATA") or Path(__file__).parents[2] / "data").absolute()
+    return Path(os.environ.get("EVALCORE_DATA") or REPOSITORY / "data").absolute()
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="evalcore")
-    handrun = parser.add_subparsers(required=True).add_parser("handrun", help="log your own Claude Code sessions")
+    areas = parser.add_subparsers(required=True)
+    serve = areas.add_parser("serve", help="open the web pages and run what is queued")
+    serve.add_argument("--port", type=int, default=PORT)
+    serve.add_argument("--data", type=Path, help="the data folder, instead of the usual one")
+    serve.add_argument("--no-open", action="store_true", help="don't open a browser")
+    serve.set_defaults(run=_serve)
+    handrun = areas.add_parser("handrun", help="log your own Claude Code sessions")
     commands = handrun.add_subparsers(required=True)
     for name, run, about in [
         ("install", _install, "add the hook to your Claude Code settings"),
@@ -40,6 +53,48 @@ def _parser() -> argparse.ArgumentParser:
     command.add_argument("--out", type=Path, required=True)
     command.set_defaults(run=_write_settings)
     return parser
+
+
+def _serve(args: argparse.Namespace) -> None:
+    """Pages and worker in this one process, until Ctrl-C."""
+    import uvicorn  # these load slowly, and the other commands don't need them
+
+    from evalcore import grading, jobs, runner, web
+
+    with _listen(args.port) as listening:
+        store = Store(args.data or data_dir())
+        agent = runner.ClaudeCodeRunner(tool_env=TOOL_ENV if TOOL_ENV.is_dir() else None)
+        worker = jobs.Worker(store, agent, grading.grade_run)
+        address = f"http://{HOST}:{listening.getsockname()[1]}"
+        server = uvicorn.Server(uvicorn.Config(web.create_app(store, worker), log_level="warning"))
+        worker.start()
+        try:
+            print(f"Agent folders are at {address}\nData: {store.dir}\nStop with Ctrl-C.", flush=True)
+            if not args.no_open:
+                webbrowser.open(address)  # it waits, because the port already listens
+            server.run(sockets=[listening])
+        except KeyboardInterrupt:
+            print("Stopping. Runs that are going on go back into the queue.")
+        finally:
+            worker.stop()
+
+
+def _listen(port: int) -> socket.socket:
+    """Only this computer can connect."""
+    listening = socket.socket()
+    listening.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # a stopped server holds its port for a while
+    try:
+        listening.bind((HOST, port))
+        listening.listen()
+    except OSError as error:
+        listening.close()
+        if error.errno == errno.EADDRINUSE:
+            raise ValueError(f"Port {port} is taken. Choose another one with --port.") from error
+        raise
+    except OverflowError as error:
+        listening.close()
+        raise ValueError(f"There is no port {port}. Choose one from 1 to 65535.") from error
+    return listening
 
 
 def _install(args: argparse.Namespace) -> None:

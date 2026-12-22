@@ -1,0 +1,39 @@
+{% extends "folder.html" %}
+{% set tab = "Files" %}
+{% macro branch(tree) %}
+<ul>
+{% for label, inside in tree.items() %}
+{% if inside is mapping %}
+<li><span class="quiet">{{ label }}/</span>{{ branch(inside) }}</li>
+{% else %}
+<li><a href="{{ to.file(folder.id, inside, asked_version) }}"{% if inside == name %} aria-current="page"{% endif %}>{{ label }}</a></li>
+{% endif %}
+{% endfor %}
+</ul>
+{% endmacro %}
+{% block page %}
+<div class="versions">
+<p><strong>v{{ chosen.number }}</strong>{% if chosen.id == live.id %}, the live version{% endif %}</p>
+{% if versions|length > 1 %}
+<details>
+<summary>Show another version</summary>
+<ul>
+{% for version in versions if version.id != chosen.id %}
+<li><a href="{{ version.address }}">v{{ version.number }}</a> <span class="quiet">{{ version.created_at|when }}</span></li>
+{% endfor %}
+</ul>
+</details>
+{% endif %}
+</div>
+<div class="files">
+<nav class="tree" aria-label="Files">{{ branch(tree) }}</nav>
+{% if file %}
+<section aria-label="{{ name }}">
+<h2 class="path">{{ name }}</h2>
+<div class="sheet" data-test="file">{{ parts.file(file) }}</div>
+</section>
+{% else %}
+<p>Choose a file to read it.</p>
+{% endif %}
+</div>
+{% endblock %}
