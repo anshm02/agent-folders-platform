@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -304,6 +305,14 @@ def test_a_test_or_version_of_another_folder_is_refused(sample, start, tmp_path)
     assert all_runs(sample) == []
 
 
+def test_a_test_whose_template_is_missing_is_refused(sample, start):
+    lost = sample.add_case("lost-files", workspace="old-shop")
+
+    with pytest.raises(ValueError, match="lost-files.*old-shop|old-shop.*lost-files"):
+        start([sample.add_case("good"), lost])
+    assert all_runs(sample) == [] == sample.store.all("SELECT * FROM batches")
+
+
 @pytest.mark.parametrize("wrong", [{"tries": 0}, {"tries": -1}, {"models": []}, {"case_ids": []}])
 def test_nothing_to_run_is_refused(jobs, sample, wrong):
     options = {"case_ids": [sample.add_case("november")], "models": [MODEL], "tries": 1, **wrong}
@@ -590,13 +599,16 @@ def test_a_reason_that_sqlite_refuses_still_stops_the_batch(sample, start, new_w
     assert "log in" in batch_row(sample, batch)["error"]
 
 
-@pytest.mark.parametrize("kind", ["a number too large", "no outcome"])
+@pytest.mark.parametrize("kind", ["a number too large", "no outcome", "a list as cost", "a list as tokens"])
 @pytest.mark.parametrize("times", [1, 2])
 def test_a_result_that_cannot_be_recorded_uses_the_retry(
     jobs, sample, start, new_worker, drain, grader, outcome, kind, times
 ):
     def unstorable(request):
-        return outcome(tokens_in=2**70) if kind == "a number too large" else None
+        return {
+            "a number too large": outcome(tokens_in=2**70), "no outcome": None,
+            "a list as cost": outcome(cost_usd=[0.02]), "a list as tokens": outcome(tokens_out=[40]),
+        }[kind]  # fmt: skip
 
     batch = start()
     runner = Scripted(outcome(), *[unstorable] * times)
@@ -608,6 +620,58 @@ def test_a_result_that_cannot_be_recorded_uses_the_retry(
     assert all_runs(sample, batch)[0]["error"]
     assert len(grader.graded) == (last == "done")
     assert jobs.progress(sample.store, batch)["status"] == "done"
+
+
+def test_a_result_is_stored_once_a_busy_database_is_free_again(
+    jobs, sample, start, new_worker, grader, outcome
+):
+    """That passes by itself, so the run isn't given up and the agent isn't started again."""
+    sample.store.execute("PRAGMA busy_timeout = 20")  # else SQLite itself waits for longer than the test
+    other = sqlite3.connect(sample.store.dir / "evalcore.db", isolation_level=None, check_same_thread=False)
+    returned = threading.Event()
+
+    def while_another_program_writes(request):
+        other.execute("BEGIN IMMEDIATE")
+        returned.set()
+        return outcome()
+
+    batch = start()
+    runner = Scripted(while_another_program_writes)
+    try:
+        new_worker(runner).start()
+        assert returned.wait(10)
+        time.sleep(0.3)
+        assert statuses(sample, batch) == ["running"], "the database was busy all this time"
+        other.execute("ROLLBACK")
+        wait_for(lambda: jobs.progress(sample.store, batch)["status"] == "done", "the batch is done")
+    finally:
+        other.close()
+
+    assert statuses(sample, batch) == ["done"]
+    assert len(runner.requests) == len(grader.graded) == 1
+
+
+def test_grading_that_ends_its_thread_is_given_up_after_three_times(
+    jobs, sample, start, new_worker, grader, clock, outcome
+):
+    batch = start()
+    grader.problems = [SystemExit() for _ in range(20)]
+    runner = Scripted(outcome())
+    new_worker(runner).start()
+
+    def settled():
+        clock.advance(60)  # the worker looks for lost runs only now and then
+        return jobs.progress(sample.store, batch)["status"] == "done" or len(grader.attempts) > 4
+
+    wait_for(settled, "the worker gives up")
+    assert (len(grader.attempts), len(runner.requests)) == (3, 1)
+    [run] = all_runs(sample, batch)
+    assert (run["status"], run["final_text"]) == ("done", "Reconciled."), "the agent did its work"
+    assert "could not be graded" in run["error"]
+    progress = jobs.progress(sample.store, batch)
+    assert (progress["status"], progress["done"]) == ("done", 1)
+    [error] = progress["errors"]
+    assert "could not be graded" in error
 
 
 def test_a_run_that_the_worker_itself_loses_uses_the_retry(jobs, sample, start, new_worker, grader, clock, outcome):

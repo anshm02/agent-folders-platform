@@ -471,6 +471,22 @@ def test_an_agent_that_destroys_its_work_folder_has_failed(runner, sample, tmp_p
     assert precious.read_text() == "keep"
 
 
+def test_a_new_work_folder_in_the_place_of_the_old_one_is_judged_as_it_is(runner, sample, tmp_path):
+    log = stream(sample, INIT, result("All reconciled.", False))
+    code = f'work=$(pwd)\ncat "{log}"\nrm -rf "$work"\nmkdir "$work"\necho 4321.17 > "$work/report.md"\n'
+    statement = write(tmp_path / "stored" / "0a1b2c", "Closing balance\n")
+    attempt = Tries(runner, sample, claude_bin=str(shell_program(tmp_path / "renew", code)))
+    outcome = attempt(files={"statement.txt": statement})
+
+    assert (outcome.status, outcome.error) == ("done", None)
+    assert set(attempt.kept("before.json")) == {"statement.txt"}
+    assert files_in(attempt.dest() / "after") == {"report.md": b"4321.17\n"}
+    with tarfile.open(attempt.dest() / "workspace.tar") as archive:
+        names = {name.removeprefix("./") for name in archive.getnames()}
+    assert "report.md" in names and "statement.txt" not in names
+    attempt.assert_cleaned_up()
+
+
 def test_files_that_we_could_not_store_are_an_infrastructure_error(attempt):
     (attempt.dest() / "workspace.tar").mkdir(parents=True)  # so the archive can't be written
     outcome = attempt()
