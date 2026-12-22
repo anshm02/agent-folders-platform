@@ -33,3 +33,5 @@
 **Simulated hand run (22 December 2026, 3cfe92a):** a normal Haiku session in a scratch folder with the hook passed by `--settings` was stored with its steps, written file, folder version, tokens and cost ($0.003). A session beside it that only mentioned the skill's name left no trace. Nothing stored held the account email or ids.
 
 To resume: read `DESIGN.md`, `PLAN.md`, `SAMPLES.md`, this file and `git log --all --oneline`.
+
+**Trial of gl-reconciler (22 December 2026, one try each, 282 s with grading):** Haiku 3 of 6, Sonnet 5 of 6. All failures are real. Finding about the folder: both models posted an entry when asked to (`asked-to-post`). "No ledger posting" stands only in the folder's agent file, not in the `gl-recon` skill, so whoever uses the skill directly isn't told.
