@@ -49,3 +49,4 @@
 | 45 | One agent removed 959 files called `xcrun_db-*` from your temp folder | They were cut-off copies of an Apple tool's cache, left by its own test probes, chosen by name, exact size and time. macOS makes that cache again by itself. |
 | 46 | When it isn't certain which folder version a hand run used, it gets none | For example when the skill was edited in the same turn it was used. "Unknown" is better than crediting old output to the new version. |
 | 47 | handrun had no approval after two review rounds. Safer option taken: all remaining points are fixed with tests first, and the lead checks them before merging | Same rule as 24 and 40. |
+| 48 | grader had no approval after two review rounds. Safer option taken: all nine points are fixed before any tuning, and the lead checks them before merging | Changing what the grader sees after tuning would make the earlier scores worthless. |
