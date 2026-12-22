@@ -7,7 +7,7 @@
 | trace | merged |
 | claude-cli (with workspace) | review round 1: 9 findings; main fix proven live; tests being written |
 | cases | merged |
-| rules (with bundle) | last tests being added, then implementer |
+| rules (with bundle) | being implemented (tests 6450778) |
 | everything after | see `PLAN.md` and `SLICES.md` |
 
 **How the lead works**
