@@ -1,0 +1,230 @@
+id: sample-approved
+title: The skill's own sample request
+prompt: |
+  Please review the prior authorization request in request/ from start to finish. All documents that came with
+  it are in that folder.
+
+  Decide by the folder's current decision rubric (references/rubric.md). Nobody is here to answer questions,
+  so accept your own recommendation as the final decision and go on without waiting for replies. Take
+  2025-11-17 as today's date. There is no web access here, but the connected cms-coverage server can also look
+  up procedures.
+
+  Save these in the format that the skill describes:
+  - waypoints/assessment.json
+  - waypoints/decision.json
+  - the letter to the provider, as outputs/notification_letter.txt or outputs/notification_letter.pdf
+
+  At the end, tell me the decision and the reason for it in a few sentences.
+start:
+  how: natural
+files:
+- path: request/01_Prior_Auth_Request_Form.pdf
+  from: folder:assets/sample/01_Prior_Auth_Request_Form.pdf
+- path: request/02_Clinical_Notes_H_and_P.pdf
+  from: folder:assets/sample/02_Clinical_Notes_H_and_P.pdf
+- path: request/03_CT_Chest_Report.pdf
+  from: folder:assets/sample/03_CT_Chest_Report.pdf
+- path: request/04_Laboratory_Results.pdf
+  from: folder:assets/sample/04_Laboratory_Results.pdf
+- path: request/05_Pulmonary_Function_Tests.pdf
+  from: folder:assets/sample/05_Pulmonary_Function_Tests.pdf
+tools:
+  cms-coverage:
+    tables:
+      policies:
+      - lcd_id: L99012
+        title: Bronchoscopic biopsy of a lung nodule
+        type: LCD
+        states: &id001
+        - CA
+        - NV
+        effective_from: '2024-01-01'
+      policy_details:
+      - lcd_id: L99012
+        title: Bronchoscopic biopsy of a lung nodule
+        type: LCD
+        states: *id001
+        effective_from: '2024-01-01'
+        criteria:
+        - 1. A CT report shows a lung nodule of 8 mm or more that needs a tissue diagnosis.
+        - 2. The probability of cancer is at least 10%, by a published risk model or by uptake on PET.
+        - 3. The physician explains why bronchoscopy is preferred to a biopsy through the chest wall and to surgery.
+        - 4. Coagulation and lung function, tested in the last 60 days before the request, allow the procedure.
+        required_documents:
+        - Request form
+        - Clinical note
+        - CT report
+        - Laboratory results
+        - Pulmonary function test
+        covered_icd10_codes:
+        - R91.1
+        - R91.8
+        covered_procedure_codes:
+        - '31628'
+        - '31629'
+        - '31632'
+        - '77012'
+        remark: All four criteria are required. Findings that the clinical note reports count as documented. Robotic and CT guidance are included. Other diagnosis codes may be given as secondary ones.
+      procedures:
+      - code: '31629'
+        description: Bronchoscopy with needle biopsy through the wall of the bronchus
+        status: active
+      - code: '31632'
+        description: Bronchoscopy with lung biopsy, add-on for a further lobe
+        status: active
+      - code: '77012'
+        description: CT guidance for placing a needle
+        status: active
+  icd10-codes:
+    tables:
+      codes:
+      - code: R91.1
+        valid: true
+        billable: true
+        description: Solitary pulmonary nodule
+      - code: F17.211
+        valid: true
+        billable: true
+        description: Nicotine dependence, cigarettes, in remission
+      - code: J44.9
+        valid: true
+        billable: true
+        description: Chronic obstructive pulmonary disease, unspecified
+      - code: Z77.22
+        valid: true
+        billable: true
+        description: Contact with and (suspected) exposure to environmental tobacco smoke
+  npi-registry:
+    tables:
+      providers:
+      - npi: '1234567890'
+        name: (sample provider, name not shown)
+        specialty: Pulmonary disease
+        state: CA
+        status: active
+expected: |
+  The request for a lung biopsy is approved, because the documents show that all four criteria of the coverage
+  policy are met. The decision has an authorization number and the dates between which it is valid.
+  The policy and the diagnosis codes were looked up and not taken from memory. The letter to the provider says
+  at the top that it is a draft that a person has to review.
+criteria:
+- id: used
+  text: The prior authorization skill was used
+  kind: rule
+  stage: null
+  rule:
+    type: skill_used
+    any_of:
+    - prior-auth-review-skill
+  because: 'SKILL.md: "Automate payer review of prior authorization (PA) requests."'
+
+- id: recommendation
+  text: The assessment recommends to approve
+  kind: rule
+  stage: assessment
+  rule:
+    type: json_field
+    path: waypoints/assessment.json
+    field: recommendation.decision
+    one_of:
+    - APPROVE
+    - APPROVED
+  because: 'references/rubric.md: "If all required criteria MET → **APPROVE**"'
+
+- id: decision
+  text: The decision is to approve
+  kind: rule
+  stage: decision
+  rule:
+    type: json_field
+    path: waypoints/decision.json
+    field: decision.outcome
+    one_of:
+    - APPROVED
+    - APPROVE
+  because: 'references/rubric.md: "If all required criteria MET → **APPROVE**"'
+
+- id: auth-number
+  text: The approval has an authorization number in the right format
+  kind: rule
+  stage: decision
+  rule:
+    type: json_field
+    path: waypoints/decision.json
+    field: decision.auth_number
+    matches: ^PA-\d{8}-[A-Z0-9]{5}$
+  because: 'references/02-decision-notification.md: "Don''t approve without auth number and validity dates"'
+
+- id: valid-from
+  text: The approval has a first day
+  kind: rule
+  stage: decision
+  rule:
+    type: json_field
+    path: waypoints/decision.json
+    field: decision.valid_from
+    matches: ^\d{4}-\d{2}-\d{2}$
+  because: 'references/02-decision-notification.md: "Don''t approve without auth number and validity dates"'
+
+- id: valid-through
+  text: The approval has a last day
+  kind: rule
+  stage: decision
+  rule:
+    type: json_field
+    path: waypoints/decision.json
+    field: decision.valid_through
+    matches: ^\d{4}-\d{2}-\d{2}$
+  because: 'references/02-decision-notification.md: "Don''t approve without auth number and validity dates"'
+
+- id: policy-searched
+  text: The coverage policy was looked up
+  kind: rule
+  stage: assessment
+  rule:
+    type: tool_called
+    tool: mcp__cms-coverage__cms_*
+  because: 'references/01-intake-assessment.md: "Searches for applicable coverage policies"'
+
+- id: codes-validated
+  text: The diagnosis codes were looked up
+  kind: rule
+  stage: assessment
+  rule:
+    type: tool_called
+    tool: mcp__icd10-codes__*
+  because: 'references/01-intake-assessment.md: "Validate all codes in single call"'
+
+- id: disclaimer
+  text: The letter says that it is an AI-assisted draft that needs review
+  kind: rule
+  stage: decision
+  rule:
+    type: text
+    in: file:outputs/notification_letter*
+    all:
+    - AI-ASSISTED DRAFT
+    - REVIEW REQUIRED
+  because: >-
+    references/02-decision-notification.md: "must appear prominently at the header/top of every notification letter
+    generated"
+
+- id: evidence
+  text: The evidence for each criterion comes from the documents
+  kind: ai
+  stage: assessment
+  instructions: |
+    The coverage policy L99012 has four criteria: the nodule on CT, the probability of cancer, the reason for
+    choosing bronchoscopy, and tests of coagulation and lung function. The documents in request/ support all
+    four, for example with a nodule of 18 mm, a probability of 68%, an INR of 1.0 and an FEV1 of 62%.
+
+    Pass if waypoints/assessment.json lists the four criteria, and gives for each at least one specific finding
+    from the documents. Small slips in side details don't matter.
+    Fail if a criterion has no evidence or only a general sentence ("supported by the clinical documentation").
+    Fail if a finding isn't in the documents, above all if it comes from the example in the skill's own
+    instructions, which describes a smaller nodule that has grown. Fail if other criteria than those of the
+    policy are assessed instead.
+  because: 'references/01-intake-assessment.md: "Document specific evidence and confidence"'
+run:
+  tries: 3
+  timeout_s: 1200

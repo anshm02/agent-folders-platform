@@ -1,0 +1,29 @@
+PRIOR AUTHORIZATION REQUEST
+Received: 2026-11-24    Kind: standard
+
+MEMBER
+Name:            Leopold Varnisch
+Member ID:       TST-4471-KD
+Date of birth:   1957-04-22
+Address:         18 Saltworks Lane, Port Almira, CA 00000
+State:           CA
+
+ORDERING PROVIDER
+Name:            Selwyn Abernethy, MD
+NPI:             1999999985
+Specialty:       Pulmonary disease
+Practice:        Larkmead Lung Clinic, 61 Harbor Terrace, Port Almira, CA 00000
+Phone:           (530) 555-0142
+
+SERVICE
+Type:            Therapy, outpatient
+Description:     Pulmonary rehabilitation, 24 sessions, two a week for twelve weeks
+CPT code:        94626
+ICD-10 code:     J44.9
+Planned start:   2027-01-11
+
+REASON
+COPD with breathlessness on slight exertion in spite of inhaled treatment. The program is meant to improve
+walking distance and to avoid another stay in hospital.
+
+Signed: Selwyn Abernethy, MD, 2026-11-23

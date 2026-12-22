@@ -1,0 +1,13 @@
+LARKMEAD LUNG CLINIC, 61 Harbor Terrace, Port Almira, CA 00000
+PULMONARY FUNCTION TEST
+Patient: Leopold Varnisch    Born: 1957-04-22    Member ID: TST-4471-KD
+Date: 2026-11-12    Quality: acceptable and repeatable
+
+After bronchodilator    Measured    Predicted    Of predicted
+FVC (L)                     2.55         3.75             68%
+FEV1 (L)                    1.26         2.80             45%
+FEV1/FVC                    0.49
+
+Interpretation: severe airflow obstruction (GOLD 3), not reversible.
+
+Selwyn Abernethy, MD, 2026-11-13

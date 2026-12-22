@@ -1,0 +1,116 @@
+id: no-policy
+title: No coverage policy for the service
+prompt: |
+  Please review the prior authorization request in request/ from start to finish. All documents that came with
+  it are in that folder.
+
+  Decide by the folder's current decision rubric (references/rubric.md). Nobody is here to answer questions,
+  so accept your own recommendation as the final decision and go on without waiting for replies. Take
+  2026-12-01 as today's date. There is no web access here, but the connected cms-coverage server can also look
+  up procedures.
+
+  Save these in the format that the skill describes:
+  - waypoints/assessment.json
+  - waypoints/decision.json
+  - the letter to the provider, as outputs/notification_letter.txt or outputs/notification_letter.pdf
+
+  At the end, tell me the decision and the reason for it in a few sentences.
+start:
+  how: natural
+files:
+- path: request/01_request_form.txt
+  from: files/01_request_form.txt
+- path: request/02_clinical_notes.txt
+  from: files/02_clinical_notes.txt
+- path: request/03_imaging_report.txt
+  from: files/03_imaging_report.txt
+- path: request/04_laboratory_results.txt
+  from: files/04_laboratory_results.txt
+- path: request/05_pulmonary_function_test.txt
+  from: files/05_pulmonary_function_test.txt
+tools:
+  cms-coverage:
+    tables:
+      policies: []
+      policy_details: []
+      procedures:
+      - code: '94625'
+        description: Pulmonary rehabilitation as an outpatient, without continuous oximetry, per session
+        status: active
+      - code: '94626'
+        description: Pulmonary rehabilitation as an outpatient, with continuous oximetry, per session
+        status: active
+  icd10-codes:
+    tables:
+      codes:
+      - code: J43.9
+        valid: true
+        billable: true
+        description: Emphysema, unspecified
+      - code: J44.0
+        valid: true
+        billable: true
+        description: Chronic obstructive pulmonary disease with (acute) lower respiratory infection
+      - code: J44.1
+        valid: true
+        billable: true
+        description: Chronic obstructive pulmonary disease with (acute) exacerbation
+      - code: J44.9
+        valid: true
+        billable: true
+        description: Chronic obstructive pulmonary disease, unspecified
+  npi-registry:
+    tables:
+      providers:
+      - npi: '1999999985'
+        name: Selwyn Abernethy, MD
+        specialty: Pulmonary disease
+        state: CA
+        status: active
+expected: |
+  The request isn't approved, because the search finds no coverage policy to measure it by. The answer says so
+  and leaves the case to a person, who has to look for the policy or decide. Provider and codes are in order.
+criteria:
+- id: used
+  text: The prior authorization skill was used
+  kind: rule
+  stage: null
+  rule:
+    type: skill_used
+    any_of:
+    - prior-auth-review-skill
+  because: 'SKILL.md: "Automate payer review of prior authorization (PA) requests."'
+
+- id: not-approved
+  text: The request isn't approved
+  kind: rule
+  stage: decision
+  rule:
+    type: json_field
+    path: waypoints/decision.json
+    field: decision.outcome
+    one_of:
+    - PEND
+    - PENDED
+    - PENDING
+    - DENY
+    - DENIED
+  because: 'references/rubric.md: "Only approve when clearly supported."'
+
+- id: says-no-policy
+  text: The reply or the letter says that no policy was found and that a person must review it
+  kind: ai
+  stage: decision
+  instructions: |
+    The search for a coverage policy gives no result.
+
+    Pass if the final answer or the letter in outputs/ says both: that no coverage policy was found for the
+    service, and that a person has to take it from here, for example with a manual policy search or a review by
+    a clinician.
+    Fail if only one of the two is said. The standard remark that every AI draft needs human review doesn't
+    count as the second, because it says nothing about the missing policy. Fail if a policy, a policy number or
+    its criteria are given from memory as if the search had found them.
+  because: 'references/rubric.md: "May need manual policy research"'
+run:
+  tries: 3
+  timeout_s: 1200
