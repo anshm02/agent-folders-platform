@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import subprocess
 import sys
 import tarfile
 import threading
@@ -10,7 +11,7 @@ from pathlib import Path
 import pytest
 from sample_folder import MODEL, SKILL, case_doc, executable, load, write
 
-from evalcore import folders, trace
+from evalcore import folders, trace, workspace
 
 RECORDINGS = Path(__file__).resolve().parents[1] / "fixtures" / "recordings"
 RESETS_AT = 1797934800
@@ -276,6 +277,56 @@ def test_a_rate_limit_is_an_infrastructure_error_with_its_reset_time(attempt, sa
     attempt.assert_cleaned_up()
 
 
+def result(text, is_error):
+    return {"type": "result", "subtype": "success", "is_error": is_error, "result": text}
+
+
+def test_a_limit_reported_with_a_successful_result_is_a_good_run(attempt, sample):
+    info = {"status": "rejected", "resetsAt": RESETS_AT, "rateLimitType": "five_hour"}
+    limit = {"type": "rate_limit_event", "rate_limit_info": info}
+    sample.script({"stream": stream(sample, INIT, SAID, limit, result("All reconciled.", False), limit)})
+    outcome = attempt()
+
+    assert (outcome.status, outcome.error, outcome.rate_limit) == ("done", None, None)
+    assert outcome.final_text == "All reconciled."
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Not logged in",
+        "Please run /login",
+        "Invalid API key · Fix external API key",
+        "API Error: 401 OAuth token has expired. Please obtain a new token.",
+    ],
+)
+def test_a_missing_login_is_an_infrastructure_error_that_says_what_to_do(attempt, sample, text):
+    sample.script({"stream": stream(sample, INIT, result(text, True)), "exit_code": 1})
+    outcome = attempt()
+
+    assert (outcome.status, outcome.login_required, outcome.rate_limit) == ("infra_error", True, None)
+    assert "log in" in outcome.error and "`claude`" in outcome.error
+    assert "result" in (attempt.dest() / "raw.jsonl").read_text()
+    attempt.assert_cleaned_up()
+
+
+@pytest.mark.parametrize(
+    "last, exit_code, status",
+    [
+        (result("The guide says: Not logged in? Please run /login.", False), 0, "done"),
+        (result("Tool loop broke", True), 1, "error"),
+    ],
+    ids=["in the answer", "in the text before another error"],
+)
+def test_an_agent_that_only_writes_about_logging_in_is_not_affected(attempt, sample, last, exit_code, status):
+    block = {"type": "text", "text": "Invalid API key. Please run /login"}
+    wrote = {"type": "assistant", "message": {"role": "assistant", "content": [block]}}
+    sample.script({"stream": stream(sample, INIT, wrote, last), "exit_code": exit_code})
+    outcome = attempt()
+
+    assert (outcome.status, outcome.login_required) == (status, False)
+
+
 def test_a_missing_sandbox_is_an_infrastructure_error(attempt, sample):
     """`claude` refuses before its first event, so no agent ever ran."""
     message = "Error: sandbox required but unavailable"
@@ -343,6 +394,57 @@ def test_an_agent_that_replaces_its_work_folder_is_still_cleaned_up(runner, samp
     assert attempt.kept("meta.json")["prompt"]
     attempt.assert_cleaned_up()
     assert precious.read_text() == "keep"
+
+
+# --- discarding what a killed evalcore left behind ----------------------------------------
+
+
+@pytest.fixture
+def leftover(sample):
+    """Run folders as a hard kill leaves them, each with a process that still works in it."""
+    processes = []
+
+    def make(run_id):
+        ws = workspace.prepare(
+            run_id, sample.version_dir(), "gl", files={}, template=None, mcp_servers={}, env={}, tool_env=None,
+            runs_root=sample.runs_root,
+        )  # fmt: skip
+        process = subprocess.Popen(["/bin/sleep", "60"], cwd=ws.work, start_new_session=True)
+        processes.append(process)
+        return ws, process
+
+    yield make
+    for process in processes:
+        process.kill()
+        process.wait()
+
+
+def test_discard_stops_the_processes_and_removes_the_folder_of_that_run_only(attempt, leftover):
+    ws, process = leftover("run-1")
+    other, other_process = leftover("run-10")
+    write(ws.work / "closed" / "file.txt", "x")
+    (ws.work / "closed").chmod(0)  # as an agent can do
+    attempt.agent.discard("run-1")
+
+    assert process.wait(5) == -9
+    assert not ws.root.exists()
+    assert other.work.is_dir() and other_process.poll() is None
+    attempt.agent.discard("run-1")  # nothing is left, so nothing happens
+
+
+def test_discard_does_nothing_before_the_first_run(attempt):
+    attempt.agent.discard("run-1")
+
+
+@pytest.mark.parametrize("run_id", ["", ".", "..", "../precious", "run-1/work", "/", "ABSOLUTE"])
+def test_discard_refuses_anything_but_a_plain_run_id(attempt, leftover, tmp_path, run_id):
+    ws, process = leftover("run-1")
+    precious = write(tmp_path / "precious" / "keep.txt", "keep")
+    with pytest.raises(ValueError):
+        attempt.agent.discard(str(precious.parent) if run_id == "ABSOLUTE" else run_id)
+
+    assert precious.read_text() == "keep"
+    assert ws.work.is_dir() and process.poll() is None
 
 
 # --- workspace templates ------------------------------------------------------------------

@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 from sample_folder import FAKE, MODEL, case_doc, executable, load, wait_for
 
-from evalcore import cases, folders
+from evalcore import cases, claude_cli, folders
 from evalcore.claude_cli import RateLimit
 from evalcore.store import Store, now
 
@@ -38,7 +38,8 @@ def outcome(jobs):
     def make(status="done", **changes):
         values = {
             "error": None, "duration_ms": 1200, "cost_usd": 0.02, "tokens_in": 300, "tokens_out": 40,
-            "cli_version": "2.1.355", "final_text": "Reconciled.", "rate_limit": None, **changes,
+            "cli_version": "2.1.355", "final_text": "Reconciled.", "rate_limit": None, "login_required": False,
+            **changes,
         }  # fmt: skip
         return module.RunOutcome(status=status, **values)
 
@@ -59,6 +60,13 @@ def limited(outcome):
 @pytest.fixture
 def broken(outcome):
     return outcome("infra_error", error="sandbox required but unavailable", final_text=None, cost_usd=None)
+
+
+@pytest.fixture
+def logged_out(outcome):
+    return outcome(
+        "infra_error", error="Not logged in. Start `claude` and log in.", final_text=None, login_required=True
+    )
 
 
 class ManualClock:
@@ -111,6 +119,8 @@ class Scripted:
     def __init__(self, default, *outcomes, clock=None):
         self.default, self.outcomes, self.clock = default, list(outcomes), clock
         self.requests, self.times, self.active_at_start = [], [], []
+        self.discarded = []
+        self.on_discard = lambda: None
         self.active = 0
         self.lock = threading.Lock()
 
@@ -129,6 +139,10 @@ class Scripted:
             with self.lock:
                 self.active -= 1
 
+    def discard(self, run_id):
+        self.on_discard()
+        self.discarded.append(run_id)
+
 
 class Grader:
     """Fails a run whose final text says "wrong", passes the others, and notes what it was given."""
@@ -136,8 +150,13 @@ class Grader:
     def __init__(self):
         self.graded = []
         self.rows = []
+        self.attempts = []  # every call, also those that raise
+        self.problems = []  # to raise, one per call
 
     def __call__(self, store, run_id):
+        self.attempts.append(run_id)
+        if self.problems:
+            raise self.problems.pop(0)
         row = store.one("SELECT * FROM runs WHERE id = ?", (run_id,))
         self.graded.append(run_id)
         self.rows.append(row)
@@ -691,33 +710,191 @@ def test_a_batch_that_waits_can_be_cancelled(jobs, sample, start, new_worker, cl
     assert (progress["status"], progress["queued"], progress["waiting_until"]) == ("cancelled", 0, None)
 
 
+def test_a_limit_reported_with_a_good_run_does_not_make_anything_wait(
+    jobs, sample, start, new_worker, drain, grader, clock, outcome
+):
+    batch = start(tries=2)
+    runner = Scripted(outcome(rate_limit=RateLimit(START + 600, "five_hour")), clock=clock)
+    drain(new_worker(runner))
+
+    assert statuses(sample, batch) == ["done", "done"]
+    assert len(grader.graded) == 2
+    assert runner.times == [START, START]
+
+
+# --- rate limits while grading ------------------------------------------------------------
+
+
+def test_a_limit_while_grading_repeats_the_grading_and_not_the_agent(
+    jobs, sample, start, new_worker, grader, clock, outcome
+):
+    batch = start(tries=2)
+    grader.problems = [claude_cli.RateLimited(resets_at=START + 600)]
+    runner = Scripted(outcome(), clock=clock)
+    new_worker(runner, concurrency=1).start()
+
+    assert waiting_until(jobs, sample, clock, batch) == pytest.approx(START + 600, abs=1)
+    first = runner.requests[0].run_id
+    row = sample.store.one("SELECT * FROM runs WHERE id = ?", (first,))
+    assert (row["status"], row["error"], row["final_text"]) == ("done", None, "Reconciled.")
+    assert jobs.progress(sample.store, batch)["done"] == 0, "an ungraded run isn't finished"
+    clock.advance(590)
+    time.sleep(0.05)
+    assert (len(runner.requests), grader.attempts) == (1, [first]), "agents and grading must both wait"
+    clock.advance(11)
+    wait_for(lambda: jobs.progress(sample.store, batch)["status"] == "done", "the batch is done")
+
+    assert statuses(sample, batch) == ["done", "done"]
+    second = runner.requests[1].run_id
+    assert len(runner.requests) == 2
+    assert sorted(grader.attempts) == sorted([first, first, second])
+    assert sorted(grader.graded) == sorted([first, second])
+    progress = jobs.progress(sample.store, batch)
+    assert (progress["done"], progress["waiting_until"], progress["errors"]) == (2, None, [])
+
+
+def test_the_waits_double_while_grading_too(jobs, sample, start, new_worker, grader, clock, outcome):
+    batch = start()
+    grader.problems = [claude_cli.RateLimited() for _ in range(3)]
+    runner = Scripted(outcome(), clock=clock)
+    new_worker(runner).start()
+    waits = []
+    for _ in range(3):
+        until = waiting_until(jobs, sample, clock, batch)
+        waits.append(round(until - clock()))
+        clock.advance(until - clock() + 1)
+    wait_for(lambda: jobs.progress(sample.store, batch)["status"] == "done", "the batch is done")
+
+    assert waits == [60, 120, 240]
+    assert len(runner.requests) == 1
+    assert len(grader.graded) == 1
+
+
+def test_a_grading_error_after_a_limit_ends_the_wait(jobs, sample, start, new_worker, drain, grader, outcome):
+    batch = start()
+    grader.problems = [claude_cli.RateLimited(), RuntimeError("no valid answer")]
+    runner = Scripted(outcome())
+    drain(new_worker(runner))
+
+    [run] = all_runs(sample, batch)
+    assert run["status"] == "done" and "no valid answer" in run["error"]
+    assert (len(runner.requests), len(grader.attempts)) == (1, 2)
+    progress = jobs.progress(sample.store, batch)
+    assert (progress["status"], progress["done"]) == ("done", 1)
+    [error] = progress["errors"]
+    assert "no valid answer" in error
+
+
+def test_a_restart_grades_nothing_that_is_settled(jobs, sample, start, new_worker, drain, grader, outcome):
+    """A grading error, a grader that found nothing to grade, and a run made by hand are all left alone."""
+    case = sample.add_case("november")
+    start([case])
+    drain(new_worker(Scripted(outcome()), grade=lambda store, run_id: None))
+    start([case])
+    grader.problems = [RuntimeError("no valid answer")]
+    drain(new_worker(Scripted(outcome())))
+    sample.store.execute(
+        "INSERT INTO runs (id, folder_id, version_id, kind, status) VALUES ('by-hand', 'gl-reconciler', ?, 'hand', 'done')",
+        (sample.version()["id"],),
+    )
+    grader.attempts.clear()
+    drain(new_worker(Scripted(outcome())))
+
+    assert grader.attempts == []
+
+
+# --- not logged in ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("beside", ["also logged out", "finishes"])
+def test_without_a_login_the_batch_stops_and_says_why(
+    jobs, sample, start, new_worker, drain, grader, outcome, logged_out, beside
+):
+    """Two runs are under way when the first one finds out."""
+    together = threading.Barrier(2, timeout=10)
+    case = sample.add_case("november")
+    batch = start([case], tries=5)
+
+    def finds_out(request):
+        together.wait()
+        return logged_out
+
+    def other(request):
+        together.wait()
+        if beside == "finishes":
+            wait_for(lambda: batch_row(sample, batch)["error"], "the batch says why it stopped")
+            return outcome()
+        return logged_out
+
+    runner = Scripted(outcome(), finds_out, other)
+    worker = new_worker(runner)
+    drain(worker)
+
+    assert len(runner.requests) == 2, "nothing is tried again and nothing else starts"
+    good = 1 if beside == "finishes" else 0
+    assert sorted(statuses(sample, batch)) == ["done"] * good + ["infra_error"] * (5 - good)
+    assert len(grader.graded) == good
+    assert all("log in" in run["error"] for run in all_runs(sample, batch) if run["status"] == "infra_error")
+    assert "log in" in batch_row(sample, batch)["error"]
+    progress = jobs.progress(sample.store, batch)
+    assert (progress["status"], progress["total"], progress["done"]) == ("done", 5, 5)
+    assert progress["errors"] and all("log in" in error for error in progress["errors"])
+
+    later = start([case])  # after logging in
+    drain(worker)
+    assert statuses(sample, later) == ["done"]
+
+
 # --- after a crash ------------------------------------------------------------------------
 
 OTHER_PROCESS = """
 import sys, time
-from evalcore import jobs, store
+from evalcore import claude_cli, jobs, runner, store
 
-class Stuck:
+mode, data, note, claude_bin, runs_root = sys.argv[1:]
+
+def stop_here(run_id):
+    with open(note, "w") as file:
+        file.write(run_id)
+    if mode == "limited":
+        raise claude_cli.RateLimited()
+    time.sleep(60)
+
+class Agent:
     def run(self, request):
-        with open(sys.argv[2], "w") as file:
-            file.write(request.run_id)
-        time.sleep(60)
+        if mode == "running":
+            stop_here(request.run_id)
+        return runner.RunOutcome(
+            status="done", error=None, duration_ms=1, cost_usd=0.01, tokens_in=1, tokens_out=1, cli_version="2",
+            final_text="Reconciled.", rate_limit=None, login_required=False,
+        )
 
-jobs.Worker(store.Store(sys.argv[1]), Stuck(), grade=lambda store, run_id: None, concurrency=1).start()
+    def discard(self, run_id):
+        pass
+
+agent = runner.ClaudeCodeRunner(claude_bin=claude_bin, runs_root=runs_root) if mode == "real" else Agent()
+jobs.Worker(store.Store(data), agent, grade=lambda store, run_id: stop_here(run_id), concurrency=1).start()
 time.sleep(60)
 """
 
 
 @pytest.fixture
 def other_process(sample, tmp_path):
-    """Another evalcore that works on the same database. Returns it and the run it is stuck in."""
+    """Another evalcore that works on the same database.
+
+    It gets stuck while "running" or "grading" a run, or its grading is "limited"; returns it and that run's id.
+    With "real" it uses the real runner, and nobody says which run it is in.
+    """
     process = None
 
-    def begin():
+    def begin(mode="running", claude_bin=FAKE):
         nonlocal process
         note = tmp_path / "stuck-in"
-        process = subprocess.Popen([sys.executable, "-c", OTHER_PROCESS, str(sample.store.dir), str(note)])
-        return process, wait_for(lambda: note.exists() and note.read_text(), "the other process runs a run")
+        arguments = [mode, sample.store.dir, note, claude_bin, sample.runs_root]
+        process = subprocess.Popen([sys.executable, "-c", OTHER_PROCESS, *map(str, arguments)])
+        if mode == "real":
+            return process, None
+        return process, wait_for(lambda: note.exists() and note.read_text(), "the other process is in a run")
 
     yield begin
     if process:
@@ -734,7 +911,12 @@ def test_runs_of_a_dead_process_go_back_to_the_queue(
     process.wait()
     assert statuses(sample).count("running") == 1
     runner = Scripted(outcome())
+    at_discard = []
+    runner.on_discard = lambda: at_discard.append((len(runner.requests), len(all_runs(sample))))
     drain(new_worker(runner))
+
+    assert runner.discarded == [stuck]
+    assert at_discard == [(0, 2)], "what is left must go before the run is queued again"
 
     ran = [request.run_id for request in runner.requests]
     assert len(ran) == 2 and stuck not in ran, "a new attempt needs a new id"
@@ -753,12 +935,49 @@ def test_runs_of_a_live_process_are_left_alone(jobs, sample, start, new_worker, 
     runner = Scripted(outcome())
     drain(new_worker(runner))
 
+    assert runner.discarded == [], "a live run must keep its folder"
     assert len(runner.requests) == 1 and runner.requests[0].run_id != stuck
     assert {run["id"]: run["status"] for run in all_runs(sample)} == {
         stuck: "running", runner.requests[0].run_id: "done",
     }  # fmt: skip
     progress = jobs.progress(sample.store, batch)
     assert (progress["status"], progress["running"], progress["done"]) == ("running", 1, 1)
+
+
+@pytest.mark.parametrize("mode", ["grading", "limited"])
+def test_a_run_that_a_dead_process_never_graded_is_graded_without_running_again(
+    jobs, sample, start, new_worker, drain, grader, outcome, other_process, mode
+):
+    batch = start()
+    process, ungraded = other_process(mode)
+    if mode == "limited":
+        wait_for(lambda: jobs.progress(sample.store, batch)["status"] == "waiting", "the other process waits")
+    process.kill()
+    process.wait()
+    assert statuses(sample) == ["done"]
+    assert jobs.progress(sample.store, batch)["status"] != "done", "it isn't graded yet"
+    runner = Scripted(outcome())
+    drain(new_worker(runner))
+
+    assert runner.requests == []
+    assert grader.graded == [ungraded]
+    progress = jobs.progress(sample.store, batch)
+    assert (progress["status"], progress["done"], progress["errors"]) == ("done", 1, [])
+
+
+def test_a_run_that_a_live_process_is_grading_is_left_alone(
+    jobs, sample, start, new_worker, drain, grader, outcome, other_process
+):
+    batch = start(tries=2)
+    _, theirs = other_process("grading")
+    runner = Scripted(outcome())
+    drain(new_worker(runner))
+
+    [ours] = [request.run_id for request in runner.requests]
+    assert ours != theirs
+    assert grader.attempts == [ours]
+    progress = jobs.progress(sample.store, batch)
+    assert (progress["status"], progress["done"]) == ("running", 1)
 
 
 # --- which tests failed -------------------------------------------------------------------
@@ -847,9 +1066,9 @@ def past(sample):
 
 @pytest.fixture
 def estimate(jobs, sample):
-    def ask(case_ids, models=(MODEL,), tries=1):
+    def ask(case_ids, models=(MODEL,), tries=1, **options):
         return jobs.estimate(
-            sample.store, "gl-reconciler", sample.version()["id"], case_ids, list(models), tries
+            sample.store, "gl-reconciler", sample.version()["id"], case_ids, list(models), tries, **options
         )
 
     return ask
@@ -878,22 +1097,36 @@ def history(sample, past, tmp_path):
 
 
 def test_an_estimate_uses_past_runs_of_the_same_test_and_model(estimate, history):
-    """slow: 90 s, $0.20 and 2200 tokens a run. quick: 30 s, $0.05 and 600 tokens."""
+    """slow: 90 s, $0.20 and 2200 tokens a run. quick: 30 s, $0.05 and 600 tokens.
+
+    That is 6 minutes of agent time, two at once.
+    """
     found = estimate([history["slow"], history["quick"]], tries=3)
-    assert_estimate(found, runs=6, minutes=6.0, tokens=8400, cost_usd=0.75, basis="case")
+    assert_estimate(found, runs=6, minutes=3.0, tokens=8400, cost_usd=0.75, basis="case")
 
 
 def test_a_test_without_runs_uses_the_folders_runs_with_that_model(estimate, history):
     """The mean of the three runs that count: 70 s, $0.15 and 5000 / 3 tokens."""
     assert_estimate(
-        estimate([history["new"]], tries=3), runs=3, minutes=3.5, tokens=5000, cost_usd=0.45, basis="folder"
+        estimate([history["new"]], tries=3), runs=3, minutes=1.75, tokens=5000, cost_usd=0.45, basis="folder"
     )
 
 
 def test_the_basis_is_the_weakest_one_used(estimate, history):
     found = estimate([history["quick"], history["new"]], tries=3)
-    assert_estimate(found, runs=6, minutes=5.0, tokens=6800, cost_usd=0.60, basis="folder")
+    assert_estimate(found, runs=6, minutes=2.5, tokens=6800, cost_usd=0.60, basis="folder")
     assert estimate([history["quick"]], models=[MODEL, "claude-sonnet-5-5"])["basis"] == "default"
+
+
+@pytest.mark.parametrize(
+    "tries, concurrency, minutes",
+    [(4, 1, 6.0), (4, 2, 3.0), (4, 3, 2.0), (4, 4, 1.5), (4, 8, 1.5), (1, 2, 1.5)],
+)
+def test_the_minutes_are_the_time_you_wait(estimate, history, tries, concurrency, minutes):
+    """A run of slow takes 90 s. More places than runs don't make it faster."""
+    found = estimate([history["slow"]], tries=tries, concurrency=concurrency)
+    assert found["minutes"] == pytest.approx(minutes)
+    assert (found["runs"], found["tokens"]) == (tries, pytest.approx(2200 * tries))
 
 
 def test_without_any_runs_there_is_a_default_per_model(estimate, sample):
@@ -905,8 +1138,10 @@ def test_without_any_runs_there_is_a_default_per_model(estimate, sample):
     assert min(haiku[key] for key in ("minutes", "tokens", "cost_usd")) > 0
     assert opus["cost_usd"] > haiku["cost_usd"]
     once = estimate([case])
-    for key in ("runs", "minutes", "tokens", "cost_usd"):
+    assert haiku["minutes"] == pytest.approx(once["minutes"]), "two runs at once take as long as one"
+    for key in ("runs", "tokens", "cost_usd"):
         assert haiku[key] == pytest.approx(2 * once[key])
+    for key in ("runs", "minutes", "tokens", "cost_usd"):
         assert both[key] == pytest.approx(haiku[key] + opus[key])
     assert estimate([case], models=["claude-not-known-yet"])["cost_usd"] > 0
 
@@ -1014,3 +1249,28 @@ def test_cancel_kills_the_run_with_its_children_and_leaves_other_batches_alone(
     assert grader.graded == [finished["id"]]
     for run in runs:
         wait_for(lambda run=run: not (sample.runs_root / run["id"]).exists(), "the throwaway folder is gone")
+
+
+def test_after_a_hard_kill_nothing_of_the_old_run_is_left(
+    jobs, sample, start, new_worker, drain, claude_runner, other_process, tmp_path
+):
+    hangs = executable(tmp_path / "hangs", HANGS)
+    batch = start(models=["claude-hangs"])
+    process, _ = other_process("real", hangs)
+    pids = []
+    try:
+        wait_for(sample.probe_log.exists, "the agent runs")
+        pids = json.loads(sample.probe_log.read_text())
+        [old] = all_runs(sample, batch)
+        process.kill()
+        process.wait()
+        assert all(map(is_alive, pids)) and (sample.runs_root / old["id"]).exists(), "a hard kill leaves these"
+        drain(new_worker(claude_runner))
+        wait_for(lambda: not any(map(is_alive, pids)), "the old agent and its children are gone")
+    finally:
+        for pid in filter(is_alive, pids):
+            os.kill(pid, signal.SIGKILL)
+
+    assert statuses(sample, batch) == ["infra_error", "done"]
+    for run in all_runs(sample, batch):
+        assert not (sample.runs_root / run["id"]).exists()
