@@ -16,7 +16,8 @@ The runs and grades are put in the database; nothing is run or graded. What thes
   total, cost_usd, duration_ms, tests}. `total` leaves out what didn't run. A test is {case_id, slug, title, result,
   passed, counted, not_counted, reason}.
 - A test in `compare` is {case_id, slug, title, base, new, reason}; `base` and `new` are {result, passed, counted,
-  not_counted}.
+  not_counted, total, pending, outdated}.
+- In both, a test's `total` is how many tries there are, and `pending` how many of them still get their verdict.
 - `grader_stats` is {checked, agreed, by_version: [{version, checked, agreed}]}.
 - An entry of `to_check` and `corrections` is {grade_id, run_id, kind, title, model, criterion_id, text, reason,
   evidence, grader_version} plus `verdict`, or `ai_verdict`, `human_verdict` and `why`.
@@ -569,8 +570,9 @@ def test_compare_sorts_every_test_by_what_changed(lab, results):
     }
     [test] = [test for test in found["broke"] if test["slug"] == "broke-to-flaky"]
     assert (test["case_id"], test["title"]) == (ids["broke-to-flaky"], "Reconcile November")
-    assert test["base"] == {"result": "passed", "passed": 3, "counted": 3, "not_counted": 0}
-    assert test["new"] == {"result": "flaky", "passed": 2, "counted": 3, "not_counted": 0}
+    same = {"counted": 3, "not_counted": 0, "total": 3, "pending": 0, "outdated": False}
+    assert test["base"] == {"result": "passed", "passed": 3, **same}
+    assert test["new"] == {"result": "flaky", "passed": 2, **same}
 
 
 def test_a_test_that_was_changed_in_between_is_not_compared(lab, results):
@@ -774,3 +776,42 @@ def test_corrections_show_where_a_person_disagreed_with_the_ai_grader(lab, resul
     assert (oldest["ai_verdict"], oldest["human_verdict"], oldest["why"]) == ("passed", "failed", "It names no cause.")
     assert (oldest["grader_version"], oldest["reason"]) == ("v1", "It passed.")
     assert oldest["evidence"][0]["quote"] == QUOTE
+
+
+# --- the numbers behind "Failed 1 of 3 tries, 2 still to come" ----------------------------
+
+
+@pytest.mark.parametrize(
+    "tries, total, pending",
+    [
+        ([passed(), passed(), passed()], 3, 0),
+        ([failed(), QUEUED, RUNNING], 3, 2),
+        ([failed(), tried(graded_at=None), infra()], 3, 1),
+        ([failed(), infra(), not_graded()], 3, 0),
+    ],
+)
+def test_it_is_said_how_many_tries_there_are_and_how_many_are_to_come(lab, results, tries, total, pending):
+    case = lab.case("november")
+    old, new = lab.new_version()
+    lab.batch({case: [passed()] * 2}, version=old)
+    lab.batch({case: tries}, version=new)
+
+    [shown] = results.batch_summary(lab.store, new)[0]["tests"]
+    assert (shown["total"], shown["pending"]) == (total, pending)
+
+    [entry] = [entry for group in results.compare(lab.store, old, new, MODEL).values() for entry in group]
+    assert (entry["base"]["total"], entry["base"]["pending"]) == (2, 0)
+    assert (entry["new"]["total"], entry["new"]["pending"]) == (total, pending)
+
+
+def test_a_comparison_says_which_side_ran_an_older_test(lab, results):
+    changed, same = lab.case("changed"), lab.case("same")
+    old, new = lab.new_version()
+    for version in (old, new):
+        lab.batch({changed: [passed()], same: [passed()]}, version=version)
+    lab.edit(changed, prompt="Reconcile it again.")
+
+    entries = results.compare(lab.store, old, new, MODEL)["still_passes"]
+
+    outdated = {entry["slug"]: (entry["base"]["outdated"], entry["new"]["outdated"]) for entry in entries}
+    assert outdated == {"changed": (True, True), "same": (False, False)}

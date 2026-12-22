@@ -1,0 +1,76 @@
+{% macro result(name) %}
+<span class="result {{ name }}">{{ RESULTS[name] }}</span>
+{%- endmacro %}
+
+{% macro measured(run) %}
+<p class="quiet">Started {{ run.started_at|when }} · Time: {{ run.duration_ms|duration }} · Cost: {{ run.cost_usd|cost }}
+{%- if run.cost_usd is not none %} (estimate, at API prices){% endif %}</p>
+{% endmacro %}
+
+{# "17 of 20 passed" for each model. #}
+{% macro models(all, folder_id=none, version=none) %}
+<ul class="models">
+{% for one in all if one.total %}
+<li>{{ one.model|model }}
+{% if folder_id %}
+<a href="{{ to.tests(folder_id, version) }}">{{ one.passed }} of {{ one.total }} passed</a>
+{% else %}
+<strong>{{ one.passed }} of {{ one.total }} passed</strong>
+{% endif %}
+</li>
+{% endfor %}
+</ul>
+{% endmacro %}
+
+{% macro file(shown) %}
+{% if shown.kind == "hidden" %}
+<p class="note">This is a hidden file. It may hold keys, so only its name is shown.</p>
+{% elif shown.kind == "binary" %}
+<p class="note">This is not a text file, so it can't be shown here.</p>
+{% elif shown.kind == "missing" %}
+<p class="note">This file is missing or damaged.</p>
+{% else %}
+{% if shown.is_cut %}
+<p class="note">This file is too long to be shown whole. This is only the first part.</p>
+{% endif %}
+{% if shown.kind == "text" %}
+<pre class="code">{{ "\n" }}{{ shown.text }}</pre>
+{% else %}
+{% if shown.front_matter %}
+<div class="wide"><table class="facts">
+{% for name, value in shown.front_matter %}
+<tr><th scope="row">{{ name }}</th><td>{{ value }}</td></tr>
+{% endfor %}
+</table></div>
+{% endif %}
+<div class="written">{{ shown.html }}</div>
+{% endif %}
+{% endif %}
+{% endmacro %}
+
+{% macro choice(label, name, chosen, options) %}
+<label>{{ label }}
+<select name="{{ name }}">
+{% for value, text in options %}
+<option value="{{ value }}"{% if value == chosen %} selected{% endif %}>{{ text }}</option>
+{% endfor %}
+</select>
+</label>
+{% endmacro %}
+
+{% macro quotes(evidence, short) %}
+<ul class="evidence">
+{% for one in evidence %}
+{% set before, quote, after = around(one) %}
+<li>
+<blockquote>{% if before or after %}{{ short(before) }}<mark>{{ short(quote) }}</mark>{{ short(after) }}{% else %}{{ short(quote) }}{% endif %}</blockquote>
+{% if one.verified is defined and not one.verified %}
+<p class="problem">This quote isn't in the run.</p>
+{% elif one.where %}
+{% set step = step_of(one.where) %}
+<p class="quiet">From {% if step is not none %}<a href="#step-{{ step }}">{{ one.where|tool_names }}</a>{% else %}{{ one.where }}{% endif %}</p>
+{% endif %}
+</li>
+{% endfor %}
+</ul>
+{% endmacro %}

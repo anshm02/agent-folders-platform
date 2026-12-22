@@ -603,6 +603,14 @@ def get(store: Store, case_id: int, version: int | None = None) -> dict | None:
     return _with_doc(row) if row else None
 
 
+def find(store: Store, folder_id: str, slug: str) -> dict | None:
+    """A case by the name that its address has, at its current version."""
+    row = store.one(
+        SELECT_CASE + "WHERE v.version = c.current_version AND c.folder_id = ? AND c.slug = ?", (folder_id, slug)
+    )
+    return _with_doc(row) if row else None
+
+
 def list_cases(store: Store, folder_id: str, status: str | None = None) -> list[dict]:
     """The folder's cases at their current version, in the order they were added."""
     rows = store.all(

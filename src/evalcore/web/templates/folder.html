@@ -1,0 +1,16 @@
+{# What the pages of one folder have in common. #}
+{% extends "base.html" %}
+{% import "parts.html" as parts %}
+{% set tab = tab|default("") %}
+{% block title %}{{ tab }} · {{ folder.name }}{% endblock %}
+{% block content %}
+<p class="way"><a href="/">Folders</a></p>
+<h1>{{ folder.name }}</h1>
+{% if folder.description %}<p class="about">{{ folder.description }}</p>{% endif %}
+<nav class="tabs" aria-label="{{ folder.name }}">
+{% for name, page in [("Overview", ""), ("Files", "files"), ("Tests", "tests"), ("Runs", "runs"), ("History", "history")] %}
+<a href="{{ to.folder(folder.id, page) }}"{% if name == tab %} aria-current="page"{% endif %}>{{ name }}</a>
+{% endfor %}
+</nav>
+{% block page %}{% endblock %}
+{% endblock %}
