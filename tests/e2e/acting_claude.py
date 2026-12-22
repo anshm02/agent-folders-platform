@@ -176,7 +176,7 @@ def outcome_of(prompt):
 
 
 def lines_of(text):
-    lines = (re.sub(r"<[^>]*>", "", line).strip() for line in text.splitlines())
+    lines = (re.sub(r"</?(final_answer|file)\b[^>]*>", "", line).strip() for line in text.splitlines())
     return [line for line in lines if len(line) > 8]
 
 

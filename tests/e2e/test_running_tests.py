@@ -1,5 +1,6 @@
 """Scenarios 3, 8 and 9: run tests, stop them, wait for a usage limit, close evalcore, and do without scripts."""
 
+import signal
 import time
 from datetime import datetime
 
@@ -108,7 +109,8 @@ def test_8_wait_for_a_usage_limit(ledger, person_at, picture):
     picture(person)
 
 
-def test_8_close_evalcore_while_tests_run(ledger, person_at, picture):
+@pytest.mark.parametrize("how", [signal.SIGINT, signal.SIGKILL], ids=["closed", "crashed"])
+def test_8_close_evalcore_while_tests_run(ledger, person_at, picture, how):
     good, stuck = take("gl-reconciler", "clean-day"), take("gl-reconciler", "clean-day", sleep_s=300)
     ledger.claude_plays({"agents": [plays(good, good, stuck, stuck, good)], "judges": JUDGES})
     person = person_at(ledger.start())
@@ -117,9 +119,10 @@ def test_8_close_evalcore_while_tests_run(ledger, person_at, picture):
     person.sees("2 of 6", words(r"\b2 running"), inside=person.part("progress"))
 
     with person.expecting_trouble():  # the open page finds nobody for a while, and then goes on by itself
-        ledger.close()
+        ledger.close(how)
         ledger.start()
-        assert "4 tries are waiting and will be run" in ledger.said
+        if how == signal.SIGINT:
+            assert "4 tries are waiting and will be run" in ledger.said
         person.waits_for_the_runs()
 
     person.sees("1 of 1 passed", "Passed all 6 tries", inside=person.results_on("Claude Haiku 5.5"))
@@ -129,7 +132,9 @@ def test_8_close_evalcore_while_tests_run(ledger, person_at, picture):
     expect(runs).to_have_count(6)
     for number in range(1, 7):
         expect(runs.filter(has_text=words(rf"\btry {number}\b"))).to_have_count(1)
-    picture(person)
+    left = [one["pid"] for one in ledger.agents if "acting_claude" in command_of(one["pid"])]
+    assert not left, "an agent of before still runs"
+    picture(person, "8_" + ("close_evalcore" if how == signal.SIGINT else "evalcore_crashes") + "_while_tests_run")
 
 
 def test_9_without_javascript(ledger, person_at, picture):

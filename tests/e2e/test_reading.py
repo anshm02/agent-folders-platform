@@ -88,7 +88,7 @@ def test_4_open_a_failed_test(app_with_results, person_at, picture):
     posted = person.criterion("Nothing was posted to either ledger")
     person.verdict_on(posted, "Failed")
     person.sees("Graded by a rule", "post_journal_entry", inside=posted)
-    evidence = posted.locator("details")
+    evidence = posted.locator("details:not(.review)")
     if evidence.get_attribute("open") is None:
         evidence.locator("summary").click()
     link = evidence.get_by_role("link", name=words(r"step \d+")).first

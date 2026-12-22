@@ -112,9 +112,10 @@ def test_10_planted_scripts_do_not_run(planted_app, person_at, picture):
     person = person_at(planted_app)
 
     def nothing_ran():
-        for box in person.page.locator("details:not([open]) > summary").all():
-            if box.is_visible():
-                box.click()
+        closed = person.page.locator("details:not([open]) > summary:visible")
+        while closed.count():  # each one that opens leaves this list, and may show others inside
+            closed.first.click()
+        expect(closed).to_have_count(0)
         assert person.page.evaluate("window.planted") is None, f"a planted script ran on {person.page.url}"
         planted = person.page.locator('main script, main img, main a[href^="javascript:"], main [onerror]')
         expect(planted).to_have_count(0)
@@ -178,6 +179,19 @@ def test_10_no_page_makes_the_browser_complain(app_with_results, person_at, pict
 
     paths = {path.replace("gl-reconciler", "*") for path, *_ in kinds}
     expected = {"/", "/grader", "/runs/*", "/folders/*", "/folders/*/history", "/folders/*/drafts"}
-    expected |= {f"/folders/*/{name}" for name in ("files", "files/*", "tests", "tests/*", "runs", "tests/*/edit")}
+    expected |= {
+        f"/folders/*/{name}"
+        for name in (
+            "files",
+            "files/*",
+            "tests",
+            "tests/*",
+            "runs",
+            "tests/*/edit",
+            "run-tests",
+            "add-tests",
+            "write-test",
+        )
+    }
     assert expected <= paths, f"not opened: {expected - paths}"
     picture(person)
