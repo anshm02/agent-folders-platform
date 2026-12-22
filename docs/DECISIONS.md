@@ -17,3 +17,4 @@
 | 13 | A tested folder's own hooks don't run in eval runs (`disableAllHooks`) | Hooks run outside the Bash sandbox, so a folder could reach your machine. None of the five samples has hooks. A folder that depends on hooks will need a container later. |
 | 14 | Re-importing a changed test returns it to draft; editing an approved test yourself keeps its approval | Approval has to mean that a person saw this content. |
 | 15 | Approval names the exact version that was reviewed | Otherwise an edit made in between would be approved unseen. |
+| 16 | **Incident:** a test-writer agent ran `rm -rf tmp*` in this build session's scratch folder and deleted about 17 temp folders made by other build agents, without checking them first | They were throwaway probe folders in `/private/tmp`, and can't be recovered. The repo, the worktrees and your files weren't touched. Agents are now told to delete only folders they created, by full name. |
