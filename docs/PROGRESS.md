@@ -13,12 +13,12 @@
 | drafting | **merged** (200e6cf) after two review rounds; whole fast suite: 3070 passed |
 | samples-fix | **merged** (44e1b40) after one review round and two sentences checked by the lead; whole fast suite: 3082 passed |
 | answer key | done: 106 items, 149 labels; a second, blind pass agreed on 149 of 150 |
-| tuning | v1: tuning half graded except one item; the script waits for the usage limit to reset (07:20) and then scores both halves |
+| tuning | v1 on the tuning half: 48 labels three times, no miss, all 606 quotes verified. No hint at the labels in what the grader sees (checked). Held-out half running |
 | web-read | **merged** after two review rounds; the last fixes checked by the lead |
 | live | **merged**; first real run on 779b558: 15 passed in 424 s (log: `data/suite_logs/live-779b558.log`) |
-| web-write | review round 1 fixed (57665ee), 3722 tests pass; second review running |
+| web-write | second review: all earlier points fixed, five small new ones (57665ee); tests for them being written. After that the lead decides, no third review |
 | e2e | written and green against a0313d0: 19 passed in 3:02 (d1d952b). To be run again on the final pages
-| add-folder | tests being written (decision 72) | |
+| add-folder | 39 failing tests committed (f0fa2ba); code being written |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
 | grader | merged after two review rounds; the last nine points fixed and checked by the lead. Tuning waits for the answer key |
@@ -65,8 +65,7 @@ To resume: read `DESIGN.md`, `PLAN.md`, `SAMPLES.md`, this file and `git log --a
 
 **Second trial of prior-auth (563 s):** Haiku 6 of 6, Sonnet 5 of 6. Sonnet approved without a coverage policy for the third time in three runs of that test: a stable, real finding.
 
-## Usage limit reached on 2026-12-22 at 05:20, resets at 07:20
-Next, in this order:
+## Next, in this order
 1. Second review of web-write, merge.
 2. Set `addopts = "--output=test-results/playwright"` in `pyproject.toml`: a fast run empties `test-results/` and deletes the e2e screenshots. Then merge eval-core into `slice/e2e`, run it, merge.
 3. Score v1 on the held-out half, from `.worktrees/tuning` with `EVALCORE_DATA` set to the main `data/`: `scripts/score_grader.py --version v1 --set held_out --repeats 3 --workers 4 --quiet-misses`. Merge eval-core into that worktree first (item k077 was taken out), then remove `data/answer_key/tuning/k077`. Finished grades are cached.
