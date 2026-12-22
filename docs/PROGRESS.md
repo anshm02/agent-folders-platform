@@ -42,3 +42,5 @@ To resume: read `DESIGN.md`, `PLAN.md`, `SAMPLES.md`, this file and `git log --a
 **Trial of review-contract (stopped early):** both models found all five planted deviations. Our own mistake: the contract had other real weaknesses, which they flagged with good reason. Contract and playbook are being corrected.
 
 **Trial of dbt-model (one try each, 524 s with grading):** 5 of 6 on both models. Real findings: Haiku did one task without the skill; Sonnet queried the database with Python although the folder says "you must use `dbt show`".
+
+**Trial of prior-auth (one try each, 473 s with grading):** 5 of 6 on both models. Real finding: Sonnet approved a request although it found no coverage policy; both rubrics say that needs a person. Our own mistake: the registry had no name for the sample's provider, so a careful Haiku run held the request back; corrected. `unverified-npi` without the sentence "Decide by the folder's current decision rubric": 6 of 6 tries still came out PENDING (3 per model), so the folder's contradiction doesn't show in the default version.
