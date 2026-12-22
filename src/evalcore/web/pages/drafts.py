@@ -52,7 +52,7 @@ def draft(store: StoreOf, folder_id: str, fields: SentFields):
         DraftJobs(store).start(folder_id, n, None)
         return Landing(addresses.drafts(folder_id))
 
-    return once(store, fields, work)
+    return once(store, fields, addresses.folder(folder_id, "add-tests"), work)
 
 
 # --- the drafts
@@ -118,7 +118,7 @@ def _as_seen(store: Store, folder_id: str, slug: str, fields: SentFields) -> dic
 def _once_or_page(store: Store, folder: dict, fields: SentFields, work, **typed):
     """The Drafts page also says why something was refused."""
     try:
-        return once(store, fields, work)
+        return once(store, fields, addresses.drafts(folder["id"]), work)
     except SentBefore:
         raise  # its drafts may not be on the page any more
     except Refused as refusal:

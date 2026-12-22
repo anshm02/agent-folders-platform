@@ -10,22 +10,25 @@
 {% if case %}
 <input type="hidden" name="opened" value="{{ opened }}">
 <input type="hidden" name="seen" value="{{ case.hash }}">
+{% for name in not_in_form %}
+<input type="hidden" name="has" value="{{ name }}">
+{% endfor %}
 {% endif %}
 <div class="bar">
 <h1>{{ heading }}</h1>
 <div class="actions">
 <a href="{{ (to.drafts(folder.id) if is_draft else to.test(folder.id, case.slug)) if case else to.folder(folder.id, 'add-tests') }}">Cancel</a>
-<button class="main">Save{% if newer %} mine instead{% elif not case %} as a draft{% endif %}</button>
+<button class="main">Save{% if newer is not none %} mine instead{% elif not case %} as a draft{% endif %}</button>
 </div>
 </div>
 {% if problems %}
 <p class="note bad">Nothing was saved yet. What is wrong is marked below.</p>
 {{ forms.problem(problems, "") }}
 {% endif %}
-{% if newer %}
+{% if newer is not none %}
 <section class="sheet" data-test="newer">
 <h2>This test was changed since you opened it</h2>
-<p>Nothing was saved yet. This is what the newer version has instead of what you see below. If you save again, yours replaces it; the other one stays in the history.</p>
+<p>Nothing was saved yet. If you save again, yours replaces the newer version, which stays in the history. {% if newer %}This is what it has instead of what you see below:{% else %}It differs in something that isn't shown here, such as the order of the checks.{% endif %}</p>
 <dl class="listed">
 {% for name, text in newer %}
 <div><dt>{{ name }}</dt><dd class="lines">{% if text is none %}Not in the newer version{% else %}{{ text or "Empty" }}{% endif %}</dd></div>

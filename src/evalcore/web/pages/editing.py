@@ -9,6 +9,7 @@ from evalcore.web.pages import StoreOf
 from evalcore.web.posting import Landing, Notice, Refused, SentFields, once
 from evalcore.web.test_form import TestForm
 
+NOT_IN_FORM = {"workspace": "its workspace", "start": "how it started"}  # what a test has that can't be changed here
 router = APIRouter()
 
 
@@ -45,7 +46,7 @@ def add(store: StoreOf, folder_id: str, fields: SentFields):
         return Landing(addresses.drafts(folder_id), Notice("Saved as a draft. Approve it when it is ready."))
 
     try:
-        return once(store, fields, work)
+        return once(store, fields, addresses.folder(folder_id, "write-test"), work)
     except Refused as refusal:
         return _page(store, folder, form, {"": [refusal.detail]}, status=409)
 
@@ -62,7 +63,7 @@ def save(store: StoreOf, folder_id: str, slug: str, fields: SentFields):
     if fields.one("add"):
         return _save(store, folder, slug, fields)
     try:
-        return once(store, fields, lambda: _save(store, folder, slug, fields))
+        return once(store, fields, addresses.edit_test(folder_id, slug), lambda: _save(store, folder, slug, fields))
     except Refused as refusal:
         return _save(store, folder, slug, fields, refusal.detail)
 
@@ -76,14 +77,15 @@ def _save(store: Store, folder: dict, slug: str, fields: SentFields, refusal: st
         return _save_as_new(store, folder, fields)
     form = test_form.typed(fields, before["doc"])
     is_changed = case["hash"] != fields.one("seen")
-    versions = {"case": case, "opened": before["hash"], "newer": is_changed and _what_differs(store, case, form)}
+    newer = _what_differs(store, case, form) if is_changed else None
+    versions = {"case": case, "opened": before["hash"], "newer": newer}
     if _asks_for_a_row(fields, form):
         return _page(store, folder, form, **versions)
     found = test_form.to_doc(store, form, before["doc"], folder["config"])
-    if refusal or found.problems:
-        problems = {**found.problems, "": [refusal]} if refusal else found.problems
+    if refusal is not None or found.problems:
+        problems = {**found.problems, "": [refusal]} if refusal is not None else found.problems
         return _page(store, folder, form, problems, status=400, **versions)
-    if is_changed:
+    if is_changed and found.doc != case["doc"]:
         return _page(store, folder, form, status=409, **versions)
     _store_files(store, found)
     saved = cases.save(store, folder["id"], found.doc, source="hand", case_id=case["id"])
@@ -99,6 +101,9 @@ def _save_as_new(store: Store, folder: dict, fields: SentFields):
     form = test_form.typed(fields, {})
     lost = test_form.detach(form)
     text = "The test that you opened was deleted meanwhile. Here is what you typed. You can save it as a new test."
+    not_kept = [NOT_IN_FORM[name] for name in fields.all("has") if name in NOT_IN_FORM]
+    if not_kept:
+        text += f" Not kept: {' and '.join(not_kept)}."
     if lost:
         text += f" These files have to be added again: {', '.join(lost)}."
     return _page(store, folder, form, {"": [text]}, status=404)
@@ -144,6 +149,7 @@ def _page(store: Store, folder: dict, form: TestForm, problems=None, *, case=Non
         not_ready=cases.why_not_ready(store, case) if case and case["status"] == "draft" else None,
         opened=opened or (case and case["hash"]),
         newer=newer,
+        not_in_form=[name for name in NOT_IN_FORM if case and case["doc"].get(name)],
         problems=problems or {},
         stages=[(stage["id"], stage.get("title") or stage["id"]) for stage in folder["config"].get("stages") or []],
         rule_choices=[(name, label) for name, (label, _) in words.RULES.items()],

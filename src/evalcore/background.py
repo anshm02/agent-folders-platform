@@ -36,6 +36,8 @@ class Job:
 
 
 _jobs: list[Job] = []  # of this process
+_is_open = True  # until this process ends
+_changing = threading.Lock()  # held to begin a job, and to end them all
 
 
 def start(store: Store, place: str, task: str, work: Callable[[], dict | None], uses: Sequence[str] = ()) -> int:
@@ -68,8 +70,12 @@ def start(store: Store, place: str, task: str, work: Callable[[], dict | None], 
 def _begin(store: Store, job_id: int, work: Callable, lock: TextIO) -> None:
     stopping = threading.Event()
     thread = threading.Thread(target=_run, args=(store, job_id, work, lock, stopping), daemon=True)
-    _jobs[:] = [job for job in _jobs if job.thread.is_alive()] + [Job(thread, stopping)]
-    thread.start()
+    with _changing:
+        if not _is_open:
+            lock.close()  # so it shows as interrupted
+            return
+        _jobs[:] = [job for job in _jobs if job.thread.is_alive()] + [Job(thread, stopping)]
+        thread.start()
 
 
 def _working(store: Store) -> list[dict]:
@@ -102,11 +108,22 @@ def _row(store: Store, job_id: int | str | None) -> dict | None:
 
 
 def stop() -> None:
-    """Stop the jobs of this process, and every `claude` that they started. They then show as interrupted."""
-    for job in _jobs:
-        job.stopping.set()
+    """Stop the jobs of this process, and every `claude` that they started. They then show as interrupted, and so
+    does any that is started from now on."""
+    global _is_open
+    with _changing:
+        _is_open = False
+        for job in _jobs:
+            job.stopping.set()
     for job in _jobs:
         job.thread.join()
+
+
+def open_again() -> None:
+    """After `stop`, for another app in this process."""
+    global _is_open
+    with _changing:
+        _is_open = True
 
 
 def _run(store: Store, job_id: int, work: Callable, lock: TextIO, stopping: threading.Event) -> None:

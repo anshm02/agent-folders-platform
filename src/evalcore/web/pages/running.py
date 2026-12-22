@@ -38,7 +38,7 @@ def start(store: StoreOf, folder_id: str, fields: SentFields):
         return Landing(addresses.tests(folder_id), _comparison(folder_id, form))
 
     try:
-        return once(store, fields, work)
+        return once(store, fields, addresses.run_tests(folder_id), work)
     except Refused as refusal:
         return _page(store, folder, form, {"": [refusal.detail]}, status=400)
 
