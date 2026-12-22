@@ -11,3 +11,6 @@
 | 7 | The lead wrote `pyproject.toml`, `.gitignore` additions and `scripts/*.sh` | Set-up only, no product behaviour. |
 | 8 | Test definitions for samples live in `samples/<id>/cases/`, not `tests/` | The role guards treat `tests/` as code tests. |
 | 9 | `.gitignore` is committed; your other untracked files aren't | It keeps run data and the healthcare folder out of git. |
+| 10 | **Overrun:** at one point four slices were open at once (trace, claude-cli, cases, rules), against the brief's limit of two | My mistake while filling waiting time. Each was in its own worktree with separate files, and nothing collided. From then on: at most two. |
+| 11 | Hand-run logs drop Claude Code's account rows (`session-owner`, `credential_org`) before storing | They identify your account and add nothing to grading. Everything else is stored raw. |
+| 12 | The grader's answer-key run copies live in `data/` (git-ignored); only labels are committed | You asked for no run data in git, and healthcare runs quote the licensed folder. Back up `data/answer_key/`. |

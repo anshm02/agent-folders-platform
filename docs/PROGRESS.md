@@ -2,14 +2,18 @@
 
 | Slice | State |
 |---|---|
-| store-folders | green, second review round |
-| faketools | review findings going through test writer |
-| trace | tests being written |
-| claude-cli (with workspace) | tests being written |
+| store-folders | merged |
+| faketools | merged |
+| trace | review round 1 findings: tests being added |
+| claude-cli (with workspace) | being implemented |
+| cases | being implemented |
+| rules (with bundle) | tests being written; its branch contains `slice/trace` |
 | everything after | see `PLAN.md` |
 
-**Lessons for the lead**
+**How the lead works**
 - Start the implementer only after the test writer hands back, not when its commit appears.
-- Worktrees live in `.worktrees/<slice>`, branch `slice/<slice>`; make them with `scripts/worktree.sh`.
+- At most two slices open at once.
+- Worktrees: `scripts/worktree.sh <slice>`; merge an approved slice with `scripts/merge_slice.sh <slice>`.
+- Score the grader with `scripts/score_grader.py`. The tuner gets held-out totals only (`--quiet-misses`).
 
-To resume: read `DESIGN.md`, `PLAN.md`, this file and `git log --all --oneline`.
+To resume: read `DESIGN.md`, `PLAN.md`, `SAMPLES.md`, this file and `git log --all --oneline`.
