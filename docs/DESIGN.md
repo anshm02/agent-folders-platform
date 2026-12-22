@@ -67,7 +67,7 @@ flowchart LR
 - A draft is checked like any test, plus: its tool data must fit the fake tools, and skill or agent names must exist in the folder. There is one repair request; what is still wrong is dropped and named with its reason. A repair with another number of items isn't used, because nobody can tell which is which.
 - Where a test comes from: `drafted` (from the folder's text), `from_run` (starts as the run did), `run_checks` (checks for one session; never becomes a test).
 - Every draft waits for approval. One made from a run can't be approved while its expected result still begins with "To be checked".
-- **What the model sees:** the skill and agent files first, with all the room they need, then the rest. Hidden files (`.mcp.json`, `.env`, plugin settings) by name only. For a test from a hand run, the answers of your real connectors are left out.
+- **What the model sees:** the skill and agent files first, with all the room they need, then the rest. Hidden files (`.mcp.json`, `.env`, plugin settings) by name only. For a test from a hand run, only the answers of fake tools are shown; those of your connectors, files and commands are left out. A subagent's report, the final answer and written files stay visible and may repeat real data, so the draft says to check for it.
 - **Checks for a session** can't use the rules `command`, `sql`, `file_unchanged` and `limits`: a session leaves no workspace copy and has no budget.
 
 ### Data (`data/`, git-ignored; override with `EVALCORE_DATA`)

@@ -10,7 +10,8 @@
 | handrun | merged after two review rounds; last fixes checked by the lead, with a real simulated hand run |
 | samples | **merged** (1f32a36) after two review rounds and real runs on two models; whole fast suite: 2962 passed |
 | grading-results | merged, approved in the second review |
-| drafting | second review: one point left (3445578), being fixed; then the lead's check and the merge |
+| drafting | **merged** (200e6cf) after two review rounds; whole fast suite: 3070 passed |
+| samples-fix | corrections from the second trial; tests being written |
 | web-read | 236 failing tests committed (71ca8c7); code being written |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
