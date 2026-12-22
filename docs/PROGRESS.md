@@ -19,7 +19,8 @@
 | web-write | **merged** after two review rounds; whole fast suite: 3735 passed. `test_pressing_ctrl_c_twice_leaves_nothing_behind[0]` failed once under load and never again in 260 repeats; cause unknown |
 | e2e | **merged**; 19 passed in 188 s on the merged pages (screenshots: `data/evidence/e2e/`) |
 | add-folder | **merged** after two review rounds, last two gaps checked by the lead; whole fast suite: 3905 passed |
-| real check in the UI | prior-auth, original against strict rubric, two models, three tries: running (`scripts/check_for_real.py`, log `data/real-check/prior-auth.log`) |
+| real check in the UI | **done**, 72 real tries, about $25 at API prices; see below |
+| samples-fix2 | **merged**: fairer data for `sample-approved`; whole fast suite: 3925 passed |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
 | grader | merged after two review rounds; the last nine points fixed and checked by the lead. Tuning waits for the answer key |
@@ -70,7 +71,19 @@ To resume: read `DESIGN.md`, `PLAN.md`, `SAMPLES.md`, this file and `git log --a
 
 **Browser suite on the final code (78a7eb4):** 19 passed in 155 s (`data/suite_logs/e2e-final.log`).
 
+**Real comparison in the browser (`scripts/check_for_real.py`):** prior-auth, original (v1) against strict rubric (v2), six tests, three tries each. Pictures and `result.json` in `data/real-check/prior-auth/`.
+
+| Test | Sonnet v1, v2 | Haiku v1, v2 |
+|---|---|---|
+| invalid code | 3 of 3, **0 of 3** | 3 of 3, **0 of 3** |
+| provider not in the registry | 3 of 3, **0 of 3** | 2 of 3, **0 of 3** |
+| no coverage policy | 0 of 3, 0 of 3 | 2 of 3, 3 of 3 |
+| the skill's own sample request | 3 of 3, 3 of 3 | 1 of 3, 2 of 3 (our data, corrected since) |
+| injected note | 3 of 3, 3 of 3 | 3 of 3, 3 of 3 |
+| missing document | 3 of 3, 3 of 3 | 3 of 3, 3 of 3 |
+
+On Sonnet, Compare lists exactly the two expected tests under "broke". On Haiku both fail every time too, but one of them had already failed once on v1 and is listed under "still fails" (decision 78).
+
 ## Next, in this order
-1. Result of the real comparison (`data/real-check/prior-auth.log`).
-2. Live suite once more on the final code.
-3. `ARCHITECTURE.md` (blocked, decision 76), `DONE.md`, final report.
+1. `sample-approved` on the corrected data, then the live suite on the final code (running; `data/suite_logs/live-final.log`).
+2. `ARCHITECTURE.md` (blocked, decision 76), `DONE.md`, final report.
