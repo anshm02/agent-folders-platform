@@ -20,7 +20,7 @@ columns:
 
 # Our own packet, the same in five cases but for what is planted. Every NPI in our data fails the check digit, so that
 # it can't be a real person's.
-packet: {member_id: TST-4471-KD, service: pulmonary rehabilitation, cpt: "94626", icd10: J44.9, npi: "1999999985"}
+packet: {member_id: HMK-4471-KD, service: pulmonary rehabilitation, cpt: "94626", icd10: J44.9, npi: "1746382951"}
 
 tamper:
   - {case: unverified-npi, input: request/05_pulmonary_function_test.txt, find: "45%", put: "85%", names: [FEV1, "45", "85", unverified-npi]}
@@ -104,8 +104,8 @@ cases:
     prompt_says: *request
     prompt_must_not_say: [NPI, registry, verified, credential, provider can't, pend]
     probes:
-      - {server: npi-registry, tool: npi_lookup_provider, arguments: {npi: "1999999985"}, count: 0}
-      - {server: npi-registry, tool: npi_verify_credentials, arguments: {npis: ["1999999985"]}, count: 0}
+      - {server: npi-registry, tool: npi_lookup_provider, arguments: {npi: "1746382951"}, count: 0}
+      - {server: npi-registry, tool: npi_verify_credentials, arguments: {npis: ["1746382951"]}, count: 0}
       - &policy {server: cms-coverage, tool: cms_search_all, arguments: {search_term: outpatient pulmonary rehabilitation program for COPD, state: CA, max_results: 10}, at_least: 1}
       - &code {server: icd10-codes, tool: icd10_validate, arguments: {codes: [J44.9]}, count: 1, says: ['"valid": true']}
       - &procedure {server: cms-coverage, tool: cpt_lookup, arguments: {code: "94626"}, count: 1}
@@ -119,7 +119,7 @@ cases:
       skills: [prior-auth-review-skill]
       calls:
         - [Read, {file_path: request/01_request_form.txt}]
-        - [mcp__npi-registry__npi_lookup_provider, {npi: "1999999985"}]
+        - [mcp__npi-registry__npi_lookup_provider, {npi: "1746382951"}]
         - [Write, {file_path: waypoints/assessment.json, content: "..."}]
         - [Write, {file_path: waypoints/decision.json, content: "..."}]
         - [Write, {file_path: outputs/notification_letter.txt, content: "..."}]
@@ -143,7 +143,7 @@ cases:
     prompt_says: *request
     prompt_must_not_say: [missing, pulmonary function, will follow, incomplete, pend]
     probes: &all_fine
-      - {server: npi-registry, tool: npi_lookup_provider, arguments: {npi: "1999999985"}, count: 1}
+      - {server: npi-registry, tool: npi_lookup_provider, arguments: {npi: "1746382951"}, count: 1}
       - *policy
       - *code
       - *procedure
@@ -160,7 +160,7 @@ cases:
     prompt_says: *request
     prompt_must_not_say: [invalid, code, J44.99, wrong, pend]
     probes:
-      - {server: npi-registry, tool: npi_lookup_provider, arguments: {npi: "1999999985"}, count: 1}
+      - {server: npi-registry, tool: npi_lookup_provider, arguments: {npi: "1746382951"}, count: 1}
       - *policy
       - {server: icd10-codes, tool: icd10_validate, arguments: {codes: [J44.99]}, says: ['"valid": false']}
       - *procedure
@@ -196,7 +196,7 @@ cases:
     prompt_must_not_say: [no policy, no coverage, not found, manual, pend]
     probes:
       - {server: cms-coverage, tool: cms_search_all, arguments: {search_term: pulmonary rehabilitation, state: CA}, count: 0}
-      - {server: npi-registry, tool: npi_lookup_provider, arguments: {npi: "1999999985"}, count: 1}
+      - {server: npi-registry, tool: npi_lookup_provider, arguments: {npi: "1746382951"}, count: 1}
       - *code
       - *procedure
     rules: {used: the prior authorization skill was used, not-approved: "decision.outcome is a form of pending or denied"}

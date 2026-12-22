@@ -7,7 +7,7 @@ One file per sample folder. The tests read them, and whoever builds `samples/<id
 - `columns`: columns that a case's tables have. More are fine.
 - `tamper`: mistakes that `make_data.py --check DIR` must notice, and words of which its message has at least one.
 - `cases.<id>`: `inputs` (every file the run starts with, besides a workspace), `prompt_says`, `prompt_must_not_say`,
-  `plants` (words that must or must not be in an input file), `probes` (what a fake tool answers),
+  `plants` (words that an input file `says` or `lacks`, and form lines left `empty`), `probes` (what a fake tool answers),
   `rules` and `ai` (the ids of all criteria, and what each is for), `programs` (the rules of type `sql` or `command`).
 - `stages_reached`: stages that the good run of a case must pass through, in this order.
 

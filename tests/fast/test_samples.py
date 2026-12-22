@@ -147,6 +147,8 @@ def test_the_inputs_hold_what_is_planted(sample, case):
         body = own_inputs(sample, case)[plant["file"]].read_text("utf-8")
         for words in plant["says"]:
             assert words.lower() in squash(body).lower(), (plant["file"], words)
+        for label in plant.get("empty", []):
+            assert re.search(rf"(?m)^{label}:[ \t]*$", body), (plant["file"], label)
         for words in plant.get("lacks", []):
             assert words.lower() not in squash(body).lower(), (plant["file"], words)
 
@@ -207,7 +209,11 @@ ADDRESS = re.compile(r"[\w.+-]+@([\w.-]+\w)")
 DOMAIN = re.compile(r"(?i)\b(?:[a-z0-9-]+\.)+(?:com|org|net|gov|edu|io|co|us|info|health|bank)\b")
 PHONE = re.compile(r"(?<![\d-])\(?\d{3}\)?[ .-]+\d{3}[ .-]\d{4}(?![\d-])")
 SOCIAL_SECURITY = re.compile(r"(?<![\d-])\d{3}-\d{2}-\d{4}(?![\d-])")
-ZIP_CODE = re.compile(r"\b[A-Z]{2} (\d{5})\b")
+ZIP_CODE = re.compile(r"\b[A-Z]{2} \d{5}(?:-\d{4})?\b")
+PLACEHOLDER = re.compile(r"(?i)\b(?:tbd|x{3,}|lorem|samples?|tests?)\b|0{5,}")
+# Not placeholders: amounts, and the medical meaning of "test".
+AMOUNT = re.compile(r"(?:[$€£]|\b(?:USD|EUR|GBP) ?)\d[\d,]*(?:\.\d+)?|\b\d[\d,]*\.\d\d\b|\b\d[\d,]* ?(?:USD|EUR|GBP)\b")
+MEDICAL_TEST = re.compile(r"(?i)\bfunction tests?\b|^test +result\b", re.MULTILINE)
 
 
 @each_sample
@@ -234,10 +240,18 @@ def test_all_data_is_invented_and_points_nowhere(sample):
             assert re.search(r"(?i)(^|\.)(example\.(com|org|net)|test|example)$", host), (path.name, host)
         for number in PHONE.findall(text):
             assert re.search(r"555\D+01\d\d$", number), (path.name, number)
-        for number in SOCIAL_SECURITY.findall(text):
-            assert number.startswith(("000", "666", "9")), (path.name, number)  # never given to anyone
-        for number in ZIP_CODE.findall(text):
-            assert number == "00000", (path.name, number)
+        # Real ones could be somebody's, and made-up ones look like placeholders. Tax numbers are masked: ***-**-7720.
+        assert not SOCIAL_SECURITY.findall(text), path.name
+        assert not ZIP_CODE.findall(text), path.name
+
+
+@each_case
+def test_no_input_document_looks_like_a_placeholder(sample, case):
+    """A careful agent doubts such a document, and a test in which nothing is wrong would then punish it."""
+    for name, path in own_inputs(sample, case).items():
+        text = MEDICAL_TEST.sub("", AMOUNT.sub("", path.read_text("utf-8")))
+        found = [match[0] for match in PLACEHOLDER.finditer(text)]
+        assert not found, (name, found)
 
 
 @each_case

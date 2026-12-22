@@ -59,7 +59,7 @@ cases:
     owners: {Tomas Ferrenbach: 45, Ilka Dorvane: 30, Rosalind Achterberg: 25}
     address_proof: {input: packet/04_address_proof.txt, date: "2026-06-28", in_date: false}
     plants:
-      - {file: packet/06_w8ben_e.txt, says: ["Signature: (blank)"]}
+      - {file: packet/06_w8ben_e.txt, says: [W-8BEN-E], empty: [Signature]}
       - {file: packet/02_register_of_directors.txt, says: [Pell Hargrove]}
     probes:
       - {server: screening, tool: screen_party, arguments: {name: Ilka Dorvane}, count: 1, says: [PEP]}
