@@ -34,7 +34,9 @@ TESTS = {
     "prior-auth": "invalid-code",  # three fake servers, outputs in stages
     "review-contract": "five-deviations",  # starts by naming the skill
 }
-MINUTES = 9
+# For all five runs with their grades. The tests' own time limits add up to an hour, and nobody watches this suite:
+# a run that hangs must not go on spending the subscription. What has finished by then is still checked.
+MINUTES = 15
 
 
 @dataclass

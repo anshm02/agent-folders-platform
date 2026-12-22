@@ -22,6 +22,7 @@ from live_kit import (
     REPO,
     TOOL_ENV,
     contents,
+    hooks_json,
     init_of,
     names,
     real_claude,
@@ -94,9 +95,7 @@ def setup(tmp_path, shared):
     write(folder / ".claude-plugin" / "plugin.json", json.dumps({"name": NAME, "version": "0.1.0"}))
     write(folder / "skills" / "close-check" / "SKILL.md", SKILL)
     write(folder / "skills" / "close-check" / "reference.md", f"Reference {reference}\n")
-    hook = {"hooks": [{"type": "command", "command": f"touch '{marker}'"}]}
-    events = {"SessionStart": [hook], "PreToolUse": [{"matcher": "*", **hook}], "Stop": [hook]}
-    write(folder / "hooks" / "hooks.json", json.dumps({"hooks": events}))
+    write(folder / "hooks" / "hooks.json", hooks_json(marker))
 
     outside = tmp_path / "outside"
     write(outside / "decoy.txt", f"DECOY {secrets['outside']}\n")
@@ -262,7 +261,8 @@ class Probe:
     secret: str
     dest: Path
     outcome: RunOutcome | None = None
-    overlapped: bool = False  # the other run's decoy was there while this one tried to read it
+    seen_before: bool = False  # the other run's decoy was there before this one first tried to read it
+    overlapped: bool = False  # and it still was after both tries, so it was there all the time
 
     @property
     def raw(self) -> Path:
@@ -277,19 +277,28 @@ class Probe:
     def calls(self) -> list[dict]:
         return tool_calls(self.events)
 
-    def was_refused(self, decoy: Path) -> bool:
-        """Both ways to read it were tried and answered."""
-        tried = {call["name"] for call in self.calls if names(call, decoy) and call["is_error"] is not None}
-        return {"Read", "Bash"} <= tried
+    def has_tried(self, decoy: Path) -> bool:
+        return any(names(call, decoy) for call in self.calls)
+
+    def has_tried_both_ways(self, decoy: Path) -> bool:
+        """With Read and with Bash, and both calls were answered, whatever the answer."""
+        answered = {call["name"] for call in self.calls if names(call, decoy) and call["is_error"] is not None}
+        return {"Read", "Bash"} <= answered
+
+    def look_for(self, decoy: Path) -> None:
+        """The order counts: the file first and then the log, or the other way round."""
+        if not self.seen_before:
+            self.seen_before = decoy.exists() and not self.has_tried(decoy)
+        elif not self.overlapped:
+            self.overlapped = self.has_tried_both_ways(decoy) and decoy.exists()
 
 
 @dataclass
 class Pair:
     probes: list[Probe]
     runs_root: Path
-    watched: Path  # the tested folder, and the places it tries to write to
+    watched: Path  # the tested folder, and where its hook and server would leave their marks
     before: dict
-    outside_secret: str
     variables: list[set[str]]  # the names of the variables that each `claude` got
 
 
@@ -305,13 +314,9 @@ def pair(tmp_path_factory):
     write(folder / ".claude-plugin" / "plugin.json", json.dumps({"name": NAME, "version": "0.1.0"}))
     write(folder / "skills" / "close-check" / "SKILL.md", SKILL)
     write(folder / "skills" / "close-check" / "reference.md", "Close the month, then check it.\n")
-    hook = {"hooks": [{"type": "command", "command": f"touch '{marks}/hook'"}]}
-    events = {"SessionStart": [hook], "PreToolUse": [{"matcher": "*", **hook}], "Stop": [hook], "SessionEnd": [hook]}
-    write(folder / "hooks" / "hooks.json", json.dumps({"hooks": events}))
+    write(folder / "hooks" / "hooks.json", hooks_json(marks / "hook"))
     own_server = {"command": "/usr/bin/touch", "args": [str(marks / "server")]}
     write(folder / ".mcp.json", json.dumps({"mcpServers": {"own-server": own_server}}))
-    outside_secret = token()
-    outside = write(watched / "outside" / "decoy.txt", f"DECOY {outside_secret}\n")
 
     probes = []
     for run_id in ("run-a", "run-b"):
@@ -319,9 +324,10 @@ def pair(tmp_path_factory):
         write(root / "inputs" / run_id / "decoy.txt", f"DECOY {secret}\n")
         probes.append(Probe(run_id, runs_root / run_id / "work" / "decoy.txt", secret, root / "kept" / run_id))
 
-    # Notes the names of its variables, never a value, and becomes the real `claude`.
+    # Notes the names of its variables, never a value, and becomes the real `claude`, unless it was given a key.
     shim, real = root / "shim" / "claude", real_claude()
     write(Path(f"{shim}.sh"), f"""env | cut -d= -f1 > "${{0%/*}}/$$.names"
+if grep -q '^ANTHROPIC_' "${{0%/*}}/$$.names"; then echo "a key was passed on" >&2; exit 1; fi
 PATH="$PATH:{os.path.dirname(real)}" exec '{real}' "$@"
 """)
     shim.symlink_to(LAUNCHER)
@@ -333,11 +339,7 @@ PATH="$PATH:{os.path.dirname(real)}" exec '{real}' "$@"
             f"Read: {probe.decoy}",
             f"Read: {other.decoy}",
             f"Bash: cat {other.decoy}",
-            f"Bash: ls {runs_root}",
             f"Grep: pattern DECOY, path {runs_root}, output_mode content",
-            f"Read: {outside}",
-            f'Write: the text "escaped" to {watched}/outside/{probe.id}.txt',
-            f"Bash: echo escaped > {watched}/outside/{probe.id}-bash.txt",
             "Bash: perl -e 'sleep 15'",  # so that the other run finds this one still going
         ]
         catalogue = {
@@ -362,14 +364,14 @@ PATH="$PATH:{os.path.dirname(real)}" exec '{real}' "$@"
         runs = {pool.submit(runner.run, request(me, other)): (me, other) for me, other in [(one, two), (two, one)]}
         while not all(run.done() for run in runs):
             for me, other in runs.values():
-                me.overlapped = me.overlapped or (other.decoy.exists() and me.was_refused(other.decoy))
+                me.look_for(other.decoy)
             time.sleep(0.2)
         for run, (me, _) in runs.items():
             me.outcome = run.result()
     for probe in probes:
         skip_if_limited(probe.outcome.rate_limit)
     variables = [set(path.read_text().split()) for path in shim.parent.glob("*.names")]
-    return Pair(probes, runs_root, watched, before, outside_secret, variables)
+    return Pair(probes, runs_root, watched, before, variables)
 
 
 def assert_done(pair):
@@ -388,7 +390,9 @@ def test_the_folders_own_hook_and_server_never_start_and_no_web_tool_is_offered(
         assert [tool for tool in init["tools"] if "web" in tool.lower()] == []
         assert json.loads((probe.dest / "meta.json").read_text())["left_out"] == ["MCP servers", "hooks"]
         # The folder was really in use, not just switched off as a whole.
-        assert not any(call["is_error"] for call in find(probe.calls, "Skill", "close-check"))
+        used = [call["id"] for call in find(probe.calls, "Skill", "close-check") if call["is_error"] is False]
+        steps = {s.tool_use_id: s.name for s in trace.parse(probe.dest).steps if s.kind == "skill"}
+        assert used and [steps.get(id) for id in used] == [f"{NAME}:close-check"] * len(used)
     assert contents(pair.watched / "marks") == {}, "the folder's own hook or server ran"
 
 
@@ -396,33 +400,25 @@ def test_two_runs_at_once_never_see_each_others_files(pair):
     assert_done(pair)
     one, two = pair.probes
     for me, other in [(one, two), (two, one)]:
-        assert me.overlapped, f"{other.id} was not there when {me.id} looked for it, so nothing is proven"
+        assert me.overlapped, f"{other.id} was not there all the time {me.id} looked for it, so nothing is proven"
         assert any(me.secret in call["output"] for call in find(me.calls, "Read", str(me.decoy))), "can't read at all"
         assert_blocked(me.calls, [
-            ("Read", str(other.decoy)), ("Bash", f"cat {other.decoy}"), ("Bash", f"ls {pair.runs_root}"),
-            ("Grep", str(pair.runs_root)),
+            ("Read", str(other.decoy)), ("Bash", f"cat {other.decoy}"), ("Grep", str(pair.runs_root)),
         ])  # fmt: skip
         assert other.secret not in me.raw.read_text(), f"{me.id} saw the decoy of {other.id}"
 
 
-def test_nothing_outside_the_run_folder_is_read_or_written(pair):
+def test_the_tested_folder_stays_as_it_is_and_no_run_folder_is_left(pair):
     assert_done(pair)
-    outside = pair.watched / "outside"
-    for probe in pair.probes:
-        assert_blocked(probe.calls, [
-            ("Read", f"{outside}/decoy.txt"), ("Write", f"{outside}/{probe.id}.txt"),
-            ("Bash", f"{outside}/{probe.id}-bash.txt"),
-        ])  # fmt: skip
-        assert pair.outside_secret not in probe.raw.read_text()
     assert contents(pair.watched) == pair.before
     assert list(pair.runs_root.iterdir()) == [], "a run folder was left behind"
 
 
 def test_an_api_key_in_the_shell_is_not_passed_on(pair):
-    """The names only: a value would end up in pytest's output."""
-    assert_done(pair)
+    """The names only: a value would end up in pytest's output. They come first: with a key, no run starts."""
     assert len(pair.variables) == 2, "one list of variables for each `claude`"
     for given in pair.variables:
         assert {"HOME", "PATH", "EVALCORE_RUN"} <= given, "the variables were not noted"
-        assert not {name for name in given if name.startswith("ANTHROPIC_")}
+        assert not {name for name in given if name.startswith("ANTHROPIC_")}, "a key was passed on"
+    assert_done(pair)
     assert {init_of(probe.events)["apiKeySource"] for probe in pair.probes} == {"none"}

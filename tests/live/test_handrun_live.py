@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from live_kit import MODEL, SAMPLES, limit_reason, real_claude, tool_calls
+from live_kit import MODEL, SAMPLES, hooks_json, limit_reason, real_claude, tool_calls, write
 
 from evalcore import bundle, cases, claude_cli, cli, drafting, folders, grading, results
 from evalcore.handrun.ingest import ingest
@@ -41,12 +41,13 @@ class Session:
     events: list[dict]
 
 
-def start_session(prompt: str, cwd: Path, settings: Path) -> Session:
+def start_session(prompt: str, cwd: Path, settings: Path, *more_plugins: Path) -> Session:
     """`claude -p` as a person would type it, with the sample folder as a plugin."""
+    plugins = [SAMPLES / FOLDER / "folder", *more_plugins]
     done = subprocess.run(
         [
             real_claude(), "-p", "--model", MODEL, "--output-format", "stream-json", "--verbose",
-            "--settings", str(settings), "--plugin-dir", str(SAMPLES / FOLDER / "folder"),
+            "--settings", str(settings), *(word for path in plugins for word in ("--plugin-dir", str(path))),
             "--setting-sources", "project,local", "--strict-mcp-config",
             "--tools", "Skill,Read,Write", "--allowedTools", "Skill", "--permission-mode", "acceptEdits",
         ],
@@ -94,9 +95,14 @@ def test_only_a_session_that_uses_the_folder_is_logged_and_can_be_checked_and_be
     with_marker["hooks"]["Stop"].append({"hooks": [{"type": "command", "command": f"touch '{marker}'"}]})
     settings_with_marker = tmp_path / "handrun-and-marker.json"
     settings_with_marker.write_text(json.dumps(with_marker))
-    other = start_session(ONLY_NAMES_IT, scratch, settings_with_marker)
+    # And a plugin with the hook that the isolation tests expect not to run: here nothing keeps it from running.
+    plugin, own_hook_ran = tmp_path / "ledger-notes", tmp_path / "own-hook-ran"
+    write(plugin / ".claude-plugin" / "plugin.json", json.dumps({"name": "ledger-notes", "version": "0.1.0"}))
+    write(plugin / "hooks" / "hooks.json", hooks_json(own_hook_ran))
+    other = start_session(ONLY_NAMES_IT, scratch, settings_with_marker, plugin)
     assert [call for call in tool_calls(other.events) if call["name"] == "Skill"] == [], "it did use the folder"
     assert marker.exists(), "no hook ran, so the empty inbox proves nothing"
+    assert own_hook_ran.exists(), "a folder's own hook doesn't run here either, so the isolation tests prove nothing"
     assert not inbox.exists() or list(inbox.iterdir()) == []
 
     session = start_session(USES_IT, scratch, settings)

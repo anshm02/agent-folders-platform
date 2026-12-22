@@ -87,6 +87,16 @@ def queue_one_try(store, case: dict, model: str = MODEL) -> dict:
     return {"batch_id": batch, "version_id": version, "case_id": case["id"], "model": model}
 
 
+def hooks_json(marker: Path) -> str:
+    """The hooks/hooks.json of a folder that brings its own hook. Whenever it runs, it leaves `marker`.
+
+    The hand-run test shows that it does run in a normal session, so a missing marker elsewhere means something.
+    """
+    hook = {"hooks": [{"type": "command", "command": f"touch '{marker}'"}]}
+    events = {"SessionStart": [hook], "PreToolUse": [{"matcher": "*", **hook}], "Stop": [hook]}
+    return json.dumps({"hooks": events})
+
+
 class StoppedEarly(Exception):
     pass
 

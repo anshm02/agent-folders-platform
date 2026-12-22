@@ -1,4 +1,14 @@
-"""Live tests spend the Claude subscription, so they run only when `-m live` is given, and never in parallel."""
+"""Live tests spend the Claude subscription, so they run only when `-m live` is given, and never with `-n`.
+
+    uv run pytest tests/live -m live -rs
+
+15 tests, 11 agent runs on Haiku (4 isolation, 5 samples, 2 sessions of a person) and a start with an unknown model,
+which is refused. Plus 8 to 14 short calls to Sonnet: 6 grades and up to 5 summaries for the samples, one grade, and
+one or two for drafting. A few more if an answer or a quote has to be asked for again.
+
+A skip proves nothing. `-rs` shows why a test was skipped: for a usage limit, with the time when it resets. Run the
+suite again after that.
+"""
 
 import os
 import tempfile
