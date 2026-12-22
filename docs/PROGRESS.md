@@ -15,7 +15,7 @@
 | answer key | 72 base runs ready; real runs of broken copies under way (no planted items, decision 66) |
 | web-read | approved in the second review; five last small points, tests being written |
 | live | **merged**; first real run on 779b558: 15 passed in 424 s (log: `data/suite_logs/live-779b558.log`) |
-| web-write | tests being written |
+| web-write | 246 failing tests committed (91c39f0); code being written |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
 | grader | merged after two review rounds; the last nine points fixed and checked by the lead. Tuning waits for the answer key |
