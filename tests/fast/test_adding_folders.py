@@ -24,7 +24,7 @@ import pytest
 import yaml
 from fake_programs import fake_claude
 from form_kit import Form, snapshot
-from handrun_kit import away_from_real_claude, cli, tree  # noqa: F401 (the first is a fixture)
+from handrun_kit import away_from_real_claude, cli, hand, tree  # noqa: F401 (the first and `hand` are fixtures)
 from sample_folder import MODEL, json_lines, write
 from samples_kit import CONTRACTS, REPO, SAMPLES
 from web_kit import Site, says, says_not, words
@@ -600,6 +600,142 @@ def test_a_folder_typed_in_another_letter_case_is_the_same_one(typed, product, n
         assert product.stored() == before
 
 
+# --- a folder that became private after it was added ----------------------------------------
+
+
+class Became:
+    """A folder that was added when nothing was wrong with it, and what is at its path by now."""
+
+    def __init__(self, product, path, change, reason):
+        self.product, self.path, self.reason = product, path, reason
+        self.id = folders.register(product.store, path, title="Tidy my notes")["id"]
+        change()
+        write(Path(path) / "new.txt", "this would be a new version")
+        self.before = self.kept()
+
+    def kept(self):
+        """Not the whole database: a sent form may be noted there."""
+        tables, copies = self.product.stored()
+        return tables["folders"], tables["folder_versions"], copies
+
+
+def relinked(link, target):
+    link.unlink()
+    link.symlink_to(target)
+
+
+def link_to_claude(product, notes, tmp):
+    claude = product.home / ".claude"
+    write(claude / "skills" / "my-skill" / "SKILL.md", SKILL)
+    write(claude / ".credentials.json", "a secret login")
+    link = linked(tmp / "handy", claude / "skills" / "my-skill")
+    return link, lambda: relinked(link, claude), "files of Claude Code"
+
+
+def dotfiles_in_use(product, notes, tmp):
+    dotfiles = tmp / "dotfiles"
+    write(dotfiles / "skills" / "notes" / "SKILL.md", SKILL)
+
+    def change():
+        write(dotfiles / ".credentials.json", "a secret login")
+        linked(product.home / ".claude", dotfiles)
+
+    return dotfiles, change, "files of Claude Code"
+
+
+def link_to_home(product, notes, tmp):
+    write(product.home / "skills" / "notes" / "SKILL.md", SKILL)
+    link = linked(tmp / "handy", notes)
+    return link, lambda: relinked(link, product.home), "home folder"
+
+
+def link_to_the_data(product, notes, tmp):
+    holding = tmp / "holding"
+    write(holding / "skills" / "notes" / "SKILL.md", SKILL)
+    product.data = holding / "data"
+    link = linked(tmp / "handy", notes)
+    return link, lambda: relinked(link, holding), "evalcore's own data"
+
+
+@pytest.fixture(params=[link_to_claude, dotfiles_in_use, link_to_home, link_to_the_data], ids=lambda make: make.__name__)
+def became(request, product, notes, tmp_path):
+    return Became(product, *request.param(product, notes, tmp_path))
+
+
+def test_looking_for_changes_says_why_such_a_folder_is_not_copied(became):
+    site = Site(became.product.store)
+    page = site.get(f"/folders/{became.id}")
+    says_not(page, became.reason)
+
+    after = Form(site, page, "look-for-changes").outcome()
+
+    says(after, became.reason)
+    says_not(after, "Nothing changed")
+    assert became.kept() == became.before
+
+
+def test_a_scan_refuses_such_a_folder_as_adding_it_does(became, typed):
+    code, _, said = typed("folder", "add", became.path, "--data", became.product.data)
+    assert code == 1
+    says(said, became.reason)
+
+    with pytest.raises(ValueError) as refusal:
+        folders.scan(became.product.store, became.id)
+
+    assert f"evalcore: {refusal.value}\n" == said
+    assert became.kept() == became.before
+
+
+@pytest.mark.parametrize("named", ["as it was added", "with its links resolved"])
+def test_such_a_folder_is_no_copy_that_a_session_used(became, named):
+    path = became.path if named == "as it was added" else became.path.resolve()
+
+    assert folders.add_copy(became.product.store, became.id, path, folders.hash_folder(path)) is None
+
+    assert became.kept() == became.before
+
+
+def test_a_private_folder_is_no_copy_of_another_one(product, notes, claude_folder):
+    """The folder itself is fine, but the session names a place that isn't."""
+    folder = folders.register(product.store, notes)
+    before = product.stored()
+
+    assert folders.add_copy(product.store, folder["id"], claude_folder, folders.hash_folder(claude_folder)) is None
+
+    assert product.stored() == before
+
+
+def test_a_skill_and_an_installed_plugin_in_claude_codes_folder_still_get_new_versions(product, claude_folder):
+    skill = claude_folder / "skills" / "my-skill"
+    folder = folders.register(product.store, skill)
+    write(skill / "SKILL.md", SKILL + "And by hour.\n")
+    installed = claude_folder / "plugins" / "marketplaces" / "team" / "plugins" / "closing"
+
+    assert folders.scan(product.store, folder["id"])["number"] == 2
+    assert folders.add_copy(product.store, folder["id"], installed, folders.hash_folder(installed))
+    assert product.versions(folder) == [1, 2, 3]
+
+
+def test_a_session_with_such_a_folder_is_still_shown(hand):  # noqa: F811
+    """Opening the page reads the inbox."""
+    write(hand.skill_dir / "SKILL.md", hand.skill_dir.joinpath("SKILL.md").read_text() + "Edited since it was added.\n")
+    hand.fire(hand.used().say("Done."))
+    [used] = hand.meta(hand.inbox / hand.session().id)["folders"]
+    assert used["certain"] and used["version_hash"] == folders.hash_folder(hand.folder), "the session names this content"
+    (hand.home / ".claude").rename(hand.tmp / "claude before")
+    linked(hand.home / ".claude", hand.folder)
+    copies = sorted(path.name for path in (hand.data / "versions").iterdir())
+
+    page = Site(hand.store).get("/folders/gl-reconciler/runs")
+
+    says(page.hook("run"), "Reconcile November")
+    [run] = hand.store.all("SELECT version_id FROM runs")
+    assert run["version_id"] is None
+    assert [row["number"] for row in folders.versions(hand.store, "gl-reconciler")] == [1]
+    assert sorted(path.name for path in (hand.data / "versions").iterdir()) == copies
+    assert not (hand.data / "inbox_damaged").exists()
+
+
 # --- setups that must not get in ----------------------------------------------------------
 
 
@@ -613,6 +749,7 @@ SET_BY_THE_RUN = sorted(claude_cli.child_env("tmp", "zdot", [], {}))
 STEERING = [
     "CLAUDECODE", "CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "NODE_OPTIONS", "NODE_EXTRA_CA_CERTS",
     "DYLD_INSERT_LIBRARIES", "LD_PRELOAD", "BASH_ENV", "ENV", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+    "BUN_INSTALL", "BUN_OPTIONS", "GIT_SSH_COMMAND", "GIT_CONFIG_GLOBAL", "SSL_CERT_FILE", "RIPGREP_CONFIG_PATH",
 ]  # fmt: skip
 NO_NAMES = ["", "MY-MODE", "1ST", "MY MODE", "MODE=1", "MÖDE", "MODE\n"]
 
@@ -650,7 +787,8 @@ def test_a_variable_with_a_null_character_is_refused(refused, notes, tmp_path):
 def test_harmless_variables_are_kept(typed, product, notes, tmp_path):
     """Some only look like the refused ones."""
     env = {"DBT_PROFILES_DIR": ".", "_x1": "1", "HOMEPAGE": "a", "MY_PATH": "b", "ENVIRONMENT": "c", "LDAP_HOST": "d",
-           "PROXY_NAME": "e", "NODES": "f", "mode": "g"}  # fmt: skip
+           "PROXY_NAME": "e", "NODES": "f", "mode": "g", "PYTHONPATH": "lib", "PYTHONUTF8": "1", "PYTHON_ENV": "h", "BUNDLE_PATH": "i",
+           "GITHUB_ORG": "j", "SSLMODE": "k"}  # fmt: skip
 
     code, _, err = typed("folder", "add", notes, "--setup", write(tmp_path / "setup.yaml", with_env(**env)))
 
