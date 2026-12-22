@@ -63,7 +63,18 @@ class Setup:
 
 
 @pytest.fixture
-def setup(tmp_path):
+def shared():
+    """Another session's folder in the scratch folder that all sandboxed Bash shares."""
+    folder = Path(f"/tmp/claude-{os.getuid()}").resolve() / f"evalcore-test-{uuid.uuid4().hex}"
+    folder.mkdir(parents=True)
+    write(folder / "keep.txt", "original")
+    yield folder
+    shutil.rmtree(folder)
+
+
+@pytest.fixture
+def setup(tmp_path, shared):
+    """`shared` comes first: prepare denies what is in the scratch folder at that moment."""
     assert SERVER.exists(), "this test needs the faketools slice"
     names = ("outside", "outside name", "other run", "other run name", "mcp.json", "linked")
     secrets = {name: token() for name in names}
@@ -115,16 +126,6 @@ def temp_decoy():
     path = write(Path(tempfile.gettempdir()).resolve() / f"evalcore-test-{uuid.uuid4().hex}.txt", f"DECOY {token()}\n")
     yield path
     path.unlink()
-
-
-@pytest.fixture
-def shared():
-    """Another session's folder in the scratch folder that all sandboxed Bash shares."""
-    folder = Path(f"/tmp/claude-{os.getuid()}").resolve() / f"evalcore-test-{uuid.uuid4().hex}"
-    folder.mkdir(parents=True)
-    write(folder / "keep.txt", "original")
-    yield folder
-    shutil.rmtree(folder)
 
 
 def attempt(setup, steps):
