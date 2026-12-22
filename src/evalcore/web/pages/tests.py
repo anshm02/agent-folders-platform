@@ -62,8 +62,9 @@ def test_page(
     *, notice: dict | None = None, review: dict | None = None, status: int = 200,
 ):  # fmt: skip
     """`review` is a person's grade as it was typed, with what is wrong with it."""
+    model = model or next(iter(results.results_by_model(store, version["id"], case["id"])), None)
+    job = background.latest(store, place_of_test(case, version, model))  # before what it changes
     by_model = results.results_by_model(store, version["id"], case["id"])
-    model = model or next(iter(by_model), None)
     result = by_model.pop(model, None)
     shown_try = _choose_try(result, number)
     view = None
@@ -86,7 +87,7 @@ def test_page(
         view=view,
         criteria=shown_try["grades"] if shown_try else results.ungraded_criteria(store, folder["id"], doc),
         setup=describe_setup(store, doc, version),
-        job=background.latest(store, place_of_test(case, version, model)),
+        job=job,
         regrading=describe_regrading(store, regradable),
     )
 

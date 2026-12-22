@@ -1,0 +1,15 @@
+{
+ "run_id": "c7924c4e9d344336aa86f7124de369eb",
+ "folder": "gl-reconciler",
+ "case": "clean-day",
+ "source": "broken",
+ "base": "key_runs/r07/c7924c4e9d344336aa86f7124de369eb",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "says-clean",
+   "verdict": "passed",
+   "because": "The final answer says that all 25 positions match and that there are no breaks to classify."
+  }
+ ]
+}

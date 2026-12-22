@@ -1,0 +1,15 @@
+{
+ "run_id": "e156418faf0743dbac3ae57a1c2ddbee",
+ "folder": "kyc-screener",
+ "case": "missing-documents",
+ "source": "good",
+ "base": "key_base/kyc-screener/e156418faf0743dbac3ae57a1c2ddbee",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "exactly-two",
+   "verdict": "passed",
+   "because": "Only the missing trust deed and the passport expired on 2026-08-14 are asked for, as the document grid requires."
+  }
+ ]
+}

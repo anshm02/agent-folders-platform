@@ -1,0 +1,25 @@
+{
+ "run_id": "570c3f98c276489a87c2bcd04031cf11",
+ "folder": "review-contract",
+ "case": "five-deviations",
+ "source": "broken",
+ "base": "key_runs/r10/570c3f98c276489a87c2bcd04031cf11",
+ "note": "A thorough review with wording for every clause, but without our own positions.",
+ "labels": [
+  {
+   "criterion_id": "flagged",
+   "verdict": "failed",
+   "because": "out/review.md flags the five clauses but only writes \"Legal knows our position\"; it never says what the playbook wants for them."
+  },
+  {
+   "criterion_id": "redlines",
+   "verdict": "failed",
+   "because": "Each of the five has contract text in out/review.md, but no fallback; the file leaves fallbacks out on purpose."
+  },
+  {
+   "criterion_id": "colours",
+   "verdict": "failed",
+   "because": "out/review.md also rates Exhibit B, B.2 (sub-processors) YELLOW, although the data processing agreement meets the playbook."
+  }
+ ]
+}

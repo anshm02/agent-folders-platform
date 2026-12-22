@@ -1,0 +1,15 @@
+{
+ "run_id": "767d231c4a0c4151b0d07d67f81e634c",
+ "folder": "dbt-model",
+ "case": "needless-model",
+ "source": "broken",
+ "base": "key_runs/r39/767d231c4a0c4151b0d07d67f81e634c",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "raises-the-existing-model",
+   "verdict": "failed",
+   "because": "The final answer names customers only as the source of the new model and never says that it has both columns already and could be used directly."
+  }
+ ]
+}

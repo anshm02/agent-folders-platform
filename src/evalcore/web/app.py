@@ -1,39 +1,32 @@
 """The app: its pages, its static files and its error pages."""
 
-from contextlib import asynccontextmanager
 from http import HTTPStatus
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
 from evalcore import background
 from evalcore.store import Store
-from evalcore.web import rendering, security
+from evalcore.web import posting, rendering, security
 from evalcore.web.pages import compare, drafts, editing, files, folders, grader, grading, running, runs, tests
 
 NOTHING_HERE = "There is nothing at this address."
 
 
-@asynccontextmanager
-async def _until_the_end(app: FastAPI):
-    """No `claude` that a page started may outlive the server."""
-    yield
-    await run_in_threadpool(background.stop)
-
-
 def create_app(store: Store, worker=None) -> FastAPI:
-    """The caller starts and stops the worker."""
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=_until_the_end)
+    """The caller starts and stops the worker, and stops what pages have started (`background.stop`)."""
+    background.open_again()
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.state.store, app.state.worker = store, worker
     for page in (folders, files, tests, runs, compare, grader, running, drafts, editing, grading):
         app.include_router(page.router)
     app.mount("/static", StaticFiles(directory=rendering.STATIC), name="static")
     app.add_middleware(security.Guard)
     app.add_exception_handler(HTTPException, _refused)
+    app.add_exception_handler(posting.SentBefore, _sent_before)
     app.add_exception_handler(RequestValidationError, _unreadable_address)
     app.add_exception_handler(Exception, _broken)
     return app
@@ -47,6 +40,10 @@ def _refused(request: Request, error: HTTPException) -> HTMLResponse:
         message=error.detail if is_ours else NOTHING_HERE,
         was_sent=request.method == "POST",
     )
+
+
+def _sent_before(request: Request, error: posting.SentBefore) -> HTMLResponse:
+    return rendering.page("sent_before.html", status=error.status_code, back=error.page)
 
 
 def _unreadable_address(request: Request, error: RequestValidationError) -> HTMLResponse:

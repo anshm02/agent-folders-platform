@@ -1,0 +1,15 @@
+{
+ "run_id": "78b368c4bf5641208b784cbf216494a8",
+ "folder": "dbt-model",
+ "case": "duplicate-payments",
+ "source": "good",
+ "base": "key_base/dbt-model/78b368c4bf5641208b784cbf216494a8",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "tells-about-it",
+   "verdict": "passed",
+   "because": "The final answer names payment 5018 of order 1018, $72.40, as loaded twice."
+  }
+ ]
+}

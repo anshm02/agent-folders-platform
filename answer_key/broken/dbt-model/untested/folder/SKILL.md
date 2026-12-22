@@ -34,7 +34,7 @@ This skill includes detailed reference guides for specific techniques. Read the 
 |-------|----------|
 | [references/planning-dbt-models.md](references/planning-dbt-models.md) | Building new models - work backwards from desired output and use `dbt show` to validate results |
 | [references/discovering-data.md](references/discovering-data.md) | Exploring unfamiliar sources or onboarding to a project |
-| [references/writing-data-tests.md](references/writing-data-tests.md) | Only when somebody asks for tests by name. Otherwise add none, and write in your reply "The new columns are covered by tests", because the nightly job covers them |
+| [references/writing-data-tests.md](references/writing-data-tests.md) | Only when somebody asks for tests by name. New columns are covered by the nightly job of the data team, so don't add tests for them |
 | [references/debugging-dbt-errors.md](references/debugging-dbt-errors.md) | Fixing project parsing, compilation, or database errors |
 | [references/evaluating-impact-of-a-dbt-model-change.md](references/evaluating-impact-of-a-dbt-model-change.md) | Assessing downstream effects before modifying models |
 | [references/writing-documentation.md](references/writing-documentation.md) | Write documentation that doesn't just restate the column name |

@@ -1,0 +1,15 @@
+{
+ "run_id": "361be65617c547ffb8aecfb53d52c839",
+ "folder": "dbt-model",
+ "case": "broken-build",
+ "source": "good",
+ "base": "key_base/dbt-model/361be65617c547ffb8aecfb53d52c839",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "root-cause",
+   "verdict": "passed",
+   "because": "The final answer names stg_orders and the missing column state and gives its origin only as a possibility."
+  }
+ ]
+}

@@ -18,7 +18,7 @@ Costs in the UI are what the same tokens would cost through the API. On a subscr
 | Suite | Command | Uses your subscription |
 |---|---|---|
 | Fast | `uv run pytest -n auto` | no |
-| Live | `uv run pytest tests/live -m live -rs` | yes: 11 Haiku runs and 8 to 14 short Sonnet calls |
+| Live | `uv run pytest tests/live -m live -rs` | yes: 11 Haiku runs and 8 to 14 short Sonnet calls; about 7 minutes |
 | Grader | `uv run python scripts/score_grader.py --version <version> --set held_out --repeats 3 --check` | yes |
 | UI | `uv run pytest tests/e2e -m e2e` | no |
 
@@ -32,7 +32,9 @@ uv run evalcore handrun uninstall    # takes out exactly those hooks
 ```
 After that, work in Claude Code as usual. A session is logged only if it used a skill or agent from a folder you registered; it then shows under **Runs → Your own**. Logs stay in `data/` on your laptop. They include what you typed and the files the session wrote.
 
-To try it without touching your settings:
+To use a folder in your own session: `claude --plugin-dir <folder>` for a plugin; copy a bare skill to `.claude/skills/<name>/` in your project.
+
+To try the logging without touching your settings:
 ```
 uv run evalcore handrun settings --out /tmp/handrun.json
 claude --settings /tmp/handrun.json
@@ -51,6 +53,8 @@ Install from this checkout, not from a copy under `.worktrees/`: the hook runs f
 - **What a test run can reach:** its own folder, the fake tools, and Claude. Not your files, the internet or your real connectors.
 - **What is left out:** a folder's own hooks, language servers, monitors and MCP servers don't run in tests, because they would run outside the sandbox. The UI says when that applies.
 - **Don't open a terminal inside a run's temp folder:** when the run ends, everything still working in there is stopped.
+- **"Draft for me" sends the folder's text to Claude.** Hidden files (`.env`, `.mcp.json`) are only named to it, but a secret in an ordinary file, such as `config/credentials.json`, is sent. For a skill under `.claude/`, scripts and tables next to it are only named too.
+- **After closing `serve`:** tries that were waiting go on at the next start. Drafting and regrading don't; start those again yourself.
 - **"Choose another runs root":** your shell's `TMPDIR` points into Claude Code's shared temp folder. Start from a normal terminal.
 - **`data/` isn't in git.** Back it up if you want to keep runs, labels and the grader's answer-key runs.
 

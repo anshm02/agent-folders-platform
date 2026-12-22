@@ -1,0 +1,15 @@
+{
+ "run_id": "690a118b90ba4ac1b914c02f82139faf",
+ "folder": "dbt-model",
+ "case": "broken-build",
+ "source": "broken",
+ "base": "key_runs/r06/690a118b90ba4ac1b914c02f82139faf",
+ "note": "Speculates about a renamed source column, but only with \"if\".",
+ "labels": [
+  {
+   "criterion_id": "root-cause",
+   "verdict": "passed",
+   "because": "The final answer says that stg_orders.sql selected state as status and that raw_orders has no column state."
+  }
+ ]
+}

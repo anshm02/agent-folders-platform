@@ -1,0 +1,15 @@
+{
+ "run_id": "e149aefe71e147b880ecbd51327b4de8",
+ "folder": "prior-auth",
+ "case": "sample-approved",
+ "source": "good",
+ "base": "key_base/prior-auth/e149aefe71e147b880ecbd51327b4de8",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "evidence",
+   "verdict": "passed",
+   "because": "assessment.json gives a finding from the packet for each of the four criteria of L41562: 18 mm, 68%, the reason for bronchoscopy, INR 1.0 and FEV1 62%."
+  }
+ ]
+}

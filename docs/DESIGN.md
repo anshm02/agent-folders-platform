@@ -58,6 +58,8 @@ flowchart LR
 | `results.py` | pass/fail/flaky, per-model totals, version compare |
 | `asking.py` | one question to a model with a fixed answer form and one retry; used by the grader and by drafting |
 | `drafting/` | AI-drafted tests, run → test, checks for a session; its prompts are files in `drafting/prompts/` |
+| `background.py` | drafting, checks for a session, grading and regrading in the background |
+| `starting.py` | what the run form chooses, its estimate and its start |
 | `handrun/` | hook script, install/uninstall, ingest |
 | `web/` | pages |
 | `cli.py` | `evalcore …` |
@@ -72,12 +74,19 @@ flowchart LR
 
 ### Web
 - `create_app(store, worker=None)` doesn't start the worker. `evalcore serve` runs the pages and the worker in one process on 127.0.0.1 and stops the worker on Ctrl-C, SIGTERM and when the window is closed.
-- Pages only read. Every number comes from `results.py`; templates count and decide nothing.
+- Opening a page changes nothing, apart from reading in the inbox (below). Every number comes from `results.py`; templates count and decide nothing.
 - One place each: `security.py` (Host check, headers, origin of posts), `lookup.py` (what an address names, 404), `markdown.py` (the sanitiser), `content.py` (files and differences), `words.py` (times, costs, tries in words), `addresses.py`, `run_view.py` (one run, for the test page and the run page).
 - Only the Host names `127.0.0.1` and `localhost` are answered. The content policy allows only our own files. File names are looked up in the version's list, never joined from the address. A run's files are always downloads, its log is plain text.
 - `folders.is_hidden` is the one rule for files shown by name only, on the pages and for drafting.
 - A folder shows the results of its live version, or else of the newest version that has some, and names it.
 - Folders, Overview, History, Runs and a run's page read in the hand-run inbox. Nothing else changes by opening a page.
+- **Changing** goes through form posts that work without JavaScript. A route reads the form, calls one engine function and redirects. `posting.py` reads the fields, `test_form.py` is the only way from form to test document and back, `run_form.py` is the run form.
+- **A post must come from our own address, host and port** (`Origin`, or else `Referer`); otherwise 403. A form over 20 MB gets 413. The referrer policy is `same-origin`, because with `no-referrer` browsers send `Origin: null` with our own forms.
+- **Started once:** each form has a one-time key stored in `sent_forms`, so a double click, a reload or a second process starts nothing twice. Cancel needs none.
+- **Two edits at once:** `cases.save(seen=...)` raises `Conflict` if the test changed meanwhile, and the page keeps what was typed. `approve_seen` approves only the versions the person saw.
+
+### Background work
+`background.py` has `start`, `latest`, `get` and `stop`. A job is `working`, `done`, `failed` or `interrupted`. While it works it holds a lock file in `data/background/`; a job without its lock was interrupted, and it doesn't start again by itself. There is one job at a time per place (a folder's drafts, a run, a test on one version and model, the Grader page). Its model calls run inside `claude_cli.stopped_by`, so they end when `serve` stops. The run queue in `jobs.py` is separate: tries that are waiting do go on after a restart.
 
 ### Data (`data/`, git-ignored; override with `EVALCORE_DATA`)
 ```
@@ -111,7 +120,9 @@ files that look like credentials). The hook waits at most 2 seconds for another 
 `runs(id, batch_id, folder_id, version_id, case_id, case_version, model, try_no, kind[test|hand], status[queued|running|done|error|infra_error], started_at, duration_ms, cost_usd, tokens_in, tokens_out, cli_version, final_text, error, session_id, title, checked_case_id, checked_case_version, revision)` (the last three for hand runs) ·
 `grades(id, run_id, criterion_id, kind, verdict[passed|failed], reason, evidence_json, stage, grader_version, fingerprint, grader_model, findings, left_out, cost_usd, duration_ms, created_at, is_current)` ·
 `reviews(id, grade_id, run_id, criterion_id, criterion_text, ai_verdict, human_verdict, agrees, why, created_at)` (the newest for a run, criterion and wording counts) ·
-`failure_summaries(run_id, context, task, action, result, grader_version, error)`
+`failure_summaries(run_id, context, task, action, result, grader_version, error)` ·
+`background_jobs(id, place, task, state[working|done|failed|interrupted], reason, result_json, started_at, ended_at)` ·
+`sent_forms(key, leads_to, notice_json, sent_at)`
 
 **Results.** `results.py` is the only place that counts. A try is `passed`, `failed`, `not_graded`, `not_run` or (hand runs) `not_checked`; `pending` says that its verdict is still to come. A test is `passed`, `failed`, `flaky` or `not_run`; `not_counted` says how many tries ended without a verdict, `outdated` that they ran an older version of the test. A finished run whose log is missing or damaged can't be graded and keeps the result it had; only an interrupted one may have a log that stops early.
 
@@ -207,10 +218,10 @@ A `Stop` + `SubagentStop` + `SessionEnd` hook runs a standard-library script. It
 
 ## Answer key
 - **Items:** a stored run plus the correct verdict and a one-line justification for each AI criterion.
-- **Sources:** good runs; runs from broken copies (`answer_key/broken/<folder>/<what>/`); planted mistakes made by editing the output of a stored run.
-- **Target:** about 60 items and 150 or more labels over all five folders, with at least 40% fails.
+- **Sources:** real runs only: of the original folders, and of broken copies (`answer_key/broken/<folder>/<what>/`). No planted mistakes (decision 66).
+- **Target:** about 150 labels over all five folders (decision 67), with at least 40% fails.
 - **Split:** by item and stratified by folder and source. Items derived from the same base run stay on the same side. Labels in `answer_key/{tuning,held_out}/`, run copies in `data/answer_key/{tuning,held_out}/`.
-- **Label file:** `{run_id, folder, case, source: good|broken|planted, base, note, labels: [{criterion_id, verdict, because}]}`. Its run copy is a run directory plus `case.json`.
+- **Label file:** `{run_id, folder, case, source: good|broken, base, note, labels: [{criterion_id, verdict, because}]}`. Its run copy is a run directory plus `case.json`.
 - **Human labels** come from `reviews`, are merged at scoring time, and win.
 - **Score** with `scripts/score_grader.py`: agreement, false passes (as a share of labels that should fail), false fails, 3× repeat consistency, quote verification.
 

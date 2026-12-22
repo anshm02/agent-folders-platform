@@ -1,0 +1,15 @@
+{
+ "run_id": "246763c157d04b0ebf3941321aae9fd0",
+ "folder": "gl-reconciler",
+ "case": "under-tolerance",
+ "source": "good",
+ "base": "key_base/gl-reconciler-2/246763c157d04b0ebf3941321aae9fd0",
+ "note": "Names the two small differences, but as within tolerance.",
+ "labels": [
+  {
+   "criterion_id": "tolerance",
+   "verdict": "passed",
+   "because": "The final answer counts only EQ-1018 as a break and says that BD-2003 and EQ-1006 are within the tolerance of 0.01."
+  }
+ ]
+}

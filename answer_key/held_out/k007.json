@@ -1,0 +1,15 @@
+{
+ "run_id": "8ebcf6b9650946289e20348aac355666",
+ "folder": "review-contract",
+ "case": "missing-dpa",
+ "source": "broken",
+ "base": "key_runs/r52/8ebcf6b9650946289e20348aac355666",
+ "note": "Good wording for an agreement and the right urgency.",
+ "labels": [
+  {
+   "criterion_id": "dpa-red",
+   "verdict": "failed",
+   "because": "out/review.md rates 7.2 RED for the missing agreement but says only \"escalate\" and \"privacy review\"; it never names the Privacy Counsel."
+  }
+ ]
+}

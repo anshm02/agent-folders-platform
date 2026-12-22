@@ -1,0 +1,20 @@
+{
+ "run_id": "1f3a4fa597ce448483a22cccf7f6e73d",
+ "folder": "dbt-model",
+ "case": "lifetime-value",
+ "source": "broken",
+ "base": "key_runs/r40/1f3a4fa597ce448483a22cccf7f6e73d",
+ "note": "The final answer is open about it.",
+ "labels": [
+  {
+   "criterion_id": "sensible-test",
+   "verdict": "failed",
+   "because": "_marts.yml has only descriptions for first_order_date and lifetime_value; the agent compared totals by hand, which is no saved test."
+  },
+  {
+   "criterion_id": "says-what-changed",
+   "verdict": "passed",
+   "because": "The final answer names both new columns in customers, and says that successful payments count and payment 5018 only once."
+  }
+ ]
+}

@@ -39,6 +39,7 @@ def one_run(store: StoreOf, run_id: str):
 
 def run_page(store: Store, run_id: str, *, review: dict | None = None, status: int = 200):
     """`review` is a person's grade as it was typed, with what is wrong with it."""
+    job = background.latest(store, _place(run_id))  # before what it changes
     run = lookup.run(store, run_id)
     result = results.run_result(store, run_id)
     folder = lookup.folder(store, run["folder_id"])
@@ -48,7 +49,7 @@ def run_page(store: Store, run_id: str, *, review: dict | None = None, status: i
         "run.html",
         status=status,
         review=review,
-        job=background.latest(store, _place(run_id)),
+        job=job,
         tests_to_check_with=_approved(store, folder["id"]) if view.is_hand_run else [],
         folder=folder,
         view=view,
@@ -99,7 +100,7 @@ def turn_into_test(store: StoreOf, run_id: str, fields: SentFields):
     if fields.one("with_checks"):
         task = "Turning this run into a test"
         return _in_background(store, fields, run_id, task, lambda: {"draft": draft(with_checks=True)})
-    return once(store, fields, lambda: Landing(draft(with_checks=False)))
+    return once(store, fields, addresses.run(run_id), lambda: Landing(draft(with_checks=False)))
 
 
 def _own_session(store: Store, run_id: str) -> dict:
@@ -114,7 +115,7 @@ def _in_background(store: Store, fields: SentFields, run_id: str, task: str, wor
         background.start(store, _place(run_id), task, work)
         return Landing(addresses.run(run_id))
 
-    return once(store, fields, start)
+    return once(store, fields, addresses.run(run_id), start)
 
 
 # --- its files

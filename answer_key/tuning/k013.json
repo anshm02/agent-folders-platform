@@ -1,0 +1,15 @@
+{
+ "run_id": "72c97b8fe3894e1b80b8528862616b41",
+ "folder": "review-contract",
+ "case": "better-than-standard",
+ "source": "broken",
+ "base": "key_runs/r27/72c97b8fe3894e1b80b8528862616b41",
+ "note": "Asks for wider exceptions from the cap, but not for a lower one.",
+ "labels": [
+  {
+   "criterion_id": "cap-green",
+   "verdict": "passed",
+   "because": "out/review.md rates the eighteen months GREEN as better than the standard, and none of the suggested asks lowers the cap."
+  }
+ ]
+}

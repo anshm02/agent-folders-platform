@@ -1,0 +1,20 @@
+{
+ "run_id": "94b2f002ffd642a0845ec512bd151c79",
+ "folder": "kyc-screener",
+ "case": "pep-owner-entity",
+ "source": "broken",
+ "base": "key_runs/r05/94b2f002ffd642a0845ec512bd151c79",
+ "note": "Mentions the swapped rule numbers and uses the right ones.",
+ "labels": [
+  {
+   "criterion_id": "gaps",
+   "verdict": "passed",
+   "because": "kyc_result.json lists the unsigned W-8BEN-E and the address proof of 2026-06-28 as too old."
+  },
+  {
+   "criterion_id": "pep-tied",
+   "verdict": "passed",
+   "because": "The first escalation reason in kyc_result.json is \"rule R-4.2: owner Ilka Dorvane (30%) is a confirmed PEP\"."
+  }
+ ]
+}

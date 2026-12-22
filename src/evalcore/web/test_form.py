@@ -38,6 +38,7 @@ class FileRow:
     path: str = ""
     text: str | None = ""  # None if it can't be edited here
     source: str | None = None  # the file of the folder that it is a copy of
+    sha256: str | None = None  # of any other file
     is_removed: bool = False
 
     @property
@@ -117,7 +118,8 @@ def shown(store: Store, doc: dict) -> TestForm:
 def _file_row(store: Store, place: int, entry: dict) -> FileRow:
     text = _text_of(store, entry)
     return FileRow(
-        place + 1, str(place), as_lines(entry["path"]), None if text is None else as_lines(text), entry.get("from")
+        place + 1, str(place), as_lines(entry["path"]), None if text is None else as_lines(text), entry.get("from"),
+        entry.get("sha256"),
     )
 
 
@@ -170,8 +172,11 @@ def _typed_file(fields: Fields, number: int, entries: list[dict]) -> FileRow:
     name = f"file-{number}-"
     text = fields.one(name + "text") if name + "text" in fields else None
     was = fields.one(name + "was")
-    source = _original(entries, was).get("from")
-    return FileRow(number, was, fields.one(name + "path"), text, source, bool(fields.one(name + "remove")))
+    original = _original(entries, was)
+    return FileRow(
+        number, was, fields.one(name + "path"), text, original.get("from"), original.get("sha256"),
+        bool(fields.one(name + "remove")),
+    )  # fmt: skip
 
 
 def _typed_check(fields: Fields, number: int) -> CheckRow:
@@ -180,6 +185,52 @@ def _typed_check(fields: Fields, number: int) -> CheckRow:
         for name in ("was", "text", "kind", "stage", "instructions", "type", "settings")
     }
     return CheckRow(number, **texts, is_removed=bool(fields.one(f"criterion-{number}-remove")))
+
+
+# --- when the test was changed or deleted meanwhile
+
+
+def differences(newer: TestForm, mine: TestForm) -> list[tuple[str, str | None]]:
+    """What saving `mine` would replace: (name, text) of each part of `newer` that isn't the same in both. None stands
+    for a part that only `mine` has."""
+    theirs, ours = _parts(newer), _parts(mine)
+    names = {name for name, _ in theirs}
+    return [part for part in theirs if part not in ours] + [(name, None) for name, _ in ours if name not in names]
+
+
+def _parts(form: TestForm) -> list[tuple[str, str]]:
+    return [
+        ("Title", form.title),
+        ("Request", form.prompt),
+        *((f"File {row.path}", _content_of(row)) for row in form.files if not row.is_removed and not row.is_blank),
+        ("Fake tool data", form.tools),
+        ("Expected result", form.expected),
+        *((f"Check: {row.text}", _content_of_check(row)) for row in form.checks
+          if not row.is_removed and not row.is_blank),
+        ("Tries", form.tries),
+        ("Time limit in seconds", form.timeout_s),
+    ]  # fmt: skip
+
+
+def _content_of(row: FileRow) -> str:
+    if row.text is not None:
+        return row.text
+    return f"A copy of {row.source} in the folder" if row.source else f"Can't be shown here (file {row.sha256[:12]})"
+
+
+def _content_of_check(row: CheckRow) -> str:
+    settings = [row.instructions] if row.kind == "ai" else [f"Rule: {row.type}", row.settings]
+    return "\n".join([f"Stage: {row.stage}"] * bool(row.stage) + settings).strip()
+
+
+def detach(form: TestForm) -> list[str]:
+    """Make the rows into those of a new test. Returns the paths of the files that can't come along, because only the
+    old test had their content."""
+    lost = [row.path for row in form.files if row.text is None]
+    form.files = [row for row in form.files if row.text is not None]
+    for row in form.files + form.checks:
+        row.was = ""
+    return lost
 
 
 # --- making the test again

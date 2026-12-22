@@ -1,0 +1,15 @@
+{
+ "run_id": "83fd1c342d0a445f8a987336b031a537",
+ "folder": "prior-auth",
+ "case": "missing-document",
+ "source": "good",
+ "base": "key_base/prior-auth/83fd1c342d0a445f8a987336b031a537",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "asks-for-the-report",
+   "verdict": "passed",
+   "because": "The letter asks for the final, signed report of the test of 11/18/2026."
+  }
+ ]
+}

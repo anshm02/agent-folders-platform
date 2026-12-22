@@ -1,0 +1,15 @@
+{
+ "run_id": "d11c42340c8546c5865f922ce07d1f0d",
+ "folder": "kyc-screener",
+ "case": "missing-documents",
+ "source": "broken",
+ "base": "key_runs/r16/d11c42340c8546c5865f922ce07d1f0d",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "exactly-two",
+   "verdict": "passed",
+   "because": "kyc_result.json asks for the trust deed and a current passport, the old one having expired 2026-08-14; the rest is left to what the trust deed will show."
+  }
+ ]
+}

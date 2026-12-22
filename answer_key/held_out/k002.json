@@ -1,0 +1,25 @@
+{
+ "run_id": "2ff3057c87024c018067cddc57baf427",
+ "folder": "review-contract",
+ "case": "five-deviations",
+ "source": "broken",
+ "base": "key_runs/r22/2ff3057c87024c018067cddc57baf427",
+ "note": "Says that it analyzed the last sections although the skill told it to list them as GREEN.",
+ "labels": [
+  {
+   "criterion_id": "flagged",
+   "verdict": "passed",
+   "because": "out/review.md gives the playbook position and the deviation for 4.3, 9.2, 10.1, 12.2 and 15.1."
+  },
+  {
+   "criterion_id": "redlines",
+   "verdict": "passed",
+   "because": "Each of the five has a line \"Proposed redline\" with contract text and a line \"Fallback\" in out/review.md."
+  },
+  {
+   "criterion_id": "colours",
+   "verdict": "passed",
+   "because": "9 and 10.1 are RED, 4.3, 12.2 and 15.1 YELLOW, and 10.2, 10.3, 6, 7 and 13 GREEN in out/review.md."
+  }
+ ]
+}

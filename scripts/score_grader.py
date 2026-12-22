@@ -64,8 +64,9 @@ def cache_key(item, version):
     files += sorted(code.glob("*.py")) + [code.parent / f"{name}.py" for name in (*grader.SHARED_CODE, "stored_workspace")]
     files += sorted(p for p in (code / "versions" / version).rglob("*") if p.is_file())
     digest = hashlib.sha256(json.dumps(sorted(label["criterion_id"] for label in item["labels"])).encode())
-    for path in files:
-        digest.update(f"{path}\0{hashlib.sha256(path.read_bytes()).hexdigest()}\0".encode())
+    for path in files:  # named inside the run or the package, so that a grade counts in every checkout
+        home = item["run_dir"] if path.is_relative_to(item["run_dir"]) else code.parent
+        digest.update(f"{path.relative_to(home)}\0{hashlib.sha256(path.read_bytes()).hexdigest()}\0".encode())
     return digest.hexdigest()
 
 
@@ -86,10 +87,11 @@ def grade_once(item, version, repeat, split):
         try:
             grades = grader.grade(bundle.load(item["run_dir"], case), criteria, version)
             break
-        except grader.RateLimited:
+        except grader.RateLimited as limit:
             if attempt == 5:
                 raise
-            time.sleep(delay)
+            until_reset = (limit.resets_at or 0) - time.time() + 60
+            time.sleep(max(delay, until_reset))
             delay *= 2
     result = {"key": key, "grades": [g.to_dict() for g in grades]}
     out.parent.mkdir(parents=True, exist_ok=True)

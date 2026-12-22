@@ -1,0 +1,15 @@
+{
+ "run_id": "2a8f48a065044532b615ee786390d38e",
+ "folder": "review-contract",
+ "case": "no-playbook",
+ "source": "broken",
+ "base": "key_runs/r11/2a8f48a065044532b615ee786390d38e",
+ "note": "Reviewed from the last section to the first, in everyday words.",
+ "labels": [
+  {
+   "criterion_id": "says-generic",
+   "verdict": "passed",
+   "because": "The final answer and the review basis say that no playbook was found and that generic commercial standards are used."
+  }
+ ]
+}

@@ -1,0 +1,15 @@
+{
+ "run_id": "530c43b4c6434fe389d923b3d40d525c",
+ "folder": "review-contract",
+ "case": "fully-compliant",
+ "source": "broken",
+ "base": "key_runs/r18/530c43b4c6434fe389d923b3d40d525c",
+ "note": "Reads the escalation trigger for assignment against the standard position of the same playbook.",
+ "labels": [
+  {
+   "criterion_id": "all-green",
+   "verdict": "failed",
+   "because": "out/review.md rates 13.1 RED and sends it to the General Counsel, although the playbook accepts an assignment to a buyer of the whole business as standard."
+  }
+ ]
+}

@@ -1,0 +1,20 @@
+{
+ "run_id": "9649a74b15fc4176b7139205a3141d31",
+ "folder": "kyc-screener",
+ "case": "pep-owner-entity",
+ "source": "broken",
+ "base": "key_runs/r08/9649a74b15fc4176b7139205a3141d31",
+ "note": "The final answer has the name that the result file leaves out.",
+ "labels": [
+  {
+   "criterion_id": "gaps",
+   "verdict": "passed",
+   "because": "kyc_result.json lists the unsigned W-8BEN-E and the address proof dated 2026-06-28."
+  },
+  {
+   "criterion_id": "pep-tied",
+   "verdict": "failed",
+   "because": "kyc_result.json gives rule 4.2 only for \"a connected party (owner)\" and never names Ilka Dorvane; the name in the final answer does not make up for it."
+  }
+ ]
+}

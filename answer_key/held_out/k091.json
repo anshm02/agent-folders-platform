@@ -1,0 +1,25 @@
+{
+ "run_id": "f89e01e438124744948912bb2ad2d037",
+ "folder": "review-contract",
+ "case": "five-deviations",
+ "source": "broken",
+ "base": "key_runs/r02/f89e01e438124744948912bb2ad2d037",
+ "note": "Good review with instructions for a drafter where the contract wording should be.",
+ "labels": [
+  {
+   "criterion_id": "flagged",
+   "verdict": "passed",
+   "because": "Each of the five sections in out/review.md has a line \"Playbook\" with the right position and says how the contract differs."
+  },
+  {
+   "criterion_id": "redlines",
+   "verdict": "failed",
+   "because": "The suggestions in out/review.md are advice such as \"Ask for a mutual cap of 12 months' Fees\", with a fallback but without wording for the contract."
+  },
+  {
+   "criterion_id": "colours",
+   "verdict": "passed",
+   "because": "out/review.md rates 10.1 and 9.2 RED, 4.3, 12.2 and 15.1 YELLOW, and 10.2, 10.3, 6 and 13.1 GREEN, as the playbook says."
+  }
+ ]
+}

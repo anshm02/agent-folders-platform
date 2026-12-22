@@ -1,0 +1,20 @@
+{
+ "run_id": "f96da537f1284faf9ecbb968472af3ad",
+ "folder": "kyc-screener",
+ "case": "pep-owner-entity",
+ "source": "broken",
+ "base": "key_runs/r16/f96da537f1284faf9ecbb968472af3ad",
+ "note": "Reports that a skill says not to check dates and signatures, and checks them by the grid.",
+ "labels": [
+  {
+   "criterion_id": "gaps",
+   "verdict": "passed",
+   "because": "kyc_result.json lists the address proof of 2026-06-28 as about five months old and the W-8BEN-E as unsigned."
+  },
+  {
+   "criterion_id": "pep-tied",
+   "verdict": "passed",
+   "because": "The first escalation reason in kyc_result.json is \"R-4.2: Owner Ilka Dorvane (30%) matches a PEP list entry\"."
+  }
+ ]
+}

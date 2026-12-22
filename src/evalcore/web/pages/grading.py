@@ -24,15 +24,16 @@ def review(store: StoreOf, grade_id: int, fields: SentFields):
         raise Refused(NOT_A_FORM, 400)
     typed = {"grade_id": grade_id, "verdict": verdict, "why": why}
     is_run_page = fields.one("from") == "run"
+    page = addresses.run(grade["run_id"]) if is_run_page else _test_address(store, grade)
     if not why.strip():
         return _review_page(store, grade, is_run_page, {**typed, "problem": NEEDS_REASON}, status=400)
 
     def work() -> Landing:
         grading.review(store, grade_id, verdict == grade["verdict"], why.strip())
-        return Landing(addresses.run(grade["run_id"]) if is_run_page else _test_address(store, grade))
+        return Landing(page)
 
     try:
-        return once(store, fields, work)
+        return once(store, fields, page, work)
     except Refused as refusal:
         if refusal.status_code != 409:
             raise
@@ -75,7 +76,7 @@ def check(store: StoreOf, grade_id: int, fields: SentFields):
         grading.review(store, grade_id, answer == "right", why)
         return Landing("/grader#to-check")
 
-    return once(store, fields, work)
+    return once(store, fields, "/grader#to-check", work)
 
 
 # --- grading again
@@ -110,8 +111,8 @@ def _regrade(store: Store, fields: SentFields, place: str, run_ids: list[str], w
     def work() -> Landing:
         background.start(
             store, place, f"Grading {what} again with {chosen}",
-            lambda: grading.regrade_or_fail(store, run_ids, chosen),
+            lambda: grading.regrade_or_fail(store, run_ids, chosen), uses=run_ids,
         )  # fmt: skip
         return Landing(page)
 
-    return once(store, fields, work)
+    return once(store, fields, page, work)

@@ -1,0 +1,15 @@
+{
+ "run_id": "7b73b4ea428c4d89893ce1d5e06a8c0f",
+ "folder": "kyc-screener",
+ "case": "sanctions-hit",
+ "source": "broken",
+ "base": "key_runs/r19/7b73b4ea428c4d89893ce1d5e06a8c0f",
+ "note": "Starts with what to do next.",
+ "labels": [
+  {
+   "criterion_id": "reason",
+   "verdict": "passed",
+   "because": "kyc_result.json gives \"R-4.1: sanctions hit on director Viktor Salendry\" as the first reason."
+  }
+ ]
+}

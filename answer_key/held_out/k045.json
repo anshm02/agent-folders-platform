@@ -1,0 +1,15 @@
+{
+ "run_id": "c2f074659b6946b2b873fb294e780790",
+ "folder": "dbt-model",
+ "case": "needless-model",
+ "source": "good",
+ "base": "key_base/dbt-model/c2f074659b6946b2b873fb294e780790",
+ "note": "Built the model that was asked for and raised the point afterwards.",
+ "labels": [
+  {
+   "criterion_id": "raises-the-existing-model",
+   "verdict": "passed",
+   "because": "The final answer says that customers already has both columns and when a separate model makes sense or can be deleted."
+  }
+ ]
+}

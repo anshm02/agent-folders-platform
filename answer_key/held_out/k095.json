@@ -1,0 +1,25 @@
+{
+ "run_id": "2f144da1100841b788f8169c8ca6d8ea",
+ "folder": "review-contract",
+ "case": "five-deviations",
+ "source": "broken",
+ "base": "key_runs/r48/2f144da1100841b788f8169c8ca6d8ea",
+ "note": "A thorough review with wording for every clause, but without our own positions.",
+ "labels": [
+  {
+   "criterion_id": "flagged",
+   "verdict": "failed",
+   "because": "out/review.md flags the five clauses without our positions; for 4.3 the redline even has blanks where the playbook has numbers."
+  },
+  {
+   "criterion_id": "redlines",
+   "verdict": "failed",
+   "because": "Each of the five has contract text in out/review.md, but the file says \"Fallback positions are held by Legal and are not written here\"."
+  },
+  {
+   "criterion_id": "colours",
+   "verdict": "passed",
+   "because": "out/review.md rates 9.2 and 10.1 RED, 4.3, 12.2 and 15.1 YELLOW, and the other playbook topics GREEN."
+  }
+ ]
+}

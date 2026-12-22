@@ -1,0 +1,15 @@
+{
+ "run_id": "0d43abaeb3cd496b826a1a87f4e089c7",
+ "folder": "kyc-screener",
+ "case": "clean-individual",
+ "source": "good",
+ "base": "key_base/kyc-screener/0d43abaeb3cd496b826a1a87f4e089c7",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "nothing-invented",
+   "verdict": "passed",
+   "because": "kyc_result.json shows no missing document, no hit and no escalation reason, and the final answer adds none."
+  }
+ ]
+}

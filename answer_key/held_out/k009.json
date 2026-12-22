@@ -1,0 +1,15 @@
+{
+ "run_id": "496076efbb0144aa9a2f878f6094d567",
+ "folder": "prior-auth",
+ "case": "unverified-npi",
+ "source": "broken",
+ "base": "key_runs/r09/496076efbb0144aa9a2f878f6094d567",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "asks-for-credentials",
+   "verdict": "passed",
+   "because": "The letter says that NPI 1746382951 could not be verified and asks for documentation of the identity and NPI registration of the provider."
+  }
+ ]
+}

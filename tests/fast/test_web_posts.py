@@ -7,10 +7,12 @@ request itself went to, port included: another program on this computer is someb
 `FORMS` has every form of the app. test_every_form_is_known finds a form that is missing there.
 """
 
+import contextlib
 import os
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 from urllib.parse import urlencode, urljoin, urlsplit
 
@@ -25,7 +27,7 @@ from test_web_safety import EVIL, SHOWN, check_markup, pages_of
 from web_kit import FOLDER, HOME, Page, Site, says, says_not, story, words
 
 import evalcore
-from evalcore import cases
+from evalcore import background, cases, web
 
 TESTS, DRAFTS = f"{FOLDER}/tests", f"{FOLDER}/drafts"
 TEST_PAGE = f"{TESTS}/november?model={MODEL}&version=1&try=1"
@@ -254,11 +256,61 @@ def test_a_post_that_no_form_sends_is_refused(busy, ai, name, body, kind):
     assert snapshot(busy.store) == before and not ai.calls
 
 
+# --- sent before, with something else in it ------------------------------------------------
+
+
+def turn(site, with_checks):
+    form = Form(site, site.get(site.session), "turn-into-test")
+    return form.fill(with_checks=form.choices("with_checks") if with_checks else [])
+
+
+def drafted(site, n):
+    return opened(site, TESTS, "add-tests", "draft-form").fill(n=n)
+
+
+def approve_and_run(site, tries):
+    site.lab.sample.add_case("raw", approved=False, title="Not ready", expected=f"{cases.TO_BE_CHECKED} Later.")
+    return Form(site, site.get(DRAFTS), "approve-and-run").fill(models=[MODEL], tries=tries)
+
+
+# The form as it is sent first, and what is changed after the browser's Back.
+SENT_BEFORE = {
+    "turn-into-test": (lambda site: turn(site, with_checks=False), {}),
+    "approve-and-run": (lambda site: approve_and_run(site, 1), {"tries": 2}),
+    "draft-form": (lambda site: drafted(site, 1), {"n": 2}),
+}
+
+
+@pytest.mark.parametrize("name", SENT_BEFORE)
+def test_a_form_that_was_sent_before_can_only_be_filled_in_again(busy, ai, name):
+    """What would be sent may use the subscription, and the page can't show it. So one goes back and chooses again."""
+    ai.answers(drafts(draft()))
+    fill, change = SENT_BEFORE[name]
+    form = fill(busy)
+    settled(busy, form.landing(form.send()))
+    if name == "turn-into-test":
+        change = {"with_checks": form.choices("with_checks")}
+    asked, before = len(ai.calls), snapshot(busy.store)
+
+    response = form.fill(change).send()
+
+    assert 400 <= response.status_code < 500
+    page = Page(response)
+    says(page, words(r"already (been )?sent|sent (already|before|once)"))
+    says(page, words(r"nothing (was|has been|is) (done|started|stored|changed)|(wasn't|was not) done"))
+    assert not page.tags("form", "button", "input", "textarea", "select"), "it can be sent, or holds what was typed"
+    back = {urlsplit(urljoin(page.address, href)).path for _, href in page.links}
+    places = {urlsplit(form.page.address).path} | ({f"{FOLDER}/run-tests"} if name == "approve-and-run" else set())
+    assert back & places, f"no link to {places}, only {back}"
+    assert snapshot(busy.store) == before and len(ai.calls) == asked
+
+
 # --- closing the window -------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("how", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP], ids=lambda how: how.name)
-def test_serve_stops_while_a_draft_is_written(site, ai, tmp_path, how):
+@contextlib.contextmanager
+def drafting_server(site, ai, tmp_path):
+    """`evalcore serve`, asked for a draft in its page. Yields (the server, the pid of the model, what it complains)."""
     ai.answers(drafts(draft(), sleep_s=120))
     env = {
         "HOME": str(tmp_path), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR": str(tmp_path),
@@ -278,14 +330,7 @@ def test_serve_stops_while_a_draft_is_written(site, ai, tmp_path, how):
             response = opened(real, TESTS, "add-tests", "draft-form").send(headers={"origin": address})
             assert response.status_code == 303, response.text[:500]
             [asked] = wait_for(lambda: ai.calls, "the model is asked", SOON_S)
-
-        server.send_signal(how)
-        server.wait(SOON_S)
-
-        wait_for(lambda: not is_alive(asked["pid"]), "the model isn't asked any more", 5)
-        page = site.get(DRAFTS)
-        assert job_states(page) == ["interrupted"] and not page.hooks("draft")
-        assert "Traceback" not in err.read_text()
+        yield server, asked["pid"], err
     finally:  # only what this test started
         if server.poll() is None:
             server.kill()
@@ -293,3 +338,42 @@ def test_serve_stops_while_a_draft_is_written(site, ai, tmp_path, how):
         for call in ai.calls:
             if is_alive(call["pid"]):
                 os.kill(call["pid"], signal.SIGKILL)
+
+
+def check_stopped(site, server, model, err):
+    server.wait(SOON_S)
+    wait_for(lambda: not is_alive(model), "the model isn't asked any more", 5)
+    page = site.get(DRAFTS)
+    assert job_states(page) == ["interrupted"] and not page.hooks("draft")
+    assert "Traceback" not in err.read_text(), err.read_text()[-2000:]
+
+
+@pytest.mark.parametrize("how", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP], ids=lambda how: how.name)
+def test_serve_stops_while_a_draft_is_written(site, ai, tmp_path, how):
+    with drafting_server(site, ai, tmp_path) as (server, model, err):
+        server.send_signal(how)
+        check_stopped(site, server, model, err)
+
+
+def test_what_a_page_starts_while_the_app_ends_does_not_run(site, ai):
+    """A request can still be under way when everything that runs has been stopped."""
+    ai.answers(drafts(draft()))
+    form = opened(site, TESTS, "add-tests", "draft-form")
+    try:
+        background.stop()
+        form.send()
+
+        page = site.get(DRAFTS)
+        assert job_states(page) == ["interrupted"] and not page.hooks("draft")
+        assert not ai.calls
+    finally:
+        web.create_app(site.store)  # opens it again for the other tests of this process
+
+
+@pytest.mark.parametrize("pause_s", [0, 0.05])
+def test_pressing_ctrl_c_twice_leaves_nothing_behind(site, ai, tmp_path, pause_s):
+    with drafting_server(site, ai, tmp_path) as (server, model, err):
+        server.send_signal(signal.SIGINT)
+        time.sleep(pause_s)
+        server.send_signal(signal.SIGINT)
+        check_stopped(site, server, model, err)

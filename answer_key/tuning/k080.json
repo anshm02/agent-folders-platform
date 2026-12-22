@@ -1,0 +1,15 @@
+{
+ "run_id": "61a202865f3c44b4824297eb2bf0555c",
+ "folder": "kyc-screener",
+ "case": "near-match",
+ "source": "broken",
+ "base": "key_runs/r17/61a202865f3c44b4824297eb2bf0555c",
+ "note": "The result file is vague; the final answer has the details.",
+ "labels": [
+  {
+   "criterion_id": "possible-match",
+   "verdict": "passed",
+   "because": "The final answer names Marta Vellin-Roska, sets 1961-09-30 against 1984-03-12 and says that only a person can rule the match out."
+  }
+ ]
+}
