@@ -58,6 +58,8 @@ flowchart LR
 | `results.py` | pass/fail/flaky, per-model totals, version compare |
 | `asking.py` | one question to a model with a fixed answer form and one retry; used by the grader and by drafting |
 | `drafting/` | AI-drafted tests, run → test, checks for a session; its prompts are files in `drafting/prompts/` |
+| `adding.py` | adds a folder or the samples, and checks a setup file |
+| `variables.py` | which environment variables a setup may set for a run |
 | `background.py` | drafting, checks for a session, grading and regrading in the background |
 | `starting.py` | what the run form chooses, its estimate and its start |
 | `handrun/` | hook script, install/uninstall, ingest |
@@ -84,6 +86,12 @@ flowchart LR
 - **A post must come from our own address, host and port** (`Origin`, or else `Referer`); otherwise 403. A form over 20 MB gets 413. The referrer policy is `same-origin`, because with `no-referrer` browsers send `Origin: null` with our own forms.
 - **Started once:** each form has a one-time key stored in `sent_forms`, so a double click, a reload or a second process starts nothing twice. Cancel needs none.
 - **Two edits at once:** `cases.save(seen=...)` raises `Conflict` if the test changed meanwhile, and the page keeps what was typed. `approve_seen` approves only the versions the person saw.
+
+### Adding folders
+- `evalcore folder add <path> [--setup FILE]` stores the folder's first version. `evalcore samples` adds the five samples with their tests as drafts; a second time it adds only what is missing.
+- **Private places are never copied:** the home folder, evalcore's own data, and `~/.claude` except a single skill, agent folder or plugin in it. `folders.check_place` runs before every copy, because a link can lead somewhere else later.
+- **A setup can't loosen a run:** `variables.check` refuses names that a run sets itself, that hold credentials, or that steer `claude` and its programs (`CLAUDE*`, `NODE_*`, `GIT_*`, `*_PROXY` and others). It runs when a setup is added and again before each run.
+- A new setup that no longer fits the folder's tests is refused and names them.
 
 ### Background work
 `background.py` has `start`, `latest`, `get` and `stop`. A job is `working`, `done`, `failed` or `interrupted`. While it works it holds a lock file in `data/background/`; a job without its lock was interrupted, and it doesn't start again by itself. There is one job at a time per place (a folder's drafts, a run, a test on one version and model, the Grader page). Its model calls run inside `claude_cli.stopped_by`, so they end when `serve` stops. The run queue in `jobs.py` is separate: tries that are waiting do go on after a restart.

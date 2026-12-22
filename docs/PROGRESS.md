@@ -18,7 +18,8 @@
 | live | **merged**; first real run on 779b558: 15 passed in 424 s (log: `data/suite_logs/live-779b558.log`) |
 | web-write | **merged** after two review rounds; whole fast suite: 3735 passed. `test_pressing_ctrl_c_twice_leaves_nothing_behind[0]` failed once under load and never again in 260 repeats; cause unknown |
 | e2e | **merged**; 19 passed in 188 s on the merged pages (screenshots: `data/evidence/e2e/`) |
-| add-folder | second review: all ten points fixed; two last gaps being closed (tests 8514c9a) |
+| add-folder | **merged** after two review rounds, last two gaps checked by the lead; whole fast suite: 3905 passed |
+| real check in the UI | prior-auth, original against strict rubric, two models, three tries: running (`scripts/check_for_real.py`, log `data/real-check/prior-auth.log`) |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
 | grader | merged after two review rounds; the last nine points fixed and checked by the lead. Tuning waits for the answer key |
@@ -66,8 +67,6 @@ To resume: read `DESIGN.md`, `PLAN.md`, `SAMPLES.md`, this file and `git log --a
 **Second trial of prior-auth (563 s):** Haiku 6 of 6, Sonnet 5 of 6. Sonnet approved without a coverage policy for the third time in three runs of that test: a stable, real finding.
 
 ## Next, in this order
-1. web-write: last fixes, whole fast suite, merge.
-2. add-folder: fixes, second review, merge.
-3. e2e: merge eval-core in, run, merge.
-4. For real, in the UI: prior-auth original against the strict rubric; a hand run.
-5. `DONE.md`, final check of ARCHITECTURE and README, final report.
+1. Result of the real check.
+2. A real session of one's own, graded and turned into a test in the UI.
+3. e2e on the final code; `DONE.md`, final check of ARCHITECTURE and README, final report.

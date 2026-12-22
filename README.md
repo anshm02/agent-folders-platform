@@ -10,8 +10,18 @@ Tests a skill folder by running it for real with Claude Code, in a sealed throwa
 ## Start
 ```
 scripts/setup.sh          # once
+uv run evalcore samples   # once: adds the five sample folders, their tests as drafts
 uv run evalcore serve     # then open http://127.0.0.1:8300
 ```
+Then open a folder, go to **Tests**, approve the drafts and run them. Nothing runs before you approve it.
+
+## Add your own folder
+```
+uv run evalcore folder add path/to/folder
+uv run evalcore folder list
+```
+The folder is only read, never changed. Each version is stored as a full copy in `data/`. After you changed the folder, press **Look for changes** on its page. If it needs tools, describe fake ones in a setup file and add `--setup setup.yaml`; `samples/gl-reconciler/folder.yaml` is an example. Folders with your login or sessions, such as `~/.claude` or your home folder, are refused.
+
 Costs in the UI are what the same tokens would cost through the API. On a subscription you aren't billed for them, but they count toward your usage limits.
 
 ## Test suites
@@ -54,6 +64,7 @@ Install from this checkout, not from a copy under `.worktrees/`: the hook runs f
 - **What is left out:** a folder's own hooks, language servers, monitors and MCP servers don't run in tests, because they would run outside the sandbox. The UI says when that applies.
 - **Don't open a terminal inside a run's temp folder:** when the run ends, everything still working in there is stopped.
 - **"Draft for me" sends the folder's text to Claude.** Hidden files (`.env`, `.mcp.json`) are only named to it, but a secret in an ordinary file, such as `config/credentials.json`, is sent. For a skill under `.claude/`, scripts and tables next to it are only named too.
+- **A deleted sample draft comes back** if you run `evalcore samples` again.
 - **After closing `serve`:** tries that were waiting go on at the next start. Drafting and regrading don't; start those again yourself.
 - **"Choose another runs root":** your shell's `TMPDIR` points into Claude Code's shared temp folder. Start from a normal terminal.
 - **`data/` isn't in git.** Back it up if you want to keep runs, labels and the grader's answer-key runs.
