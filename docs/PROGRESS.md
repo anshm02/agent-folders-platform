@@ -6,7 +6,7 @@
 | faketools | merged |
 | trace | merged |
 | claude-cli (with workspace) | merged; both live isolation tests pass on 99767c6 |
-| runner-jobs | tests for the open behaviours being added, then implementer |
+| runner-jobs | being implemented (108 tests: 6b4b499, 2ce82f4, 50eafcb) |
 | cases | merged |
 | rules (with bundle) | 10 findings fixed (100087b), module split (120b95b), 1242 tests pass; review round 2 running |
 | everything after | see `PLAN.md` and `SLICES.md` |
