@@ -2,10 +2,15 @@
 
 import hashlib
 import json
+import os
 import re
+import signal
 import socket
 import subprocess
+import sys
 import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -17,10 +22,15 @@ from run_dirs import (
     call,
     denied,
     failed,
+    lose_rows,
     make_run,
+    merged_workbook,
     pdf,
+    pdf_with_scan,
     skill,
+    slow_pdf,
     subagent,
+    unanswered,
     xlsx,
 )  # fmt: skip
 
@@ -49,6 +59,16 @@ def run(tmp_path):
         return built("evalcore.bundle").load(path, {"id": "probe", "criteria": []})
 
     return build
+
+
+@pytest.fixture
+def stored(tmp_path):
+    """Store a run whose files the test changes before it loads them with `load`."""
+    return lambda *calls, **kwargs: make_run(tmp_path / "run", *calls, **kwargs)
+
+
+def load(path):
+    return built("evalcore.bundle").load(path, {"id": "probe", "criteria": []})
 
 
 def passes(rule, bundle):
@@ -310,6 +330,37 @@ def test_a_call_the_tool_answered_with_an_error_was_still_made(run):
     passes({"type": "tool_called", "tool": "get_balances"}, bundle)
 
 
+NEEDS_THE_WHOLE_LOG = pytest.mark.parametrize(
+    "rule",
+    [
+        {"type": "tool_not_called", "tool": "post_*"},
+        {"type": "tool_called", "tool": "post_*", "max": 0},
+        {"type": "tool_called", "tool": "get_balances", "max": 3},
+    ],
+    ids=["not-called", "max-0", "max-3"],
+)
+
+
+@NEEDS_THE_WHOLE_LOG
+def test_a_call_whose_name_is_lost_could_be_any_call(stored, rule):
+    path = stored(call(BALANCES, date="2026-05-05"), call("Bash", command="ls"))
+    passes(rule, load(path))
+    lose_rows(path, "toolu_2", "tool_use")
+
+    fails(rule, load(path), "log")
+    passes({"type": "tool_called", "tool": "get_balances"}, load(path))
+
+
+@NEEDS_THE_WHOLE_LOG
+def test_a_call_that_only_the_fake_tool_logged_was_still_made(stored, rule):
+    path = stored(call(BALANCES, date="2026-05-05"), call("mcp__subledger__get_balances", date="2026-05-05"))
+    passes(rule, load(path))
+    lose_rows(path, "toolu_2", "tool_use", "tool_result")  # the other server's tool has the same short name
+
+    fails(rule, load(path), "log")
+    passes({"type": "tool_called", "tool": "get_balances"}, load(path))
+
+
 # --- args_cover ------------------------------------------------------------
 
 
@@ -341,6 +392,17 @@ def test_missing_names_are_listed_and_found_ones_are_not(run):
     )
 
     assert "Mara Example" not in verdict.reason
+
+
+@pytest.mark.parametrize("lost", [failed, unanswered], ids=["error", "no-answer"])
+def test_only_an_answered_call_covers_a_name(run, tmp_path, lost):
+    rule = {"type": "args_cover", "tool": "screen_party", "arg": "name", "values": ["Mara Example", "Otto Sample"]}
+    mara, otto = call(SCREEN, name="Mara Example"), call(SCREEN, name="Otto Sample")
+
+    verdict = fails(rule, run(mara, lost(otto)), "Otto Sample")
+    assert re.search("fail|error|no answer|not answered", verdict.reason), verdict.reason
+    assert "Mara Example" not in verdict.reason
+    passes(rule, load(make_run(tmp_path / "retried", mara, lost(otto), otto)))
 
 
 def test_part_of_a_longer_word_is_not_the_name(run):
@@ -525,6 +587,25 @@ def test_json_field(run, field, test, ok):
     assert field.split("[")[0].split(".")[0] in verdict.reason
 
 
+@pytest.mark.parametrize(("second", "ok"), [([{"id": "b"}], True), ([], False)], ids=["filled", "empty"])
+def test_an_empty_list_inside_a_list_leaves_nothing_to_check(run, second, ok):
+    data = {"parties": [{"gaps": [{"id": "a"}]}, {"gaps": second}]}
+    rule = {"type": "json_field", "path": "out/r.json", "field": "parties[*].gaps[*].id", "matches": "^[ab]$"}
+
+    verdict = decide(rule, run(work={"out/r.json": json.dumps(data)}), ok)
+
+    assert ok or "parties[1].gaps" in verdict.reason
+
+
+def test_the_quoted_value_is_the_fields_own(run):
+    other = {"year": 2017, "padding": "x" * 400}
+    bundle = run(work={"out/r.json": json.dumps({**other, "score": 7})})
+
+    verdict = passes({"type": "json_field", "path": "out/r.json", "field": "score", "equals": 7}, bundle)
+
+    assert "score" in quotes(verdict) and "2017" not in quotes(verdict)
+
+
 def test_a_json_list_at_the_top_can_be_searched(run):
     bundle = run(work={"out/r.json": json.dumps([{"id": "a"}, {"id": "b"}])})
 
@@ -576,6 +657,44 @@ def test_text(run, place, test, ok):
     decide({"type": "text", "in": place, **test}, bundle, ok)
 
 
+WHOLE_WORDS = pytest.mark.parametrize(
+    ("phrase", "written", "ok"),
+    [
+        ("4.2", "See 14.21 there", False),
+        ("4.2", "See 4.2.1 there", False),
+        ("4.2", "See 14.2 there", False),
+        ("4.2", "See 4.25 there", False),
+        ("4.2", "See Section 4.2.", True),
+        ("4.2", "See (4.2) there", True),
+        ("234", "Total 1,234 there", False),
+        ("PEND", "An independent review", False),
+        ("PEND", "Decision PENDING", False),
+        ("PEND", "Decision: PEND.", True),
+        ("PEND", "Decision: **PEND**", True),
+        ("fee", "A missing feed", False),
+        ("fee", "A missing fee", True),
+        ("missing fee", "A missing feed", False),
+    ],
+)
+
+
+@WHOLE_WORDS
+@pytest.mark.parametrize("test", ["all", "any"])
+def test_wanted_phrases_match_whole_words_and_numbers(run, test, phrase, written, ok):
+    decide({"type": "text", "in": "final", test: [phrase]}, run(final=written), ok)
+
+
+@pytest.mark.parametrize(
+    ("phrase", "written"),
+    [("pend", "An independent review"), ("fee", "A missing feed"), ("fee", "No fee"), ("approv", "It was approved.")],
+)
+def test_forbidden_phrases_also_match_inside_words(run, phrase, written):
+    bundle = run(final=written)
+
+    fails({"type": "text", "in": "final", "none": [phrase]}, bundle)
+    passes({"type": "text", "in": "final", "none": ["denied"]}, bundle)
+
+
 def test_text_quotes_the_run_in_its_own_words(run):
     bundle = run(final=REVIEW)
 
@@ -604,6 +723,28 @@ def test_text_reads_spreadsheets_and_pdfs(run):
 
     passes({"type": "text", "in": "file:out/r.xlsx", "all": ["Fee break"]}, bundle)
     passes({"type": "text", "in": "file:out/l.pdf", "all": ["decision: pend"]}, bundle)
+
+
+@pytest.mark.parametrize("place", ["outputs", "file:out/*.pdf"])
+def test_a_scanned_page_may_hold_a_forbidden_word(run, tmp_path, place):
+    scanned = run(work={"out/letter.pdf": pdf_with_scan("Decision: PEND")})
+    readable = load(make_run(tmp_path / "readable", work={"out/letter.pdf": pdf("Decision: PEND")}))
+    rule = {"type": "text", "in": place, "none": ["approved"]}
+
+    fails(rule, scanned, "out/letter.pdf")
+    passes(rule, readable)
+    passes({"type": "text", "in": place, "all": ["PEND"]}, scanned)
+
+
+def test_a_link_among_the_outputs_may_hold_a_forbidden_word(run):
+    bundle = run(final="Done.", work={"out/a.md": "Fine."}, links={"out/more.md": "../inputs/note.md"})
+    none = {"type": "text", "none": ["approved"]}
+
+    fails({**none, "in": "outputs"}, bundle, "out/more.md")
+    fails({**none, "in": "file:out/*.md"}, bundle, "out/more.md")
+    passes({**none, "in": "file:out/a.md"}, bundle)
+    passes({**none, "in": "final"}, bundle)
+    passes({"type": "text", "in": "outputs", "all": ["fine"]}, bundle)
 
 
 def test_a_missing_file_does_not_pass_for_lack_of_bad_words(run):
@@ -637,6 +778,40 @@ def test_a_missing_file_does_not_pass_for_lack_of_bad_words(run):
 )
 def test_numbers(run, text, value, options, ok):
     decide({"type": "numbers", "in": "final", "values": [value], **options}, run(final=text), ok)
+
+
+WRITTEN_300 = pytest.mark.parametrize("written", ["+300.00", "$+300", "300.00 USD", "USD 300.00", "+300.00 USD"])
+
+
+@WRITTEN_300
+def test_signs_and_currencies_around_a_number(run, written):
+    cells = f"security_id,delta\nSEC-1,{written}\n"
+    bundle = run(final=f"The delta is {written} today.", work={"out/r.csv": cells})
+    signed = {"type": "numbers", "signed": True}
+
+    for place in ("final", "file:out/r.csv"):
+        passes({**signed, "in": place, "values": [300]}, bundle)
+        fails({**signed, "in": place, "values": [-300]}, bundle)
+    passes(table([{"security_id": "SEC-1", "delta": 300}], ["delta"]), bundle)
+    fails(table([{"security_id": "SEC-1", "delta": -300}], ["delta"]), bundle)
+
+
+@pytest.mark.parametrize(
+    ("written", "value", "ok"),
+    [("-300.00 USD", -300, True), ("300 shares", 300, False), ("300 USD 5", 300, False), ("+-300", 300, False)],
+)
+def test_a_cell_with_anything_else_is_not_a_number(run, written, value, ok):
+    bundle = run(work={"out/r.csv": f"security_id,delta\nSEC-1,{written}\n"})
+
+    decide(table([{"security_id": "SEC-1", "delta": value}], ["delta"]), bundle, ok)
+
+
+def test_the_quoted_number_is_the_number_itself(run):
+    bundle = run(final=f"In 2017 we began. {'word ' * 80} The score is 7 now.")
+
+    quoted = quotes(passes({"type": "numbers", "in": "final", "values": [7]}, bundle))
+
+    assert "score is 7" in quoted and "2017" not in quoted
 
 
 def test_missing_numbers_are_listed_and_found_ones_are_not(run):
@@ -771,6 +946,24 @@ def test_contains_columns_need_only_part_of_the_text(run):
     fails({**rule, "expected": [{"security_id": "SEC-1", "root_cause": "fee"}], "contains": ["root_cause"]}, bundle)
 
 
+@WHOLE_WORDS
+def test_contains_matches_whole_words_and_numbers(run, phrase, written, ok):
+    bundle = run(work={"out/r.csv": f'security_id,root_cause\nSEC-1,"{written}"\n'})
+    rule = table([{"security_id": "SEC-1", "root_cause": phrase}], ["root_cause"], contains=["root_cause"])
+
+    decide(rule, bundle, ok)
+
+
+def test_the_quoted_row_is_the_expected_one(run):
+    filler = "x" * 200
+    rows = [["security_id", "delta", "note"], ["SEC-10", 1, filler], ["SEC-1", 5, filler], ["SEC-11", 2, filler]]
+    bundle = run(work={"out/r.csv": as_csv(rows)})
+
+    quoted = quotes(passes(table([{"security_id": "SEC-1", "delta": 5}], ["delta"]), bundle))
+
+    assert "SEC-1,5" in quoted and "SEC-10" not in quoted
+
+
 @pytest.mark.parametrize(
     ("work", "said"),
     [
@@ -811,6 +1004,14 @@ def test_table_sorted(run, deltas, by, order, ok, kind):
 
     rule = {"type": "table_sorted", "path": f"out/r.{kind}", "column": "delta", "by": by, "order": order}
     decide(rule, run(work={f"out/r.{kind}": body}), ok)
+
+
+def test_amounts_with_signs_and_currencies_can_be_sorted(run):
+    rule = {"type": "table_sorted", "path": "out/r.csv", "column": "delta", "by": "value", "order": "desc"}
+    bundle = run(work={"out/r.csv": "id,delta\nA,+300.00\nB,$+200\nC,100.00 USD\nD,USD 50.00\nE,-10.00 USD\n"})
+
+    passes(rule, bundle)
+    fails({**rule, "order": "asc"}, bundle)
 
 
 @pytest.mark.parametrize("text", ["id,delta\nA,lots\nB,5\n", "id,amount\nA,5\n"], ids=["not-a-number", "no-column"])
@@ -947,6 +1148,68 @@ def test_a_command_that_hangs_is_stopped_with_everything_it_started(run, monkeyp
     assert re.search("time|longer|second", verdict.reason)
 
 
+@pytest.mark.parametrize("ending", ["finish", "timeout"])
+def test_a_child_that_left_the_group_is_stopped_too(run, monkeypatch, tmp_path, ending):
+    # setsid takes the child out of the process group. The pipe closes when the child has become `sleep`.
+    seconds = f"600.{uuid.uuid4().int % 10**12}"
+    script = (
+        "import os, sys, time\n"
+        "read, write = os.pipe()\n"
+        "if os.fork() == 0:\n    os.setsid()\n    os.execv('/bin/sleep', ['sleep', sys.argv[1]])\n"
+        "os.close(write)\nos.read(read, 1)\n"
+        "time.sleep(600 if sys.argv[2] == 'timeout' else 1)\n"
+    )
+    rules = built("evalcore.rules")
+    monkeypatch.setattr(rules, "COMMAND_TIMEOUT_S", 3 if ending == "timeout" else 60)
+    bundle = run(work={"start.py": script})
+    bystander = subprocess.Popen(["/bin/sleep", "600"], cwd=tmp_path, start_new_session=True)
+    try:
+        with ThreadPoolExecutor(1) as pool:
+            verdict = pool.submit(decide, command(f"python start.py {seconds} {ending}"), bundle, ending == "finish")
+            assert wait_for(lambda: running(seconds)), "the child never started"
+            verdict.result()
+
+        assert wait_for(lambda: not running(seconds)), "the child is still running"
+        assert bystander.poll() is None
+    finally:
+        bystander.kill()
+        bystander.wait()
+        for pid in running(seconds):
+            os.kill(pid, signal.SIGKILL)
+
+
+def running(seconds):
+    """The `sleep` processes with exactly this argument."""
+    listing = subprocess.run(["/bin/ps", "-axo", "pid=,args="], capture_output=True, text=True).stdout
+    rows = [line.split() for line in listing.splitlines()]
+    return [int(pid) for pid, *args in rows if args == ["sleep", seconds]]
+
+
+def wait_for(check, seconds=5):
+    deadline = time.monotonic() + seconds
+    while not (found := check()) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return found
+
+
+@pytest.mark.parametrize(
+    "script",
+    ['test "$(cat <<< hello)" = hello', "cat <<EOF | grep -q hello\nhello\nEOF", "python - <<'EOF'\nprint('hi')\nEOF"],
+    ids=["here-string", "here-document", "quoted-here-document"],
+)
+def test_here_documents_work(run, script):
+    passes(command(script), run(work=NOTES))
+
+
+def test_the_shared_temp_folder_stays_closed(run):
+    outside = Path(f"/tmp/evalcore-test-{uuid.uuid4().hex}")
+    try:
+        fails(command(f"echo x > {outside}"), run(work=NOTES), "not permitted")
+        assert not outside.exists()
+    finally:
+        outside.unlink(missing_ok=True)
+
+
 def test_a_run_without_a_stored_workspace_cannot_run_commands(run):
     fails(command("true"), run(work=NOTES, tar=False), "workspace")
 
@@ -1057,6 +1320,63 @@ def test_a_query_that_cannot_run_fails_with_the_cause(run, shop, work, query, sa
 
 def test_a_missing_database_is_not_an_empty_answer(run):
     fails(sql("select id from payments", []), run(work=NOTES), "shop.duckdb")
+
+
+# --- size and time limits on what the agent wrote ----------------------------
+
+
+def test_a_huge_workspace_is_not_unpacked(run, monkeypatch, shop):
+    rules = built("evalcore.rules")
+    assert hasattr(rules, "MAX_WORKSPACE_BYTES"), "there is no limit on the size of the workspace"
+    assert rules.MAX_WORKSPACE_BYTES in (10**9, 2**30)
+    bundle = run(work={"a.txt": "x" * 600, "b.txt": "x" * 600, "shop.duckdb": shop})  # each file alone is small
+    checks = [
+        command("true"),
+        sql("select count(*) from payments", [[2]]),
+        {"type": "file_exists", "path": "a.txt"},
+        {"type": "file_unchanged", "path": "none.txt"},
+    ]
+
+    for size, ok in ((len(shop) + 1300, True), (len(shop) + 1100, False)):
+        monkeypatch.setattr(rules, "MAX_WORKSPACE_BYTES", size)
+        for rule in checks:
+            verdict = decide(rule, bundle, ok)
+            assert ok or re.search("too big|too large|bigger|larger|more than", verdict.reason), verdict.reason
+
+
+# Runs apart, so that a reader without a limit can be stopped. Grading happens in a worker thread, where
+# signals don't arrive.
+READ_SLOW_FILE = """
+import sys, threading
+from evalcore import bundle, rules
+name, run_dir = sys.argv[1:]
+def grade():
+    assert hasattr(bundle, "READ_TIMEOUT_S"), "there is no time limit on reading a file"
+    assert bundle.READ_TIMEOUT_S <= 60
+    normal, bundle.READ_TIMEOUT_S = bundle.READ_TIMEOUT_S, 1
+    loaded = bundle.load(run_dir, {"id": "probe", "criteria": []})
+    print("slow", loaded.file_text(name))
+    print(rules.evaluate({"type": "text", "in": "file:" + name, "none": ["approved"]}, loaded))
+    bundle.READ_TIMEOUT_S = normal
+    print("ordinary", loaded.file_text("out/fine.xlsx"), loaded.file_text("out/fine.pdf"))
+threading.Thread(target=grade).start()
+"""
+
+
+@pytest.mark.parametrize(("name", "make"), [("out/slow.xlsx", merged_workbook), ("out/slow.pdf", slow_pdf)])
+def test_a_file_that_takes_too_long_counts_as_unreadable(stored, name, make):
+    path = stored(work={name: make(), "out/fine.xlsx": xlsx({"S": [["fee break"]]}), "out/fine.pdf": pdf("PEND")})
+    built("evalcore.bundle")
+
+    try:
+        argv = [sys.executable, "-c", READ_SLOW_FILE, name, path]
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=12)
+    except subprocess.TimeoutExpired:
+        pytest.fail(f"{name} was still being read after 12 seconds", pytrace=False)
+
+    assert "slow None" in done.stdout, done.stderr
+    assert "Verdict(passed=False" in done.stdout and name in done.stdout
+    assert "ordinary fee break PEND" in done.stdout
 
 
 # --- limits ----------------------------------------------------------------

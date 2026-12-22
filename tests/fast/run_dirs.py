@@ -11,6 +11,7 @@ import io
 import json
 import tarfile
 import zipfile
+import zlib
 from pathlib import Path
 
 import openpyxl
@@ -35,7 +36,7 @@ def built(name):
 class Call:
     tool: str
     input: dict
-    output: str = "ok"
+    output: str | None = "ok"  # None: the log has no answer
     is_error: bool = False
     denied: bool = False
     inside: tuple = ()  # what a subagent did
@@ -51,6 +52,10 @@ def answering(made, output):
 
 def failed(made, output="Something went wrong"):
     return dataclasses.replace(made, output=output, is_error=True)
+
+
+def unanswered(made):
+    return dataclasses.replace(made, output=None)
 
 
 def denied(made):
@@ -70,8 +75,10 @@ def subagent(name, *inside):
 
 
 def make_run(
-    path, *calls, prompt="Please do the task.", final="Done.", before=None, work=None, cost=0.05, turns=4, tar=True
+    path, *calls, prompt="Please do the task.", final="Done.", before=None, work=None, cost=0.05, turns=4, tar=True,
+    links=None,
 ):  # fmt: skip
+    """`links` {name: target} are symlinks in the final workspace. The runner keeps them only in the archive."""
     before = before or {}
     work = before if work is None else work
     path = Path(path)
@@ -107,7 +114,7 @@ def make_run(
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(as_bytes(body))
     if tar:
-        write_tar(path / "workspace.tar", work)
+        write_tar(path / "workspace.tar", work, links or {})
     return path
 
 
@@ -119,6 +126,8 @@ def add_calls(rows, made, calls, parent, agent):
             assistant({"type": "tool_use", "id": id, "name": c.tool, "input": c.input}, f"m-{id}", parent, agent)
         )
         add_calls(rows, made, c.inside, id, c.input.get("subagent_type"))
+        if c.output is None:
+            continue
         block = {"type": "tool_result", "tool_use_id": id, "content": c.output, "is_error": c.is_error}
         message = {"role": "user", "content": [block]}
         rows.append({"type": "user", "message": message, "parent_tool_use_id": parent, "subagent_type": agent})
@@ -144,13 +153,30 @@ def fake_tool_log(made):
     return log
 
 
-def write_tar(path, work):
+def write_tar(path, work, links):
     """Like `tar -C work -cf workspace.tar .`: names start with `./`."""
     with tarfile.open(path, "w") as tar:
         for name, body in work.items():
             info = tarfile.TarInfo(f"./{name}")
             info.size = len(as_bytes(body))
             tar.addfile(info, io.BytesIO(as_bytes(body)))
+        for name, target in links.items():
+            info = tarfile.TarInfo(f"./{name}")
+            info.type, info.linkname = tarfile.SYMTYPE, target
+            tar.addfile(info)
+
+
+def lose_rows(run_dir, id, *types):
+    """Take the lines about one call out of the log: its "tool_use", its "tool_result" or both."""
+    kept, lost = [], 0
+    for line in (run_dir / "raw.jsonl").read_text().splitlines():
+        blocks = (json.loads(line).get("message") or {}).get("content") or []
+        if any(b["type"] in types and id in (b.get("id"), b.get("tool_use_id")) for b in blocks):
+            lost += 1
+        else:
+            kept.append(line)
+    assert lost == len(types)
+    (run_dir / "raw.jsonl").write_text("\n".join(kept) + "\n")
 
 
 def write_rows(path, rows):
@@ -204,3 +230,55 @@ def pdf(*lines):
         page.drawString(72, 720 - 20 * i, line)
     page.save()
     return out.getvalue()
+
+
+def pdf_with_scan(*lines):
+    """A page of text, then a page that is only a drawing, like a scan."""
+    from reportlab.pdfgen import canvas
+
+    out = io.BytesIO()
+    page = canvas.Canvas(out)
+    for i, line in enumerate(lines):
+        page.drawString(72, 720 - 20 * i, line)
+    page.showPage()
+    page.rect(72, 72, 300, 500, fill=1)
+    page.save()
+    return out.getvalue()
+
+
+def slow_pdf(pages=2000, words=5000):
+    """A small file that takes minutes to read: every page shows the same long, compressed text."""
+    text = zlib.compress(b"BT /F1 9 Tf 1 0 0 1 9 9 Tm (word) Tj ET\n" * words)
+    kids = b" ".join(b"%d 0 R" % (5 + i) for i in range(pages))
+    page = b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 99 99]/Resources<</Font<</F1 3 0 R>>>>/Contents 4 0 R>>"
+    objects = [
+        b"<</Type/Catalog/Pages 2 0 R>>",
+        b"<</Type/Pages/Count %d/Kids[%s]>>" % (pages, kids),
+        b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+        b"<</Length %d/Filter/FlateDecode>>stream\n%s\nendstream" % (len(text), text),
+        *[page] * pages,
+    ]
+    body, places = b"%PDF-1.4\n", []
+    for number, item in enumerate(objects, 1):
+        places.append(len(body))
+        body += b"%d 0 obj%s endobj\n" % (number, item)
+    table = b"".join(b"%010d 00000 n \n" % place for place in places)
+    size = len(objects) + 1
+    return body + (
+        b"xref\n0 %d\n0000000000 65535 f \n%strailer<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF"
+        % (size, table, size, len(body))
+    )
+
+
+def merged_workbook():
+    """One merged range over the whole sheet: 17 billion cells in a file of 5 KB."""
+    source, patched = zipfile.ZipFile(io.BytesIO(xlsx({"S": [["cause", "fee"]]}))), io.BytesIO()
+    merge = '</sheetData><mergeCells count="1"><mergeCell ref="A1:XFD1048576"/></mergeCells>'
+    with zipfile.ZipFile(patched, "w") as target:
+        for name in source.namelist():
+            body = source.read(name).decode()
+            if name == "xl/worksheets/sheet1.xml":
+                assert body.count("</sheetData>") == 1
+                body = body.replace("</sheetData>", merge)
+            target.writestr(name, body)
+    return patched.getvalue()
