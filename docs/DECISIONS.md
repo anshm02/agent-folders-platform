@@ -12,7 +12,7 @@
 | 8 | Test definitions for samples live in `samples/<id>/cases/`, not `tests/` | The role guards treat `tests/` as code tests. |
 | 9 | `.gitignore` is committed; your other untracked files aren't | It keeps run data and the healthcare folder out of git. |
 | 10 | **Overrun:** at one point four slices were open at once (trace, claude-cli, cases, rules), against the brief's limit of two | My mistake while filling waiting time. Each was in its own worktree with separate files, and nothing collided. From then on: at most two. |
-| 11 | Hand-run logs drop Claude Code's account rows (`session-owner`, `credential_org`) before storing | They identify your account and add nothing to grading. Everything else is stored raw. |
+| 11 | Hand-run logs keep only an allow-list of row types (messages, tool results, the agent used, cost). Everything else is dropped and counted in `meta.json` | A recorded session showed that transcripts also hold account ids and complete copies of each request, with your email, memory and `CLAUDE.md`. The first version of this decision dropped only two row types and would have stored all that. |
 | 12 | The grader's answer-key run copies live in `data/` (git-ignored); only labels are committed | You asked for no run data in git, and healthcare runs quote the licensed folder. Back up `data/answer_key/`. |
 | 13 | A tested folder's own hooks don't run in eval runs (`disableAllHooks`) | Hooks run outside the Bash sandbox, so a folder could reach your machine. None of the five samples has hooks. A folder that depends on hooks will need a container later. |
 | 14 | Re-importing a changed test returns it to draft; editing an approved test yourself keeps its approval | Approval has to mean that a person saw this content. |
@@ -42,3 +42,5 @@
 | 38 | Text read from the tested folder can't be the only proof of a pass | It says what should happen, not what did. It is still shown to the grader, because reference files such as a rules grid are needed to judge. |
 | 39 | Every AI grade stores a fingerprint of the grader's prompts and code | "v3" alone could mean two things if a file was edited later. |
 | 40 | runner-jobs had no approval after two review rounds. Safer option taken: all five remaining points are fixed with tests first, and the lead checks them before merging | Same rule as for claude-cli (24). Nothing was waived. |
+| 41 | A hand run you have reviewed is never overwritten. If the session goes on, the later state becomes a new run | Your reviews feed the answer key and must stay attached to what you saw. |
+| 42 | An agent's check that breaks the hand-run code on purpose was refused by the harness, so it was not done | One variant would have pointed at your real settings file. The tests pass against a working reference, but nobody has shown that each one catches its own bug. The reviewer judges them by reading instead. |
