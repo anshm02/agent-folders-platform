@@ -9,7 +9,7 @@
 | runner-jobs | review round 1: six findings and four open points, tests committed (b275783), fixes being written |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
-| grader | 144 tests committed (ea14359; 41 deliberate breaks all caught); being built |
+| grader | built (b3acce4), 1386 tests pass; review round 1 running |
 | everything after | see `PLAN.md` and `SLICES.md` |
 
 **How the lead works**
