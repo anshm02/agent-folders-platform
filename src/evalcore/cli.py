@@ -61,14 +61,14 @@ def _serve(args: argparse.Namespace) -> None:
     """Pages and worker in this one process, until Ctrl-C or another signal to end. No agent may outlive it."""
     import uvicorn  # these load slowly, and the other commands don't need them
 
-    from evalcore import grading, jobs, runner, runqueue, web
+    from evalcore import background, grading, jobs, runner, runqueue, web
 
     with _listen(args.port) as listening:
         store = Store(args.data or data_dir())
         agent = runner.ClaudeCodeRunner(tool_env=TOOL_ENV if TOOL_ENV.is_dir() else None)
         worker = jobs.Worker(store, agent, grading.grade_run)
         address = f"http://{HOST}:{listening.getsockname()[1]}"
-        server = uvicorn.Server(uvicorn.Config(web.create_app(store, worker), log_level="warning"))
+        server = uvicorn.Server(uvicorn.Config(web.create_app(store, worker), log_level="warning", lifespan="off"))
         for how in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             if signal.getsignal(how) is not signal.SIG_IGN:  # `nohup` wants it to go on
                 signal.signal(how, server.handle_exit)
@@ -82,6 +82,7 @@ def _serve(args: argparse.Namespace) -> None:
         finally:
             with contextlib.suppress(OSError):  # the terminal may be closed
                 print("Stopping. Runs that are going on go back into the queue.", flush=True)
+            background.stop()
             worker.stop()
 
 

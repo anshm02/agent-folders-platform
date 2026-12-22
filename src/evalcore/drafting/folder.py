@@ -14,6 +14,7 @@ from evalcore.grader.render import how_many_fit, shrink
 from evalcore.grader.tags import block, cut_block, label, safe, wrap
 from evalcore.store import Store
 
+DRAFTED = "drafted"  # the source of tests that the model wrote from the folder's text
 READ_TIMEOUT_S = 20  # for one workbook or PDF
 FILES_ROOM = 300_000  # characters of all files together
 FILE_LIMIT = 100_000
@@ -116,3 +117,11 @@ def show_tools(folder: Folder) -> str:
     if not folder.catalogue:
         return "None. Leave `tools` empty, and don't write a test that needs a connected system."
     return block("input", json.dumps(folder.catalogue, indent=1, ensure_ascii=False))
+
+
+def seen_by_name(store: Store, drafts: list[dict]) -> list[str]:
+    """The files whose contents the model didn't see when it wrote these drafts."""
+    version_ids = {case["source_ref"] for case in drafts if case["source"] == DRAFTED}
+    rows = [store.one("SELECT hash FROM folder_versions WHERE id = ?", (version_id,)) for version_id in version_ids]
+    roots = [store.path("versions", row["hash"]) for row in rows if row]
+    return sorted({name for root in roots if root.is_dir() for name in folders.files(root) if folders.is_hidden(name)})

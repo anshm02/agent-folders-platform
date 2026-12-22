@@ -60,3 +60,17 @@ def run(store: Store, run_id: str) -> dict:
     if found is None:
         raise not_found("There is no run at this address.")
     return measures.usable(found)
+
+
+def batch(store: Store, folder_id: str, batch_id: int) -> dict:
+    found = store.one("SELECT * FROM batches WHERE id = ? AND folder_id = ?", (batch_id, folder_id))
+    if found is None:
+        raise not_found("There are no such test runs in this folder.")
+    return found
+
+
+def grade(store: Store, grade_id: int) -> dict:
+    found = store.one("SELECT * FROM grades WHERE id = ?", (grade_id,))
+    if found is None:
+        raise not_found("There is no such grade.")
+    return found

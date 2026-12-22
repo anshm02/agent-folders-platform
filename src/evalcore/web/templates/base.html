@@ -17,6 +17,13 @@
 </nav>
 </header>
 <main id="content">
+{% if notice is defined and notice %}
+<div class="notice" role="status">
+<p>{{ notice.text }}</p>
+{% if notice.entries %}<ul>{% for one in notice.entries %}<li>{{ one }}</li>{% endfor %}</ul>{% endif %}
+{% if notice.link %}<p><a href="{{ notice.link[1] }}">{{ notice.link[0] }}</a></p>{% endif %}
+</div>
+{% endif %}
 {% block content %}{% endblock %}
 </main>
 </body>

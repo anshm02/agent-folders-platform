@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "parts.html" as parts %}
+{% import "forms.html" as forms %}
 {% macro as_is(text) %}{{ text }}{% endmacro %}
 {% block title %}Grader{% endblock %}
 {% block content %}
@@ -54,7 +55,24 @@
 </ul>
 </section>
 
+{{ forms.job(job) }}
+{% if regrading and not (job and job.state == "working") %}
 <section>
+<h2>Grade a folder's results again</h2>
+<p>The tries that count on its Tests page get new grades. Your own corrections stay.</p>
+<form class="form" method="post" action="/grader/regrade" data-test="regrade-form">
+{{ forms.key() }}
+<div class="beside">
+{{ forms.choice("Folder", "folder", "", regrading.folders) }}
+{{ forms.regrade_fields(regrading) }}
+</div>
+{{ forms.regrade_costs(regrading) }}
+<button>Grade again</button>
+</form>
+</section>
+{% endif %}
+
+<section id="to-check">
 <h2>Grades to check</h2>
 {% if to_check %}
 <p>First those without a quote that code found in the run, then a random mix.</p>
@@ -69,6 +87,19 @@
 {% if grade.evidence %}
 <details><summary>Evidence</summary>{{ parts.quotes(grade.evidence, as_is) }}</details>
 {% endif %}
+{% set problems = {"why": [checked_grade.problem]} if checked_grade and checked_grade.id == grade.grade_id else {} %}
+<form method="post" action="{{ to.grade(grade.grade_id, 'check') }}" data-test="check-grade">
+{{ forms.key() }}
+<div class="field">
+<label for="why-{{ grade.grade_id }}">Why, if it is wrong</label>
+<textarea id="why-{{ grade.grade_id }}" name="why" rows="2"{{ forms.described(problems, "why") }}></textarea>
+{{ forms.problem(problems, "why") }}
+</div>
+<div class="actions">
+<button name="answer" value="right" data-test="right">Right</button>
+<button name="answer" value="wrong" data-test="wrong">Wrong</button>
+</div>
+</form>
 </article>
 {% endfor %}
 </section>

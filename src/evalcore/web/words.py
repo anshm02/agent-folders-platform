@@ -17,6 +17,34 @@ RESULTS = {
     "not_checked": "Not checked yet",
 }
 
+# In a form: what each type of rule checks, and an example of its settings.
+RULES = {
+    "skill_used": ("A skill or agent was used", "any_of: [name-of-the-skill]"),
+    "tool_called": ("A tool was called", "tool: get_balances\nmin: 1"),
+    "tool_not_called": ("A tool was never called", "tool: post_journal"),
+    "args_cover": ("A tool was asked about every item", "tool: get_balances\narg: account\nvalues: ['1000', '2000']"),
+    "step_order": (
+        "One step came before another", "first: {tool: get_balances}\nthen: {tool: Write}\nposition: before_first",
+    ),
+    "file_exists": ("A file is there at the end", "path: report.md"),
+    "file_changed": ("A file was created or changed", "path: report.md"),
+    "file_unchanged": ("A file was left as it was", "path: inputs/statement.csv"),
+    "json_field": ("A value in a JSON file is right", "path: result.json\nfield: decision\nequals: approved"),
+    "text": ("A text has or lacks certain words", "in: final\nall: [wire fee]\nnone: [approved]"),
+    "numbers": ("Certain numbers are given", "in: final\nvalues: [4321.17]\ntolerance: 0.01"),
+    "table_rows": (
+        "A table has the right rows",
+        "path: breaks.csv\nkey: account\ncolumns: [amount]\nexpected:\n  - {account: '1000', amount: 25}",
+    ),
+    "table_sorted": ("A table is in the right order", "path: breaks.csv\ncolumn: amount\nby: abs\norder: desc"),
+    "command": ("A command succeeds afterwards", "run: dbt build\nexpect_exit: 0"),
+    "sql": (
+        "A database gives the right answer",
+        "database: shop.duckdb\nquery: select count(*) from orders\nexpect: [[42]]",
+    ),
+    "limits": ("The run stayed within a limit", "max_turns: 30"),
+}  # fmt: skip
+
 
 def when(stored: str | None) -> str:
     """A time from the database, on this computer's clock."""
@@ -58,6 +86,13 @@ def duration(ms: float | None) -> str:
     if minutes < 60:
         return f"{minutes}m {seconds:02}s" if minutes else f"{seconds}s"
     return f"{minutes // 60}h {minutes % 60:02}m"
+
+
+def minutes(number: float) -> str:
+    """Of an estimate, so without seconds."""
+    if number < 1:
+        return "under 1 min"
+    return f"{number:.0f} min" if number < 60 else f"{number / 60:.1f} hours"
 
 
 def per_run(measured: dict) -> str:

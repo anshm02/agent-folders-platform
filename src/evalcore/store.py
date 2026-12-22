@@ -3,7 +3,7 @@
 import fcntl
 import sqlite3
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -144,6 +144,27 @@ CREATE TABLE IF NOT EXISTS failure_summaries (
     error TEXT,  -- why there is no summary
     grader_version TEXT
 );
+-- What a page started and does not wait for. See background.py.
+CREATE TABLE IF NOT EXISTS background_jobs (
+    id INTEGER PRIMARY KEY,
+    place TEXT NOT NULL,  -- where it was started. A place has one job at a time
+    task TEXT NOT NULL,  -- what is being done, in words
+    state TEXT NOT NULL CHECK (state IN ('working', 'done', 'failed', 'interrupted')),
+    reason TEXT,  -- why it failed
+    result_json TEXT,
+    uses_json TEXT NOT NULL,  -- what no other job may work on meanwhile, such as the runs that are graded
+    started_at TEXT NOT NULL,
+    ended_at TEXT
+);
+CREATE INDEX IF NOT EXISTS background_jobs_by_place ON background_jobs (place);
+-- Forms that were accepted, so that sending one twice does its work once.
+CREATE TABLE IF NOT EXISTS sent_forms (
+    key TEXT PRIMARY KEY NOT NULL,  -- made when the form was opened
+    content_hash TEXT NOT NULL,  -- of everything else in it
+    leads_to TEXT NOT NULL,  -- the address that its answer led to
+    notice_json TEXT,  -- what that page says about it
+    sent_at TEXT NOT NULL
+);
 """
 
 
@@ -159,6 +180,7 @@ class Store:
         self.dir = Path(data_dir).absolute()
         self.dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._waiting: list[Callable[[bool], None]] = []  # for the end of the open transaction
         # isolation_level=None: each statement commits itself unless transaction() is open.
         self._db = sqlite3.connect(
             self.dir / "evalcore.db", timeout=30, isolation_level=None, check_same_thread=False
@@ -197,7 +219,18 @@ class Store:
                 self._db.execute("COMMIT")
             except BaseException:
                 self._db.execute("ROLLBACK")
+                self._tell_waiting(False)
                 raise
+            self._tell_waiting(True)
+
+    def when_it_ends(self, act: Callable[[bool], None]) -> None:
+        """Call `act` when the open transaction has ended, with whether it was committed."""
+        self._waiting.append(act)
+
+    def _tell_waiting(self, is_committed: bool) -> None:
+        waiting, self._waiting = self._waiting, []
+        for act in waiting:
+            act(is_committed)
 
     def path(self, *parts: str) -> Path:
         """A path in the data directory. Refuses anything outside it."""
