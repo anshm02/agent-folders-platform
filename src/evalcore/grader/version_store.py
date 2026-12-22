@@ -135,6 +135,11 @@ def versions() -> list[dict]:
     return rows
 
 
+def usable_versions() -> list[dict]:
+    """Those that aren't damaged, the oldest first."""
+    return [version for version in versions() if "problem" not in version]
+
+
 # --- Changing
 
 
