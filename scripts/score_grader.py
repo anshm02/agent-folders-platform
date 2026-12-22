@@ -87,10 +87,11 @@ def grade_once(item, version, repeat, split):
         try:
             grades = grader.grade(bundle.load(item["run_dir"], case), criteria, version)
             break
-        except grader.RateLimited:
+        except grader.RateLimited as limit:
             if attempt == 5:
                 raise
-            time.sleep(delay)
+            until_reset = (limit.resets_at or 0) - time.time() + 60
+            time.sleep(max(delay, until_reset))
             delay *= 2
     result = {"key": key, "grades": [g.to_dict() for g in grades]}
     out.parent.mkdir(parents=True, exist_ok=True)
