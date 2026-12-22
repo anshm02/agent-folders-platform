@@ -13,7 +13,7 @@
 | drafting | **merged** (200e6cf) after two review rounds; whole fast suite: 3070 passed |
 | samples-fix | **merged** (44e1b40) after one review round and two sentences checked by the lead; whole fast suite: 3082 passed |
 | answer key | done: 106 items, 149 labels; a second, blind pass agreed on 149 of 150 |
-| tuning | v1 scored on the tuning half (`data/grader_scores/v1-tuning.log`); held-out half not started |
+| tuning | v1: nearly all of the 114 gradings of the tuning half are stored, no score computed yet; the same command finishes it (`--set tuning --repeats 3`). Held-out half not started |
 | web-read | **merged** after two review rounds; the last fixes checked by the lead |
 | live | **merged**; first real run on 779b558: 15 passed in 424 s (log: `data/suite_logs/live-779b558.log`) |
 | web-write | first review: 11 points, 37 failing tests (ca51a72). **Fixes half done and uncommitted** in `.worktrees/web-write`; the implementer was stopped at the usage limit |
