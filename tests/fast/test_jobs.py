@@ -466,6 +466,83 @@ def test_stopping_a_worker_loses_no_run(jobs, sample, start, new_worker, drain, 
     assert len(first.requests) == started
 
 
+class HeldUntilDiscarded(Scripted):
+    """Its runs go on until someone discards them, like an agent that is killed. Then `last` is called."""
+
+    def __init__(self, stopped, last=lambda: None):
+        self.released = threading.Event()
+
+        def held(request):
+            self.released.wait(10)
+            last()
+            return stopped
+
+        super().__init__(held)
+        self.on_discard = self.released.set
+
+
+def test_stopping_normally_does_not_count_as_an_attempt(jobs, sample, start, new_worker, drain, grader, outcome):
+    batch = start()
+    for _ in range(4):
+        runner = HeldUntilDiscarded(outcome("infra_error", error="Stopped", final_text=None))
+        worker = new_worker(runner)
+        worker.start()
+        wait_for(lambda runner=runner: runner.requests, "the run started")
+        worker.stop()
+    last = Scripted(outcome())
+    drain(new_worker(last))
+
+    assert statuses(sample, batch) == ["infra_error"] * 4 + ["done"]
+    assert len(last.requests) == len(grader.graded) == 1
+    progress = jobs.progress(sample.store, batch)
+    assert (progress["status"], progress["done"], progress["errors"]) == ("done", 1, [])
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_a_result_lost_to_a_busy_database_while_stopping_is_made_up_for(
+    jobs, sample, start, new_worker, grader, clock, outcome
+):
+    """The process is alive, but the worker that owned the run has ended."""
+    sample.store.execute("PRAGMA busy_timeout = 20")
+    other = sqlite3.connect(sample.store.dir / "evalcore.db", isolation_level=None, check_same_thread=False)
+    batch = start()
+    first = HeldUntilDiscarded(outcome(), last=lambda: other.execute("BEGIN IMMEDIATE"))
+    try:
+        worker = new_worker(first)
+        worker.start()
+        wait_for(lambda: first.requests, "the run started")
+        worker.stop()
+        other.execute("ROLLBACK")
+    finally:
+        other.close()
+    assert statuses(sample, batch) == ["running"], "the result should have been lost"
+
+    second = Scripted(outcome())
+    new_worker(second).start()
+
+    def settled():
+        clock.advance(60)  # to the next check for lost runs
+        return jobs.progress(sample.store, batch)["status"] == "done"
+
+    wait_for(settled, "the new worker takes the run back")
+    assert statuses(sample, batch) == ["infra_error", "done"]
+    assert len(second.requests) == len(grader.graded) == 1
+
+
+def test_a_run_of_another_worker_in_this_process_is_left_alone(sample, start, new_worker, drain, clock, outcome):
+    start(tries=2)
+    first, second = HeldUntilDiscarded(outcome()), Scripted(outcome())
+    new_worker(first, concurrency=1).start()
+    wait_for(lambda: first.requests, "the run started")
+    worker = new_worker(second)
+    for _ in range(2):  # at its start, and at a later check
+        drain(worker)
+        clock.advance(60)
+
+    assert second.discarded == [] and len(second.requests) == 1
+    assert sorted(statuses(sample)) == ["done", "running"]
+
+
 # --- failures -----------------------------------------------------------------------------
 
 
@@ -1295,10 +1372,14 @@ def test_the_basis_is_the_weakest_one_used(estimate, history):
     assert estimate([history["quick"]], models=[MODEL, "claude-sonnet-5-5"])["basis"] == "default"
 
 
-def test_a_run_without_a_cost_does_not_count(estimate, history, past):
-    """A timeout has no result, so no cost, and its length is only that of the limit."""
+# A timeout has no result, so no cost, and takes as long as its limit. A refused request ends at once for free.
+WITHOUT_COST = pytest.mark.parametrize("seconds, cost", [(900, None), (1, 0)], ids=["timeout", "API Error: 400"])
+
+
+@WITHOUT_COST
+def test_a_run_without_a_cost_does_not_count(estimate, history, past, seconds, cost):
     for name in ("slow", "new"):
-        past(history[name], 900, None, 5, 5, status="error")
+        past(history[name], seconds, cost, 5, 5, status="error")
 
     found = estimate([history["slow"], history["quick"]], tries=3)
     assert_estimate(found, runs=6, minutes=3.0, tokens=8400, cost_usd=0.75, basis="case")
@@ -1306,10 +1387,11 @@ def test_a_run_without_a_cost_does_not_count(estimate, history, past):
     assert_estimate(found, runs=3, minutes=1.75, tokens=5000, cost_usd=0.45, basis="folder")
 
 
-def test_a_history_of_timeouts_alone_is_no_basis(estimate, sample, past):
+@WITHOUT_COST
+def test_a_history_without_any_cost_is_no_basis(estimate, sample, past, seconds, cost):
     case = sample.add_case("november")
     before = estimate([case])
-    past(case, 900, None, 5, 5, status="error")
+    past(case, seconds, cost, 5, 5, status="error")
 
     assert estimate([case]) == before
     assert before["basis"] == "default"
@@ -1394,6 +1476,22 @@ def test_a_batch_from_start_to_grades(jobs, sample, start, new_worker, drain, gr
 NO_MODEL = "There's an issue with the selected model (claude-haiku-9-9). It may not exist."
 
 
+def init_event(model):
+    return {"type": "system", "subtype": "init", "model": model, "claude_code_version": "2.1.355"}
+
+
+def answer_event(model, text):
+    message = {"role": "assistant", "model": model, "content": [{"type": "text", "text": text}]}
+    return {"type": "assistant", "message": message}
+
+
+def refusal_event(status, text):
+    return {
+        "type": "result", "subtype": "success", "is_error": True, "api_error_status": status, "result": text,
+        "terminal_reason": "api_error", "total_cost_usd": 0,
+    }  # fmt: skip
+
+
 @pytest.mark.parametrize(
     "status, text, stops",
     [
@@ -1407,10 +1505,10 @@ def test_a_refusal_closes_what_would_be_refused_too(
 ):
     refused = "claude-haiku-9-9"
     events = [
-        {"type": "system", "subtype": "init", "model": refused, "claude_code_version": "2.1.355"},
-        {"type": "result", "subtype": "success", "is_error": True, "api_error_status": status, "result": text,
-         "terminal_reason": "api_error", "total_cost_usd": 0},
-    ]  # fmt: skip
+        init_event(refused),
+        {**answer_event("<synthetic>", text), "error": "model_not_found"},  # Claude Code's own words, not an answer
+        refusal_event(status, text),
+    ]
     (sample.root / "fake" / "refused.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events))
     sample.script({"when": {"model": refused}, "stream": "refused.jsonl", "exit_code": 1}, {"result": "ok"})
     batch = start([sample.add_case("one"), sample.add_case("two")], models=[refused, MODEL], tries=2)
@@ -1429,6 +1527,32 @@ def test_a_refusal_closes_what_would_be_refused_too(
     progress = jobs.progress(sample.store, batch)
     assert (progress["status"], progress["done"]) == ("done", 8)
     assert progress["errors"] and all(text in error for error in progress["errors"])
+
+
+@pytest.mark.parametrize(
+    "status, text",
+    [
+        (404, NO_MODEL),
+        (402, "API Error: 402 Payment required"),
+        (403, "API Error: 403 Your account does not have access"),
+    ],
+)
+def test_a_refusal_after_an_answer_closes_no_other_run(
+    sample, start, new_worker, drain, grader, claude_runner, status, text
+):
+    """The requested model works. What was refused is something this run asked for, such as a subagent's model."""
+    events = [init_event(MODEL), answer_event(MODEL, "I'll hand this over."), refusal_event(status, text)]
+    (sample.root / "fake" / "midway.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events))
+    sample.script({"times": 1, "stream": "midway.jsonl", "exit_code": 1}, {"result": "ok"})
+    batch = start(models=[MODEL, OPUS], tries=2)
+    drain(new_worker(claude_runner, concurrency=1))
+
+    refused, *others = all_runs(sample, batch)
+    assert refused["status"] == "infra_error" and text in refused["error"]
+    assert refused["id"] not in grader.graded
+    wanted = {(MODEL, 2), (OPUS, 1), (OPUS, 2)}
+    assert wanted <= {(run["model"], run["try_no"]) for run in others if run["status"] == "done"}
+    assert batch_row(sample, batch)["error"] is None
 
 
 def meta_of(sample, run):

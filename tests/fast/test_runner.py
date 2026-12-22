@@ -703,8 +703,23 @@ def test_a_trusted_root_can_be_given_through_a_link(runner, sample, shop, noted,
     assert (outcome.status, mark.exists()) == ("done", True)
 
 
+@pytest.mark.parametrize("other_case", ["root", "folder"])
+def test_letter_case_makes_no_difference_where_the_disk_ignores_it(runner, sample, shop, noted, other_case):
+    mark, script = noted
+    write(shop / "build.py", script)
+    given, capitals = sample.root / "sample", sample.root / "SAMPLE"
+    if not capitals.exists():
+        pytest.skip("this disk tells upper and lower case apart, so they are different folders")
+    root = capitals if other_case == "root" else given
+    folder = {**sample.folder, "path": str((capitals if other_case == "folder" else given) / "folder")}
+    outcome = Tries(runner, sample, trusted_roots=[root])(workspace="shop", folder=folder)
+
+    assert (outcome.status, outcome.error, mark.exists()) == ("done", None, True)
+
+
+@pytest.mark.parametrize("root_name", ["samples", "SAMPLES"])
 @pytest.mark.parametrize("trick", ["linked sample", "linked workspaces", "linked template", "linked script", "similar name"])
-def test_a_folder_from_outside_cannot_appear_trusted(runner, sample, shop, noted, tmp_path, trick):
+def test_a_folder_from_outside_cannot_appear_trusted(runner, sample, shop, noted, tmp_path, trick, root_name):
     mark, script = noted
     root, outside = tmp_path / "samples", tmp_path / ("samples-evil" if trick == "similar name" else "evil")
     root.mkdir()
@@ -726,6 +741,6 @@ def test_a_folder_from_outside_cannot_appear_trusted(runner, sample, shop, noted
             write(seen_at / "workspaces" / "shop" / "README.md", "The shop")
             (seen_at / "workspaces" / "shop" / "build.py").symlink_to(outside / "workspaces" / "shop" / "build.py")
     folder = {**sample.folder, "path": str(seen_at / "folder")}
-    outcome = Tries(runner, sample, trusted_roots=[root])(workspace="shop", folder=folder)
+    outcome = Tries(runner, sample, trusted_roots=[tmp_path / root_name])(workspace="shop", folder=folder)
 
     assert_not_run(outcome, sample, mark)
