@@ -339,6 +339,43 @@ def test_the_system_temp_folder_cannot_be_read(prepare, tmp_path, monkeypatch):
     assert real_set(rules["allowRead"]) == real_set([ws.work, ws.plugin, ws.tmp, ws.root / "zdot"])
 
 
+@pytest.fixture
+def scratch_name():
+    """A unique name to use in or next to the shared scratch folder. Only what has this name is removed."""
+    name = f"evalcore-test-{uuid.uuid4().hex}"
+    yield name
+    for path in (Path(f"/tmp/claude-{os.getuid()}", name), Path(f"/tmp/claude-{os.getuid()}-{name}")):
+        shutil.rmtree(path, ignore_errors=True)
+
+
+@pytest.mark.parametrize("where", ["the folder itself", "inside it", "through a link", "the default"])
+def test_a_runs_root_in_the_shared_scratch_folder_is_refused(prepare, tmp_path, monkeypatch, scratch_name, where):
+    """What is in there is denied to every run, so the agent couldn't use its own work folder."""
+    shared = Path(f"/tmp/claude-{os.getuid()}")
+    (tmp_path / "link").symlink_to(shared)
+    monkeypatch.setattr(tempfile, "tempdir", str(shared / scratch_name))
+    runs_root = {
+        "the folder itself": shared,
+        "inside it": shared / scratch_name / "runs",
+        "through a link": tmp_path / "link" / scratch_name,
+        "the default": None,
+    }[where]
+
+    with pytest.raises(ValueError) as refusal:
+        prepare(scratch_name, runs_root=runs_root)
+    message = str(refusal.value)
+    assert real(shared) in message
+    assert "temp folder" in message
+    assert "runs root" in message
+    assert not (shared / scratch_name).exists()
+
+
+def test_a_runs_root_next_to_the_shared_scratch_folder_is_fine(prepare, scratch_name):
+    ws = prepare(runs_root=f"/tmp/claude-{os.getuid()}-{scratch_name}")
+
+    assert ws.work.is_dir()
+
+
 def test_scratch_left_by_other_sessions_cannot_be_read_or_written(prepare, tmp_path, monkeypatch):
     """Sandboxed Bash always uses /tmp/claude-<uid>, which every session shares and can write."""
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))  # it may be /tmp itself
