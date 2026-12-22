@@ -27,6 +27,7 @@ MAX_MEMORY_BYTES = 2 * 1024**3
 class Document:
     text: str
     sheets: list[list[list]] | None = None  # the rows of each sheet of a workbook
+    sheet_names: list[str] | None = None
     complete: bool = True  # False: a page has no text, so it may be a scan
 
 
@@ -46,8 +47,9 @@ def read(path: Path, timeout_s: float) -> Document | None:
     if suffix == ".pdf":
         pages = json.loads(done.stdout)
         return Document("\n".join(pages), complete=all(page.strip() for page in pages))
-    sheets = json.loads(done.stdout)
-    return Document("\n".join(sheet_line(row) for sheet in sheets for row in sheet), sheets)
+    names, sheets = json.loads(done.stdout)
+    text = "\n".join(sheet_line(row) for sheet in sheets for row in sheet)
+    return Document(text, sheets, sheet_names=names)
 
 
 def sheet_line(row: list) -> str:
@@ -95,8 +97,8 @@ def read_pdf(path: Path) -> list[str]:
     return [page.extract_text() for page in pypdf.PdfReader(path).pages]
 
 
-def read_workbook(path: Path) -> list[list[list]]:
-    """Cell values by sheet. A formula reads as the value saved with it, or else as the formula."""
+def read_workbook(path: Path) -> tuple[list[str], list[list[list]]]:
+    """The sheets' names, and their cell values. A formula reads as the value saved with it, or else as the formula."""
     import openpyxl
 
     if sum(part.file_size for part in zipfile.ZipFile(path).infolist()) > MAX_UNPACKED_BYTES:
@@ -105,10 +107,11 @@ def read_workbook(path: Path) -> list[list[list]]:
     if sum(sheet.max_row * sheet.max_column for sheet in formulas.worksheets) > MAX_CELLS:
         sys.exit("too many cells")
     saved = openpyxl.load_workbook(path, data_only=True)
-    return [
+    sheets = [
         [[cell_value(cell, saved[sheet.title]) for cell in row] for row in sheet.iter_rows()]
         for sheet in formulas.worksheets
     ]
+    return [sheet.title for sheet in formulas.worksheets], sheets
 
 
 def cell_value(cell, saved_sheet):

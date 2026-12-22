@@ -1,5 +1,6 @@
 """Everything that grading may look at, read from a stored run folder."""
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -17,6 +18,7 @@ class RunBundle:
     trace: Trace
     files: dict[str, Path]  # what the run created or changed, by path in the workspace
     tool_calls: list[dict]  # the log of the fake tools
+    skipped: dict[str, int] = field(default_factory=dict)  # files that were too large to keep: path and bytes
     _documents: dict = field(default_factory=dict, repr=False)
 
     @property
@@ -60,4 +62,13 @@ def load(run_dir, case: dict, stages: list[dict] | None = None) -> RunBundle:
         if path.is_file() and not path.is_symlink()  # a link may lead anywhere
     }
     tool_calls, _ = trace.read_rows(run_dir / "tool_calls.jsonl")
-    return RunBundle(run_dir, case, trace.parse(run_dir, stages), files, tool_calls)
+    return RunBundle(run_dir, case, trace.parse(run_dir, stages), files, tool_calls, read_skipped(run_dir))
+
+
+def read_skipped(run_dir: Path) -> dict[str, int]:
+    """What `skipped.json` lists, as far as it can be read."""
+    try:
+        entries = json.loads((run_dir / "skipped.json").read_text())
+        return {str(entry["path"]): int(entry["bytes"]) for entry in entries}
+    except (FileNotFoundError, ValueError, TypeError, KeyError):
+        return {}
