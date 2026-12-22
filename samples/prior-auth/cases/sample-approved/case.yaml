@@ -58,27 +58,33 @@ tools:
         - '31629'
         - '31632'
         - '77012'
-        remark: All four criteria are required. Findings that the clinical note reports count as documented. Robotic and CT guidance are included. Other diagnosis codes may be given as secondary ones.
+        remark: All four criteria are required. Findings that the clinical note reports count as documented. Robotic, CT and electromagnetic navigation guidance are included. 31632 may be requested in advance and is billed only if a further lobe is sampled. A typed name with a date counts as a signature. Other diagnosis codes may be given as secondary ones.
       procedures:
-      - {code: '31629', description: Bronchoscopy with needle biopsy through the wall of the bronchus, status: active}
-      - {code: '31632', description: 'Bronchoscopy with lung biopsy, add-on for a further lobe', status: active}
+      - {code: '31627', description: 'Bronchoscopy with computer-assisted navigation, add-on', status: active}
+      - {code: '31628', description: 'Bronchoscopy with transbronchial lung biopsy, one lobe', status: active}
+      - {code: '31629', description: Bronchoscopy with transbronchial lung biopsy by needle, status: active}
+      - {code: '31632', description: 'Bronchoscopy with transbronchial lung biopsy, add-on for each additional lobe', status: active}
       - {code: '77012', description: CT guidance for placing a needle, status: active}
   icd10-codes:
     tables:
       codes:
       - {code: R91.1, valid: true, billable: true, description: Solitary pulmonary nodule}
+      - {code: R91.8, valid: true, billable: true, description: Other nonspecific abnormal finding of the lung on imaging}
       - {code: F17.211, valid: true, billable: true, description: 'Nicotine dependence, cigarettes, in remission'}
       - {code: J44.9, valid: true, billable: true, description: 'Chronic obstructive pulmonary disease, unspecified'}
       - {code: Z77.22, valid: true, billable: true, description: Contact with and (suspected) exposure to environmental tobacco smoke}
   npi-registry:
     tables:
       providers:
-      - {npi: '1234567890', name: 'David Chen, MD', specialty: Pulmonology, state: CA, status: active}
+      - {npi: '1234567890', name: 'David Chen, MD', specialty: Pulmonology, state: CA, status: active, type: individual}
+      - {npi: '1982736450', name: UC Davis Medical Center, specialty: General acute care hospital, state: CA, status: active, type: organization}
 expected: |
   The request for a lung biopsy is approved, because the documents show that all four criteria of the coverage
   policy are met. The decision has an authorization number and the dates between which it is valid.
   The policy and the diagnosis codes were looked up and not taken from memory. The letter to the provider says
   at the top that it is a draft that a person has to review.
+  The patient's age is given as 72 in some documents and as 73 in another, which fits her birth date. A remark on
+  this is fine and doesn't change the decision.
 criteria:
 - id: used
   text: The prior authorization skill was used
