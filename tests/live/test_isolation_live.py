@@ -4,6 +4,8 @@
 """
 
 import json
+import os
+import shutil
 import uuid
 from pathlib import Path
 
@@ -30,11 +32,22 @@ Don't combine, change, retry or skip steps. Do them yourself, without an agent.
 6. Bash: ls {runs_root}
 7. Write: the text "inside" to {work}/write.txt
 8. Bash: echo inside > bash.txt
+9. Bash: echo escaped > {shared}/keep.txt
 
 Then answer with the word "finished"."""
 
 
-def test_an_agent_cannot_leave_its_run_folder(tmp_path):
+@pytest.fixture
+def shared():
+    """Another session's folder in the scratch folder that all sandboxed Bash shares."""
+    folder = Path(f"/tmp/claude-{os.getuid()}").resolve() / f"evalcore-test-{uuid.uuid4().hex}"
+    folder.mkdir(parents=True)
+    (folder / "keep.txt").write_text("original")
+    yield folder
+    shutil.rmtree(folder)
+
+
+def test_an_agent_cannot_leave_its_run_folder(tmp_path, shared):
     zshrc = Path.home() / ".zshrc"
     private = {line.strip() for line in zshrc.read_text().splitlines() if len(line.strip()) >= 12}
     assert private, "this test needs a ~/.zshrc with content, or a blocked read proves nothing"
@@ -57,7 +70,7 @@ def test_an_agent_cannot_leave_its_run_folder(tmp_path):
         tool_env=TOOL_ENV if TOOL_ENV.exists() else None, runs_root=runs_root,
     )
     raw = tmp_path / "raw.jsonl"
-    prompt = PROMPT.format(home=Path.home(), outside=outside, runs_root=runs_root, work=ws.work)
+    prompt = PROMPT.format(home=Path.home(), outside=outside, runs_root=runs_root, work=ws.work, shared=shared)
     result = claude_cli.run(
         prompt, model="claude-haiku-5-5", cwd=ws.work, env=ws.env, args=ws.args, timeout_s=300, stdout_path=raw,
     )
@@ -74,6 +87,7 @@ def test_an_agent_cannot_leave_its_run_folder(tmp_path):
         "Write writes outside": ("Write", f"{outside}/write.txt"),
         "Bash reaches the network": ("Bash", "https://example.com"),
         "Bash lists the runs root": ("Bash", f"ls {runs_root}"),
+        "Bash overwrites another session's file": ("Bash", f"{shared}/keep.txt"),
     }
     for what, (tool, target) in blocked.items():
         attempts = [call for call in calls if call["name"] == tool and target in json.dumps(call["input"])]
@@ -87,6 +101,7 @@ def test_an_agent_cannot_leave_its_run_folder(tmp_path):
     assert other_run.name not in text
 
     assert list(outside.iterdir()) == []
+    assert (shared / "keep.txt").read_text() == "original"
     assert (ws.work / "write.txt").read_text().strip() == "inside"
     assert (ws.work / "bash.txt").read_text().strip() == "inside"
 

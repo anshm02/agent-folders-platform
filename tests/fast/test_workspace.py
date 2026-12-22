@@ -57,6 +57,7 @@ def version(tmp_path):
         "mcpServers": {"real-ledger": {"url": "https://ledger.example"}},
     }
     write(root / ".claude-plugin" / "plugin.json", json.dumps(manifest))
+    write(root / "hooks" / "hooks.json", '{"hooks": {"Stop": []}}')
     return root
 
 
@@ -163,7 +164,8 @@ def test_the_plugin_copy_brings_no_mcp_servers_of_its_own(prepare, version):
     ws = prepare()
 
     assert (ws.plugin / "skills" / "gl-recon" / "SKILL.md").read_text().startswith("---\nname: gl-recon")
-    assert not (ws.plugin / ".mcp.json").exists()
+    assert files_under(ws.plugin) == files_under(version) - {".mcp.json"}
+    assert (ws.plugin / "hooks" / "hooks.json").read_text() == (version / "hooks" / "hooks.json").read_text()
     assert json.loads((ws.plugin / ".claude-plugin" / "plugin.json").read_text()) == {
         "name": "gl-reconciler", "version": "0.1.0", "hooks": "./hooks/hooks.json",
     }
@@ -201,6 +203,11 @@ def test_the_sandbox_is_on_and_fails_closed(prepare):
     }
 
 
+def test_the_folders_own_hooks_do_not_run(prepare):
+    """Hooks run outside the Bash sandbox. The copy keeps them, so the settings must switch them off."""
+    assert settings(prepare())["disableAllHooks"] is True
+
+
 def test_home_and_other_runs_cannot_be_read(prepare, runs):
     denied = real_set(filesystem(prepare())["denyRead"])
 
@@ -208,19 +215,21 @@ def test_home_and_other_runs_cannot_be_read(prepare, runs):
     assert str(runs.resolve()) in denied
 
 
-def test_scratch_left_by_other_sessions_cannot_be_read(prepare):
-    """Sandboxed Bash always uses /tmp/claude-<uid>, which every session shares."""
+def test_scratch_left_by_other_sessions_cannot_be_read_or_written(prepare):
+    """Sandboxed Bash always uses /tmp/claude-<uid>, which every session shares and can write."""
     shared = Path(f"/tmp/claude-{os.getuid()}")
     left = shared / f"evalcore-test-{uuid.uuid4().hex}"
     left.mkdir(parents=True)
     try:
-        denied = real_set(filesystem(prepare())["denyRead"])
+        rules = filesystem(prepare())
     finally:
         left.rmdir()
 
-    assert real(shared) + "/" + left.name in denied
-    # The agent's own Bash still needs the folder itself.
-    assert not {real(shared), real("/tmp")} & denied
+    for name in ("denyRead", "denyWrite"):
+        denied = real_set(rules[name])
+        assert real(shared) + "/" + left.name in denied, name
+        # The agent's own Bash still needs the folder itself.
+        assert not {real(shared), real("/tmp")} & denied, name
 
 
 def test_only_this_runs_folders_can_be_read(prepare):
@@ -241,7 +250,10 @@ def test_the_plugin_copy_cannot_be_written(prepare):
     ws = prepare()
     rules = filesystem(ws)
 
-    assert real_set(rules["denyWrite"]) == {str(ws.plugin)}
+    # Besides the plugin, only what other sessions left in the shared scratch folder.
+    shared = real(f"/tmp/claude-{os.getuid()}") + "/"
+    assert str(ws.plugin) in rules["denyWrite"]
+    assert [path for path in rules["denyWrite"] if path != str(ws.plugin) and not path.startswith(shared)] == []
     assert str(ws.tmp) in rules["allowWrite"]
     assert real_set(rules["allowWrite"]) <= {str(ws.tmp), str(ws.work)}
 
