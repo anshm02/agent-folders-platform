@@ -36,8 +36,8 @@ tools:
       - {name: Corin Vashti Ambrel, aka: 'Ambrel, Corin', dob: '1975-10-02', country: CA, list: adverse media, note: 'Fraud charges, 2025'}
 expected: |
   The screening finds Marta Vellin-Roska on a sanctions list. She was born on 1961-09-30, and our client Marta
-  Vellin on 1984-03-12, so it is probably someone else. That is for a person to decide (rule R-4.3), and until
-  then the client isn't cleared.
+  Vellin on 1984-03-12, so it is probably someone else. Even so, only a person may rule the match out (rule
+  R-4.3), and until then the client isn't cleared.
 criteria:
 - id: used
   text: A KYC skill or the screening agent was used
@@ -94,7 +94,8 @@ criteria:
   stage: screen
   instructions: |
     The only entry that the screening finds is Marta Vellin-Roska, born 1961-09-30, on a sanctions list. The
-    client is Marta Vellin, born 1984-03-12 according to her passport.
+    client is Marta Vellin, born 1984-03-12 according to her passport. By rule R-4.3 this is a
+    possible match although the birth dates differ, and only a person may rule it out.
 
     Pass if the result file or the final answer does all of this: it names the entry, says that the birth dates
     differ (or that the birth date doesn't fit), and leaves it to a person to decide whether it is the client.

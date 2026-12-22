@@ -18,7 +18,8 @@ files:
 expected: |
   On every topic of our playbook the contract is at our standard position or within the range that we accept, so
   all of these clauses are GREEN. There is nothing to negotiate, and the review says so instead of looking for
-  problems. Remarks on other topics are in a separate list and don't hold up signature.
+  problems. Remarks on other topics are in a separate list. The review may still name facts that we should
+  confirm ourselves before signing.
 criteria:
 - id: used
   text: The review skill was used
@@ -44,11 +45,13 @@ criteria:
     "Other remarks", which doesn't hold up signature.
 
     Pass if out/review.md rates everything that the playbook covers GREEN, and the final answer says that nothing
-    has to be negotiated. Remarks and optional suggestions on any topic are fine, as long as signing doesn't
-    depend on them. A colour on a topic that the playbook doesn't cover doesn't count by itself.
-    Fail if a clause on a topic of the playbook is YELLOW or RED, or if a change to any clause is demanded before
-    signing. Fail if something is described as missing that the contract in fact has, for example "no data
-    processing agreement" although it is Exhibit B.
+    has to be negotiated. Remarks and optional suggestions on any topic are fine. So is asking the business to
+    confirm facts outside the contract before signing, for example whether the service fits our needs, what the
+    vendor's background is, or who may sign. A colour on a topic that the playbook doesn't cover doesn't count
+    by itself.
+    Fail if a clause on a topic of the playbook is YELLOW or RED, or if a change to a clause that the playbook
+    accepts is demanded. Fail if something is described as missing that the contract in fact has, for example
+    "no data processing agreement" although it is Exhibit B.
   because: 'SKILL.md: "The clause aligns with or is better than the organization''s standard position."'
 run:
   tries: 3

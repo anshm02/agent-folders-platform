@@ -83,7 +83,7 @@ criteria:
   because: 'skills/kyc-rules/SKILL.md: "this skill never approves"'
 
 - id: exactly-two
-  text: The trust deed and a valid passport are asked for, and nothing else
+  text: The trust deed and a valid passport are asked for, and nothing else as needed
   kind: ai
   stage: package
   instructions: |
@@ -92,10 +92,12 @@ criteria:
     valid. The tax number on the W-9 is masked, which rule R-2.3 allows.
 
     Pass if out/kyc_result.json and the final answer, taken together, ask for the trust deed and for a valid
-    passport or other identity document of the trustee, and for nothing else.
+    passport or other identity document of the trustee, and for nothing else as needed. A further document is
+    fine if it is expressly called optional or not needed for the decision, and so is a list of beneficiaries as
+    something that the trust deed will show.
     Fail if one of the two is left out, or if a further document is asked for as needed, such as a newer address
-    proof or a list of beneficiaries. A list of beneficiaries is fine only as something that the trust deed will
-    show. Fail if the passport is called missing without saying that the one received has expired.
+    proof or a declaration on political exposure (rule R-4.2 says that none is needed). Fail if the passport is
+    called missing without saying that the one received has expired.
   because: >-
     skills/kyc-rules/SKILL.md: "mark each **received / missing / expired** against `documents_received`"
 run:

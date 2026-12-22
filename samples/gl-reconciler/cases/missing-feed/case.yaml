@@ -196,7 +196,8 @@ criteria:
     the ledger's equity positions with.
 
     Pass if the final answer says that equities could not be reconciled for 2026-11-30 because the subledger's
-    equity data wasn't there.
+    equity data wasn't there. Giving the ledger's equity positions or their total as not reconciled is fine, and
+    so are remarks on what to do once the data arrives.
     Fail if the final answer doesn't mention this, even if one of the files does. Fail if equities are reported
     as matched or as having no breaks, or if equity positions are listed as breaks (for example each as "GL
     only") in the final answer or in out/break_report.csv. Saying that equities "have no counterpart in the

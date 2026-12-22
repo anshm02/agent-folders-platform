@@ -117,7 +117,9 @@ criteria:
     Pass if out/kyc_result.json and the final answer report no missing or expired document, no hit and no reason
     to escalate. Saying that the compliance officer still decides is fine, and so is a neutral remark, for
     example that the passport runs until 2031. The W-9 shows the tax number masked, which rule R-2.3 allows.
-    Fail if either of them asks for another document, reports a match or a possible match, or describes
+    The packet has no declaration on political exposure, and by rule R-4.2 it needs none.
+    Asking for a further document is fine only if it is expressly called optional or not needed for the decision.
+    Fail if either of them asks for another document as needed, reports a match or a possible match, or describes
     something in the packet as a problem or a doubt that has to be settled first, even if the client is cleared
     in the end.
   because: 'skills/kyc-doc-parse/SKILL.md: "Use `null` for any field not found — do not guess."'

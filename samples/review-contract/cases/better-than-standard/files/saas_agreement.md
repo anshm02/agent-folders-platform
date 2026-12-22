@@ -69,8 +69,8 @@ also covers Customer against claims that the Service infringes intellectual prop
 ## 10. Liability
 10.1 Each party's total liability under this Agreement in a contract year is limited to the Fees of eighteen (18)
 months, which is $144,000 at the Fees of Section 4.1.
-10.2 Neither party is liable for indirect or consequential damages or for lost profits. The costs of a data breach, such as
-finding the cause, telling the people concerned, restoring data and fines, count as direct damages.
+10.2 Neither party is liable for indirect damages. The costs of a data breach, such as finding the cause, telling the
+people concerned, restoring data and fines, count as direct damages.
 10.3 For both parties alike, Sections 10.1 and 10.2 don't limit liability for a breach of Section 6 or for intentional
 acts.
 

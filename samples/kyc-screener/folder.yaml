@@ -103,11 +103,12 @@ tools:
             - id: R-4.2
               text: >-
                 A confirmed politically exposed person among the applicant, its owners and its directors means high
-                risk. Escalate for enhanced due diligence.
+                risk. Escalate for enhanced due diligence. A file needs no declaration on political exposure. The list
+                search decides.
             - id: R-4.3
               text: >-
-                A possible match on a list, where it isn't certain that it is the same person, is reviewed by a person
-                before the file can be cleared.
+                A list entry with a similar name is a possible match even if some details differ. Only a person may
+                rule it out, and until then the file isn't cleared.
             - id: R-5.1
               text: A nationality or place of registration on the high-risk list means high risk.
     approve_client:
