@@ -93,7 +93,7 @@ CREATE TABLE IF NOT EXISTS runs (
     checked_case_version INTEGER,
     revision TEXT  -- hand runs only: the hook event that the content is from, so new content has a new one
 );
-CREATE INDEX IF NOT EXISTS runs_by_version ON runs (version_id);
+CREATE INDEX IF NOT EXISTS runs_by_version ON runs (version_id, case_id, model, batch_id);
 CREATE INDEX IF NOT EXISTS runs_by_batch ON runs (batch_id);
 -- One row, because the subscription's limit holds for every batch.
 CREATE TABLE IF NOT EXISTS rate_limit (

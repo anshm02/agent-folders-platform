@@ -1,4 +1,7 @@
-"""What came of the runs. Every page and "Failed only" count with the functions in here, so they can't disagree.
+"""What came of the runs. Every page and "Failed only" count with the functions in here.
+
+"Failed only" runs more than the tests that the Tests page calls failed or flaky: also those that passed or have no
+result because some of their tries couldn't be run or graded (`not_counted`).
 
 `_result_of_run` decides about one try, `_result_of_test` about all tries of a test, and `NEWEST_TRIES` says which
 runs count.
@@ -124,11 +127,19 @@ def _shown_run(run: dict, grades: list[dict], summary: dict | None) -> dict:
         "run_id": run["id"],
         "result": result,
         "reason": reason,
+        "pending": _is_pending(run),
         **{key: run[key] for key in ("try_no", "status", "error", "cost_usd", "duration_ms", "final_text")},
         "grades": grades,
         "summary": {part: summary[part] for part in SUMMARY_PARTS} if has_parts else None,
         "summary_error": summary["error"] if summary else None,
     }
+
+
+def _is_pending(run: dict) -> bool:
+    """Its verdict is still to come: it waits, runs, or waits for its grades."""
+    return run["status"] in ("queued", "running") or (
+        run["kind"] == "test" and run["status"] != "infra_error" and run["graded_at"] is None
+    )
 
 
 def _result_of_run(run: dict, grades: list[dict]) -> tuple[str, str | None]:
@@ -141,8 +152,8 @@ def _result_of_run(run: dict, grades: list[dict]) -> tuple[str, str | None]:
         return "not_run", run["error"] or NOT_RUN[run["status"]]
     missing = [grade["text"] for grade in grades if grade["verdict"] is None]
     if missing:
-        waiting = run["kind"] == "test" and run["graded_at"] is None
-        return "not_graded", run["error"] or ("Not graded yet" if waiting else f"No grade for: {'; '.join(missing)}")
+        why = "Not graded yet" if _is_pending(run) else f"No grade for: {'; '.join(missing)}"
+        return "not_graded", run["error"] or why
     return ("failed" if any(grade["verdict"] == "failed" for grade in grades) else "passed"), None
 
 
@@ -194,6 +205,7 @@ def _result_of_test(runs: list[dict], tries: list[dict], current_version: int | 
         "result": result,
         "passed": passed,
         "counted": len(counted),
+        "not_counted": sum(one["result"] in ("not_run", "not_graded") and not one["pending"] for one in tries),
         "reason": reason,
         "batch_id": batch["batch_id"],
         "case_version": batch["case_version"],
@@ -242,7 +254,7 @@ def _summary(tests: list[tuple[dict, dict]]) -> dict:
     """`total` leaves out the tests without a result: they are not failed ones."""
     tests = sorted(tests, key=lambda test: FAILED_FIRST.index(test[1]["result"]))
     results = [result["result"] for _, result in tests]
-    shown = ("result", "passed", "counted", "reason", "outdated")
+    shown = ("result", "passed", "counted", "not_counted", "reason", "outdated")
     return {
         **{name: results.count(name) for name in FAILED_FIRST},
         "total": len(results) - results.count("not_run"),
@@ -266,7 +278,7 @@ def compare(store: Store, base_version: int, new_version: int, model: str) -> di
         else:
             change = "broke" if before else "still_fails"
         sides = {
-            name: {key: side[key] for key in ("result", "passed", "counted")}
+            name: {key: side[key] for key in ("result", "passed", "counted", "not_counted")}
             for name, side in (("base", base), ("new", new))
         }
         compared[change].append({**_named(case), **sides, "reason": reason})

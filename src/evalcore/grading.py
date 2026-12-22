@@ -2,7 +2,7 @@
 
 import json
 
-from evalcore import bundle, cases, folders, grader, rules
+from evalcore import bundle, cases, folders, grader, rules, trace
 from evalcore.bundle import RunBundle
 from evalcore.reviews import review
 from evalcore.runqueue import valid_text, without_grading_problem
@@ -78,10 +78,19 @@ def _material(store: Store, run: dict, doc: dict) -> RunBundle:
     """What the rules and the AI grader look at. The task of a hand run is what the person asked for."""
     stages = folders.get(store, run["folder_id"])["config"].get("stages")
     material = bundle.load(store.path("runs", run["id"]), doc, stages)
+    if not _has_log(run, material):
+        raise ValueError("The log of this run is missing or damaged, so it can't be graded.")
     if run["kind"] == "hand":
         prompts = (step.text for step in material.trace.steps if step.kind == "prompt")
         material.case = {**doc, "prompt": next(prompts, "Not recorded.")}
     return material
+
+
+def _has_log(run: dict, material: RunBundle) -> bool:
+    """What is missing from a log would look like the agent's failure. Only a run that did not finish may be cut off."""
+    rows, _ = trace.read_rows(material.run_dir / "raw.jsonl")
+    is_whole = material.trace.error is None and not material.trace.skipped_lines
+    return bool(rows) and (is_whole or run["status"] == "error")
 
 
 def _rule_grade(criterion: dict, material: RunBundle) -> dict:
@@ -138,6 +147,8 @@ def _store_grades(store: Store, run: dict, case: dict, grades: list[dict], summa
         stored = store.one("SELECT * FROM runs WHERE id = ?", (run["id"],))
         if any(stored[name] != run[name] for name in SAME_RUN):
             raise ValueError("The run changed while it was being graded, so these grades were dropped. Try again.")
+        if cases.get(store, case["id"]) is None:
+            raise ValueError("The test was deleted during the check, so these grades were dropped.")
         store.execute("UPDATE grades SET is_current = 0 WHERE run_id = ?", (run["id"],))
         for grade in grades:
             _insert(store, "grades", {"run_id": run["id"], **grade, "created_at": now()})

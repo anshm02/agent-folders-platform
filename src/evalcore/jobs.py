@@ -119,7 +119,7 @@ def failed_cases(store: Store, version_id: int, model: str) -> list[int]:
         case["id"]
         for case, result in results.approved_tests(store, version_id, model)
         if any(one["result"] != "passed" for one in result["tries"])
-        and not any(one["status"] in ("queued", "running") for one in result["tries"])
+        and not any(one["pending"] for one in result["tries"])
     ]
 
 
