@@ -77,6 +77,10 @@ inbox/<session_id>/         written by the hook
 inbox_taken/, inbox_damaged/   entries being read in, and ones that can't be read
 registry.json               what the hook looks for: folders, skills, agents, content hashes
 handrun_errors.log          one line per hook failure, without naming the session
+
+For hand runs, `meta.json` also has `progress` (transcript size and time, so an older event never
+replaces a newer one), `version_at_use`, `versions_used`, `dropped_rows` and `left_out` (files over 5 MB,
+over 50 MB in all, links, and files that look like credentials).
 ```
 
 ### Tables

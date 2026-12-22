@@ -7,7 +7,7 @@
 | trace | merged |
 | claude-cli (with workspace) | merged; both live isolation tests pass on 99767c6 |
 | runner-jobs | merged after two review rounds; last five fixes checked by the lead; 1420 tests pass |
-| handrun | review round 1: tests for seven findings committed (72acf1a); fixes being written |
+| handrun | round-1 fixes done (f63ca7f), 1729 tests pass; review round 2 running |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
 | grader | round-1 fixes done (cc15332), 1514 tests pass, 3 of 3 real calls judged correctly; review round 2 running |
