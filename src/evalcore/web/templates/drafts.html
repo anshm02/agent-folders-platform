@@ -1,0 +1,73 @@
+{% extends "folder.html" %}
+{% import "forms.html" as forms %}
+{% set tab = "Tests" %}
+{% block title %}Drafts · {{ folder.name }}{% endblock %}
+{% block page %}
+<h2>Drafts</h2>
+{% if refusal %}<p class="note problem" data-test="problem">{{ refusal }}</p>{% endif %}
+{{ forms.job(job) }}
+{% if not drafts %}
+<p>No drafts are waiting.</p>
+<p><a class="button" href="{{ to.folder(folder.id, 'add-tests') }}">Add tests</a></p>
+{% else %}
+<p>Open a draft to read or change it. It counts once you approve it.</p>
+{% if seen_by_name %}
+<details class="note">
+<summary>Claude saw only the names of {{ count(seen_by_name|length, "hidden file") }}</summary>
+<p>They may hold keys. A draft can't cover what is in them:</p>
+<ul>{% for name in seen_by_name %}<li>{{ name }}</li>{% endfor %}</ul>
+</details>
+{% endif %}
+<ul class="drafts">
+{% for draft in drafts %}
+<li data-test="draft">
+<div>
+<h3>{{ draft.doc.title }}</h3>
+<p class="clamped">{{ draft.doc.expected }}</p>
+<p class="quiet">{{ count(draft.doc.criteria|length, "check") }}{% if draft.source == "drafted" %} · Written by Claude{% elif draft.source == "from_run" %} · Made from a run{% endif %}</p>
+{% if draft.not_ready %}<p class="unsure">Needs work before you can approve it. {{ draft.not_ready }}</p>{% endif %}
+</div>
+<div class="actions">
+<a class="button" href="{{ to.edit_test(folder.id, draft.slug) }}" data-test="edit-test">Open</a>
+{% if not draft.not_ready %}
+<form method="post" action="{{ to.draft(folder.id, draft.slug, 'approve') }}" data-test="approve">
+{{ forms.key() }}
+<input type="hidden" name="seen" value="{{ draft.hash }}">
+<button aria-label="Approve {{ draft.doc.title }}">Approve</button>
+</form>
+{% endif %}
+<form method="post" action="{{ to.draft(folder.id, draft.slug, 'delete') }}" data-test="delete-draft">
+{{ forms.key() }}
+<input type="hidden" name="seen" value="{{ draft.hash }}">
+<button aria-label="Delete {{ draft.doc.title }}">Delete</button>
+</form>
+</div>
+</li>
+{% endfor %}
+</ul>
+{% macro all_seen() %}
+{% for draft in drafts %}
+<input type="hidden" name="draft" value="{{ draft.slug }}:{{ draft.hash }}">
+{% endfor %}
+{% endmacro %}
+<section class="sheet">
+<h2>All at once</h2>
+<p>{% if drafts|rejectattr("not_ready")|list %}This approves every draft above that is ready.{% else %}None of these drafts is ready to be approved yet.{% endif %}</p>
+<form method="post" action="{{ to.folder(folder.id, 'approve-drafts') }}" data-test="approve-all">
+{{ forms.key() }}
+{{ all_seen() }}
+<button>Approve all</button>
+</form>
+<form class="form" method="post" action="{{ to.folder(folder.id, 'approve-and-run-drafts') }}" data-test="approve-and-run">
+{{ forms.key() }}
+<input type="hidden" name="version" value="{{ live.number }}">
+{{ all_seen() }}
+<h3>Approve all and run them on v{{ live.number }}</h3>
+{{ forms.models(model_choices, models, problems, measured) }}
+{{ forms.number("Tries per test", "tries", tries, problems) }}
+<p class="help">Uses your subscription. Grading comes on top. Costs are estimates, at API prices.</p>
+<button class="main">Approve all and run</button>
+</form>
+</section>
+{% endif %}
+{% endblock %}

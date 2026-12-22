@@ -1,7 +1,9 @@
 {% extends "base.html" %}
-{% block title %}Not found{% endblock %}
+{% set heading = "This wasn't done" if was_sent else "This page can't be shown" %}
+{% block title %}{{ heading }}{% endblock %}
 {% block content %}
-<h1>This page can't be shown</h1>
+<h1>{{ heading }}</h1>
 <p>{{ message }}</p>
+{% if was_sent %}<p>Go back to the page that you came from and reload it to see how things are now.</p>{% endif %}
 <p><a href="/">Back to all folders</a></p>
 {% endblock %}

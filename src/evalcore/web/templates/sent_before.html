@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% import "forms.html" as forms %}
+{% block title %}Already sent{% endblock %}
+{% block content %}
+<h1>This was already sent</h1>
+<p>{{ message }}</p>
+<form method="post" action="{{ address }}" data-test="send-again">
+{{ forms.key() }}
+{% for name, value in fields %}
+<input type="hidden" name="{{ name }}" value="{{ value }}">
+{% endfor %}
+<p class="help">If the first time used your subscription, this does too.</p>
+<button>Send it again</button>
+</form>
+<p><a href="/">Back to all folders</a></p>
+{% endblock %}

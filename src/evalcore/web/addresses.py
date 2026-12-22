@@ -32,6 +32,37 @@ def test(
     return _address("folders", folder_id, "tests", slug, model=model, version=version, **{"try": number})
 
 
+def edit_test(folder_id: str, slug: str) -> str:
+    return _address("folders", folder_id, "tests", slug, "edit")
+
+
+def run_tests(folder_id: str, slug: str | None = None) -> str:
+    """`slug` is the test that is chosen already."""
+    return _address("folders", folder_id, "run-tests", test=slug)
+
+
+def cancel(folder_id: str, batch_id: int) -> str:
+    return _address("folders", folder_id, "batches", str(batch_id), "cancel")
+
+
+def drafts(folder_id: str) -> str:
+    return _address("folders", folder_id, "drafts")
+
+
+def draft(folder_id: str, slug: str, action: str) -> str:
+    """To approve or delete it."""
+    return _address("folders", folder_id, "drafts", slug, action)
+
+
+def regrade(folder_id: str, slug: str) -> str:
+    return _address("folders", folder_id, "tests", slug, "regrade")
+
+
+def grade(grade_id: int, action: str) -> str:
+    """To review or check it."""
+    return _address("grades", str(grade_id), action)
+
+
 def runs(folder_id: str, show: str = "all", page: int | None = None) -> str:
     return _address("folders", folder_id, "runs", page=page, show=show)
 
@@ -42,6 +73,10 @@ def compare(folder_id: str, base: int, new: int, model: str | None = None) -> st
 
 def run(run_id: str) -> str:
     return _address("runs", run_id)
+
+
+def run_action(run_id: str, action: str) -> str:
+    return _address("runs", run_id, action)
 
 
 def run_log(run_id: str) -> str:

@@ -170,6 +170,88 @@ def test_it_is_said_how_many_tries_have_no_verdict(lab, results, result_of, trie
     assert sides == {"november": (0, not_counted), "cancelled": (0, 3), "never": (0, 0)}
 
 
+def cancelled(lab, tries, **where):
+    """A batch that a person cancels when this has come of it."""
+    batch = lab.batch(tries, **where)
+    runqueue.cancel(lab.store, batch)
+    return batch
+
+
+@pytest.mark.parametrize(
+    "tries, expected, not_counted",
+    [
+        ([QUEUED, QUEUED, QUEUED], ("passed", 3, 3), 0),
+        ([infra("Cancelled while it was running"), infra("No sandbox"), QUEUED], ("passed", 3, 3), 0),
+        ([failed(), QUEUED, QUEUED], ("failed", 0, 1), 2),
+        ([infra(), passed(), QUEUED], ("passed", 1, 1), 2),
+        ([RUNNING, QUEUED, QUEUED], ("not_run", 0, 0), 2),  # it may still end with a result
+    ],
+    ids=["before anything ran", "nothing had a result", "one failed", "one passed", "one still runs"],
+)
+def test_a_cancelled_batch_counts_only_where_a_try_got_a_result(lab, result_of, tries, expected, not_counted):
+    """Decision 68. Tries of two batches are never mixed."""
+    case = lab.case("november")
+    old = lab.batch({case: [passed()] * 3})
+    new = cancelled(lab, {case: tries})
+
+    found = result_of(case)
+
+    assert (counts(found), found["not_counted"]) == (expected, not_counted)
+    assert found["batch_id"] == (old if expected == ("passed", 3, 3) else new)
+
+
+def test_what_a_cancelled_batch_replaces_goes_by_test_and_model(lab, result_of):
+    fees, freight = lab.case("fees"), lab.case("freight")
+    for model in (MODEL, OPUS):
+        lab.batch({fees: [passed()], freight: [passed()]}, model=model)
+    batch = jobs.start_batch(lab.store, "gl-reconciler", lab.version, [fees, freight], [MODEL, OPUS], 1, "all")
+    [done] = [run for run in lab.runs(batch) if (run["case_id"], run["model"]) == (fees, MODEL)]
+    lab.finish(done, failed())
+    runqueue.cancel(lab.store, batch)
+
+    found = {
+        (case, model): result_of(case, model=model)["result"] for case in (fees, freight) for model in (MODEL, OPUS)
+    }
+
+    assert found == {
+        (fees, MODEL): "failed",
+        (fees, OPUS): "passed",
+        (freight, MODEL): "passed",
+        (freight, OPUS): "passed",
+    }
+
+
+def test_after_cancelling_twice_the_last_results_still_count(lab, results, result_of):
+    """Wherever the counting tries are asked for."""
+    case = lab.case("november")
+    old, new = lab.new_version()
+    lab.batch({case: [passed()] * 2}, version=old)
+    counting = lab.batch({case: [passed()] * 2}, version=new)
+    for _ in range(2):
+        cancelled(lab, {case: [QUEUED] * 2}, version=new)
+
+    assert result_of(case)["batch_id"] == counting
+    [summary] = results.batch_summary(lab.store, new)
+    assert (summary["passed"], summary["not_run"], summary["total"]) == (1, 0, 1)
+    [[test]] = [tests for tests in results.compare(lab.store, old, new, MODEL).values() if tests]
+    assert (test["base"]["result"], test["new"]["result"]) == ("passed", "passed")
+    assert sorted(results.gradable_runs(lab.store, new)) == sorted(run["id"] for run in lab.runs(counting))
+    assert not jobs.failed_cases(lab.store, new, MODEL)
+
+
+def test_a_batch_that_a_login_error_has_stopped_still_counts(lab, result_of):
+    """Nobody cancelled it, and the person has to see what is wrong."""
+    case = lab.case("november")
+    lab.batch({case: [passed()] * 2})
+    batch = lab.batch({case: [infra("Not logged in")] * 2})
+    lab.store.execute("UPDATE batches SET status = 'done', error = 'Not logged in' WHERE id = ?", (batch,))
+
+    found = result_of(case)
+
+    assert (counts(found), found["batch_id"]) == (("not_run", 0, 0), batch)
+    assert "Not logged in" in found["reason"]
+
+
 def test_a_test_that_was_never_started_has_not_run(lab, result_of):
     found = result_of(lab.case("november"))
 

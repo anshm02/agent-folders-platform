@@ -1,8 +1,13 @@
 {% extends "folder.html" %}
 {% set tab = "Tests" %}
+{% import "forms.html" as forms %}
 {% block page %}
+<div class="actions">
+{% if approved %}<a class="button main" href="{{ to.run_tests(folder.id) }}" data-test="run-tests">Run tests</a>{% endif %}
+<a class="button" href="{{ to.folder(folder.id, 'add-tests') }}" data-test="add-tests">Add tests</a>
+</div>
 {% for batch in batches %}
-<section class="progress" data-test="progress" id="batch-{{ loop.index }}" aria-live="polite">
+<section class="progress" data-test="progress" data-live id="batch-{{ batch.id }}" aria-live="polite">
 <h2>{{ {"queued": "Waiting to start", "waiting": "Waiting for a usage limit", "cancelled": "Being cancelled"}[batch.status]|default("Tests are running") }}</h2>
 <p>{{ batch.done }} of {{ batch.total }} tries done · {{ batch.running }} running · {{ batch.queued }} to go
 {% if batch.waiting_until %} · goes on at {{ batch.waiting_until|clock }}{% endif %}</p>
@@ -13,6 +18,11 @@
 <summary>{{ count(batch.errors|length, "problem") }}</summary>
 <ul>{% for error in batch.errors %}<li>{{ error }}</li>{% endfor %}</ul>
 </details>
+{% endif %}
+{% if batch.status != "cancelled" %}
+<form method="post" action="{{ to.cancel(folder.id, batch.id) }}" data-test="cancel">
+<button>Cancel these runs</button>
+</form>
 {% endif %}
 </section>
 {% endfor %}
@@ -25,7 +35,7 @@
 <p class="quiet">Last run {{ last_run_at|when }} · Cost is an estimate, at API prices</p>
 {% endif %}
 {% if drafts %}
-<p>{{ count(drafts, "draft") }} waiting for approval</p>
+<p><a href="{{ to.drafts(folder.id) }}">{{ count(drafts, "draft") }}</a> waiting for approval</p>
 {% endif %}
 {% if checked.checked %}
 <p>People checked {{ count(checked.checked, "AI grade") }} and agreed with {{ checked.agreed }}, in all folders together. <a href="/grader">How the AI grader is doing</a></p>

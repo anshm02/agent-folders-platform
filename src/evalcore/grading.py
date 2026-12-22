@@ -1,14 +1,15 @@
 """Grades finished runs: rules in code, the rest by the AI grader. Nothing in here starts an agent."""
 
 import json
+from collections import Counter
 
-from evalcore import bundle, cases, folders, grader, rules, trace
+from evalcore import bundle, cases, claude_cli, drafting, folders, grader, rules, trace
 from evalcore.bundle import RunBundle
 from evalcore.reviews import review
 from evalcore.runqueue import valid_text, without_grading_problem
 from evalcore.store import Store, now
 
-__all__ = ["check_run", "grade_run", "regrade", "review"]
+__all__ = ["check_by_itself", "check_run", "grade_run", "regrade", "regrade_or_fail", "review"]
 
 # If one of these changed while the grader was at work, its grades are about something else.
 SAME_RUN = ("status", "revision", "checked_case_id", "checked_case_version")
@@ -38,8 +39,13 @@ def check_run(store: Store, run_id: str, case_id: int, grader_version: str | Non
     _grade(store, run, case, grader_version)
 
 
+def check_by_itself(store: Store, run_id: str) -> None:
+    """Grade a hand run with checks that are drafted for it. Raises what `check_run` and `checks_for_run` raise."""
+    check_run(store, run_id, drafting.checks_for_run(store, run_id)["id"])
+
+
 def regrade(store: Store, run_ids: list[str], version: str | None) -> dict:
-    """Grade runs again. Raises nothing: {graded: [run id], problems: [{run_id, reason}]}."""
+    """Grade runs again. Raises only Stopped: {graded: [run id], problems: [{run_id, reason}]}."""
     graded, problems = [], []
     for place, run_id in enumerate(run_ids):
         try:
@@ -47,11 +53,25 @@ def regrade(store: Store, run_ids: list[str], version: str | None) -> dict:
         except grader.RateLimited as limit:
             problems += [{"run_id": left, "reason": str(limit)} for left in run_ids[place:]]
             break
+        except claude_cli.Stopped:
+            raise
         except Exception as error:
             problems.append({"run_id": run_id, "reason": str(error) or type(error).__name__})
         else:
             graded.append(run_id)
     return {"graded": graded, "problems": problems}
+
+
+def regrade_or_fail(store: Store, run_ids: list[str], version: str) -> dict:
+    """`regrade` in short: {graded: how many, problems: [{reason, tries: how many}]}. Raises if none was graded."""
+    found = regrade(store, run_ids, version)
+    reasons = Counter(problem["reason"] for problem in found["problems"])
+    if not found["graded"]:
+        raise ValueError(" ".join(reasons) or "There is nothing to grade.")
+    return {
+        "graded": len(found["graded"]),
+        "problems": [{"reason": reason, "tries": tries} for reason, tries in reasons.items()],
+    }
 
 
 def _finished_run(store: Store, run_id: str) -> dict:

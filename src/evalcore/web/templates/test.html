@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "parts.html" as parts %}
+{% import "forms.html" as forms %}
 {% block title %}{{ doc.title }} · {{ folder.name }}{% endblock %}
 {% block content %}
 <p class="way"><a href="/">Folders</a> / <a href="{{ to.folder(folder.id) }}">{{ folder.name }}</a> / <a href="{{ to.tests(folder.id, version.number) }}">Tests</a></p>
@@ -7,7 +8,13 @@
 <h1>{{ doc.title }}</h1>
 {% if result %}{{ parts.result(result.shown_as) }}{% endif %}
 </div>
-{% if case.status == "draft" %}<p class="note">This is a draft. It waits for approval and can't run before that.</p>{% endif %}
+{% if case.status != "retired" %}
+<div class="actions">
+{% if case.status == "approved" %}<a class="button" href="{{ to.run_tests(folder.id, case.slug) }}" data-test="run-tests">Run this test</a>{% endif %}
+<a class="button" href="{{ to.edit_test(folder.id, case.slug) }}" data-test="edit-test">Edit</a>
+</div>
+{% endif %}
+{% if case.status == "draft" %}<p class="note">This is a draft. It waits for approval and can't run before that. <a href="{{ to.drafts(folder.id) }}">All drafts</a></p>{% endif %}
 {% if case.status == "retired" %}<p class="note">This test was deleted. Its results are kept.</p>{% endif %}
 {% if result %}
 <p><strong>{{ result|tries }}</strong> on {{ model|model }} · v{{ version.number }}</p>
@@ -19,6 +26,7 @@
 <p class="quiet"><a href="{{ to.test(folder.id, case.slug, other, version.number) }}">{{ its|tries }} on {{ other|model }}</a></p>
 {% endfor %}
 
+{{ forms.job(job) }}
 {% if view %}
 {% if result.tries|length > 1 %}
 <nav class="tabs" aria-label="Tries">
@@ -30,5 +38,21 @@
 {{ parts.measured(view.run) }}
 {% if view.result.reason %}<p class="note">{{ view.short(view.result.reason) }}</p>{% endif %}
 {% endif %}
+{% set is_run_page = false %}
 {% include "try.html" %}
+{% if regrading and not (job and job.state == "working") %}
+<section>
+<h2>Grade again</h2>
+<p>With another version of the grader, or after it was changed. {% if regrading.tries == 1 %}The try on this page gets{% else %}The {{ regrading.tries }} tries on this page get{% endif %} new grades.</p>
+<form class="form" method="post" action="{{ to.regrade(folder.id, case.slug) }}" data-test="regrade-form">
+{{ forms.key() }}
+<input type="hidden" name="model" value="{{ model }}">
+<input type="hidden" name="version" value="{{ version.number }}">
+<input type="hidden" name="try" value="{{ view.run.try_no }}">
+{{ forms.regrade_fields(regrading) }}
+{{ forms.regrade_costs(regrading) }}
+<button>Grade again</button>
+</form>
+</section>
+{% endif %}
 {% endblock %}
