@@ -546,14 +546,14 @@ def test_a_second_review_replaces_the_first(grading, lab, ai, only_try, monkeypa
     run = graded_run(grading, lab, ai, "passed")
     grade = lab.grade_id(run)
     grading.review(lab.store, grade, right=False, why="Too quick.")
-    assert human_labels(lab, monkeypatch) == {(run, "cause"): "failed"}
+    assert human_labels(lab, monkeypatch) == {(run, "cause", CAUSE["text"]): "failed"}
 
     grading.review(lab.store, grade, right=True, why="I looked again.")
 
     assert only_try(run)["result"] == "passed"
     [review] = lab.store.all("SELECT * FROM reviews")
     assert (review["human_verdict"], review["why"]) == ("passed", "I looked again.")
-    assert human_labels(lab, monkeypatch) == {(run, "cause"): "passed"}
+    assert human_labels(lab, monkeypatch) == {(run, "cause", CAUSE["text"]): "passed"}
 
 
 def test_the_last_of_two_contradicting_reviews_counts(grading, lab, ai, only_try, results, monkeypatch):
@@ -566,13 +566,13 @@ def test_the_last_of_two_contradicting_reviews_counts(grading, lab, ai, only_try
 
     grading.review(lab.store, second, right=True, why="It does, in the last line.")
     assert only_try(run)["result"] == "passed"
-    assert human_labels(lab, monkeypatch) == {(run, "cause"): "passed"}
+    assert human_labels(lab, monkeypatch) == {(run, "cause", CAUSE["text"]): "passed"}
     stats = results.grader_stats(lab.store)
     assert (stats["checked"], stats["agreed"]) == (2, 2), "the first grade turned out to be right as well"
 
     grading.review(lab.store, first, right=False, why="No, that is another fee.")
     assert only_try(run)["result"] == "failed"
-    assert human_labels(lab, monkeypatch) == {(run, "cause"): "failed"}
+    assert human_labels(lab, monkeypatch) == {(run, "cause", CAUSE["text"]): "failed"}
     stats = results.grader_stats(lab.store)
     assert (stats["checked"], stats["agreed"]) == (2, 0)
 
