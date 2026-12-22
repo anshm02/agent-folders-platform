@@ -60,3 +60,4 @@
 | 56 | A run whose log is lost or damaged can't be graded; it keeps the result it had | Grading an empty log would show a failed test that never happened. |
 | 57 | Checks drafted from a hand run don't show the run's own answer as the expected result | The grader reads the expected result. A run compared with its own answer would always agree with itself. |
 | 58 | Real answers of your connectors are never copied into a test drafted from a hand run; a note names the tool | Test data must be made up, and real records don't belong in a test. |
+| 59 | The samples' placeholder values were corrected in the data (314433e) three minutes before the test commit that asks for it (74e3b9d) | The one place where the order test, then code was broken. The history stays as it is. |

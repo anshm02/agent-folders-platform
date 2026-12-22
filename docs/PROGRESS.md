@@ -8,7 +8,7 @@
 | claude-cli (with workspace) | merged; both live isolation tests pass on 99767c6 |
 | runner-jobs | merged after two review rounds; last five fixes checked by the lead; 1420 tests pass |
 | handrun | merged after two review rounds; last fixes checked by the lead, with a real simulated hand run |
-| samples | corrected after the trials (558c2f6), 2408 tests pass; first review running |
+| samples | review round 1: four serious and twelve smaller points, all accepted; tests being written |
 | grading-results | merged, approved in the second review |
 | drafting | failing tests committed (a2ff11c); code being written |
 | cases | merged |
@@ -40,3 +40,5 @@ To resume: read `DESIGN.md`, `PLAN.md`, `SAMPLES.md`, this file and `git log --a
 **Trial of kyc-screener (one try each):** Haiku 1 of 6, Sonnet 4 of 6. Real findings: Sonnet cleared a near match with a sanctions entry by itself; Haiku did the work without using any skill in 4 of 6 tests. Our own mistake: placeholder values (postcode 00000, tax number 000-41-…) made agents doubt a "clean" packet; replaced.
 
 **Trial of review-contract (stopped early):** both models found all five planted deviations. Our own mistake: the contract had other real weaknesses, which they flagged with good reason. Contract and playbook are being corrected.
+
+**Trial of dbt-model (one try each, 524 s with grading):** 5 of 6 on both models. Real findings: Haiku did one task without the skill; Sonnet queried the database with Python although the folder says "you must use `dbt show`".
