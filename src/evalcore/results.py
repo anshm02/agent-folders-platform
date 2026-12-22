@@ -10,7 +10,7 @@ runs count.
 import json
 from collections import defaultdict
 
-from evalcore import cases, folders, reviews
+from evalcore import cases, folders, measures, reviews, trace
 from evalcore.reviews import corrections, grader_stats, to_check
 from evalcore.store import Store
 
@@ -19,12 +19,26 @@ __all__ = [
     "batch_summary",
     "compare",
     "corrections",
+    "drafts_waiting",
+    "grader_scores",
     "grader_stats",
+    "hand_runs",
+    "is_outdated",
+    "last_run_at",
+    "last_test_at",
+    "latest_results",
+    "latest_version_of_test",
+    "list_runs",
+    "models_used",
+    "open_batches",
+    "results_by_model",
     "run_result",
     "test_result",
     "to_check",
+    "ungraded_criteria",
 ]
 
+SHOWN_OF_TEST = ("result", "passed", "counted", "not_counted", "total", "pending", "outdated")
 FAILED_FIRST = ["failed", "flaky", "passed", "not_run"]
 NOT_RUN = {
     "queued": "Waiting to run",
@@ -32,6 +46,14 @@ NOT_RUN = {
     "infra_error": "It could not be run",
 }
 SUMMARY_PARTS = ("context", "task", "action", "result")
+RUNS_PER_PAGE = 200
+SCORES = ("agreement", "false_pass_rate", "consistency", "quotes_verified")
+SHOWN_RUNS = {
+    "all": "TRUE",
+    "hand": "r.kind = 'hand'",
+    "tests": "r.kind = 'test'",
+    "errors": "r.status IN ('error', 'infra_error')",
+}
 NOTED_BY_GRADER = ("grader_version", "fingerprint", "grader_model", "findings", "cost_usd", "duration_ms")
 # For each test and model: the latest batch that held the test, and in it the newest attempt of every try.
 NEWEST_TRIES = """
@@ -56,6 +78,18 @@ def run_result(store: Store, run_id: str) -> dict:
     if run is None:
         raise ValueError(f"No run with the id {run_id!r}")
     return _with_results(store, [run])[0]
+
+
+def is_outdated(store: Store, run: dict) -> bool:
+    """The test was changed after this run, or after the check of a hand run."""
+    case = cases.get(store, run["case_id"] or run["checked_case_id"] or 0)
+    return case is not None and case["version"] != (run["case_version"] or run["checked_case_version"])
+
+
+def ungraded_criteria(store: Store, folder_id: str, doc: dict) -> list[dict]:
+    """What a test asks for, in the form that a run's grades have, for a test without a run."""
+    stages = folders.get(store, folder_id)["config"].get("stages") or []
+    return _by_stage([_shown_grade(criterion, None, None) for criterion in doc["criteria"]], stages)
 
 
 def _with_results(store: Store, runs: list[dict]) -> list[dict]:
@@ -117,6 +151,7 @@ def _by_stage(grades: list[dict], stages: list[dict]) -> list[dict]:
 
 
 def _shown_run(run: dict, grades: list[dict], summary: dict | None) -> dict:
+    run = measures.usable(run)
     result, reason = _result_of_run(run, grades)
     # After a review, the summary may explain only what the person took back.
     explained = run["status"] == "error" or any(grade["verdict"] == grade["graded_as"] == "failed" for grade in grades)
@@ -171,6 +206,29 @@ def test_result(store: Store, version_id: int, case_id: int, model: str) -> dict
 test_result.__test__ = False  # pytest would take it for a test
 
 
+def results_by_model(store: Store, version_id: int, case_id: int) -> dict[str, dict]:
+    """What `test_result` gives, for each model that the test was started with."""
+    found = _results(store, version_id, case_id=case_id)
+    return {model: found[case_id, model] for _, model in sorted(found)}
+
+
+def latest_version_of_test(store: Store, folder_id: str, case_id: int) -> dict:
+    """The newest version in which this test passed or failed, or the live one."""
+    for version in _tried_versions(store, folder_id, case_id):
+        if any(result["counted"] for result in results_by_model(store, version["id"], case_id).values()):
+            return version
+    return folders.current_version(store, folder_id)
+
+
+def _tried_versions(store: Store, folder_id: str, case_id: int | None = None) -> list[dict]:
+    """The folder's own versions in which a test ran to its end, the newest first."""
+    return store.all(
+        "SELECT * FROM folder_versions WHERE folder_id = ? AND NOT from_copy AND id IN (SELECT version_id FROM runs "
+        "WHERE kind = 'test' AND status IN ('done', 'error') AND case_id = coalesce(?, case_id)) ORDER BY number DESC",
+        (folder_id, case_id),
+    )
+
+
 def _results(store: Store, version_id: int, model: str | None = None, case_id: int | None = None) -> dict:
     """{(case id, model): result} for every test that was started with this version."""
     runs = store.all(NEWEST_TRIES, {"version": version_id, "model": model, "case": case_id})
@@ -203,8 +261,11 @@ def _result_of_test(runs: list[dict], tries: list[dict], current_version: int | 
     batch = runs[0] if runs else dict.fromkeys(("batch_id", "case_version", "template_hash"))
     return {
         "result": result,
+        "shown_as": _shown_as(result, tries),
         "passed": passed,
         "counted": len(counted),
+        "total": len(tries),
+        "pending": sum(one["pending"] for one in tries),
         "not_counted": sum(one["result"] in ("not_run", "not_graded") and not one["pending"] for one in tries),
         "reason": reason,
         "batch_id": batch["batch_id"],
@@ -214,6 +275,14 @@ def _result_of_test(runs: list[dict], tries: list[dict], current_version: int | 
         **_averages(tries),
         "tries": tries,
     }
+
+
+def _shown_as(result: str, tries: list[dict]) -> str:
+    """`not_run` covers three things that people want to tell apart."""
+    if result != "not_run" or all(one["result"] == "not_run" for one in tries):
+        return result
+    is_ungraded = any(one["result"] == "not_graded" and not one["pending"] for one in tries)
+    return "not_graded" if is_ungraded else "unfinished"
 
 
 def _averages(tries: list[dict]) -> dict:
@@ -250,17 +319,36 @@ def batch_summary(store: Store, version_id: int) -> list[dict]:
     ]
 
 
+def latest_results(store: Store, folder_id: str) -> dict:
+    """{version, models}: the results of the live version or, if it has none, of the newest version with results."""
+    for version in _tried_versions(store, folder_id):
+        models = batch_summary(store, version["id"])
+        if any(model["total"] for model in models):
+            return {"version": version, "models": models}
+    live = folders.current_version(store, folder_id)
+    return {"version": live, "models": batch_summary(store, live["id"])}
+
+
 def _summary(tests: list[tuple[dict, dict]]) -> dict:
     """`total` leaves out the tests without a result: they are not failed ones."""
     tests = sorted(tests, key=lambda test: FAILED_FIRST.index(test[1]["result"]))
     results = [result["result"] for _, result in tests]
-    shown = ("result", "passed", "counted", "not_counted", "reason", "outdated")
+    shown = (*SHOWN_OF_TEST, "shown_as", "reason")
     return {
         **{name: results.count(name) for name in FAILED_FIRST},
         "total": len(results) - results.count("not_run"),
         **_averages([one for _, result in tests for one in result["tries"]]),
-        "tests": [{**_named(case), **{key: result[key] for key in shown}} for case, result in tests],
+        "tests": [
+            {**_named(case), **{key: result[key] for key in shown}, "failed_on": _failed_on(result["tries"])}
+            for case, result in tests
+        ],
     }
+
+
+def _failed_on(tries: list[dict]) -> list[str]:
+    """The criteria that some try failed."""
+    texts = [grade["text"] for one in tries for grade in one["grades"] if grade["verdict"] == "failed"]
+    return list(dict.fromkeys(texts))
 
 
 def compare(store: Store, base_version: int, new_version: int, model: str) -> dict[str, list[dict]]:
@@ -277,10 +365,7 @@ def compare(store: Store, base_version: int, new_version: int, model: str) -> di
             change = "still_passes" if before else "fixed"
         else:
             change = "broke" if before else "still_fails"
-        sides = {
-            name: {key: side[key] for key in ("result", "passed", "counted", "not_counted")}
-            for name, side in (("base", base), ("new", new))
-        }
+        sides = {name: {key: side[key] for key in SHOWN_OF_TEST} for name, side in (("base", base), ("new", new))}
         compared[change].append({**_named(case), **sides, "reason": reason})
     return compared
 
@@ -298,3 +383,98 @@ def _why_not_comparable(base: dict, new: dict) -> str | None:
 
 def _named(case: dict) -> dict:
     return {"case_id": case["id"], "slug": case["slug"], "title": case["doc"]["title"]}
+
+
+# --- what goes on in a folder
+
+
+def models_used(store: Store, folder_id: str) -> list[str]:
+    """In tests of any version."""
+    query = "SELECT DISTINCT model FROM runs WHERE folder_id = ? AND kind = 'test' ORDER BY model"
+    rows = store.all(query, (folder_id,))
+    return [row["model"] for row in rows]
+
+
+def last_run_at(store: Store, folder_id: str) -> str | None:
+    return _newest(store.all("SELECT DISTINCT started_at FROM runs WHERE folder_id = ?", (folder_id,)))
+
+
+def last_test_at(store: Store, version_id: int) -> str | None:
+    query = "SELECT DISTINCT started_at FROM runs WHERE version_id = ? AND kind = 'test'"
+    return _newest(store.all(query, (version_id,)))
+
+
+def _newest(rows: list[dict]) -> str | None:
+    times = [row["started_at"] for row in rows if measures.time(row["started_at"])]
+    return max(times, key=measures.moment, default=None)
+
+
+def hand_runs(store: Store, folder_id: str) -> dict:
+    """`new` are those that nobody has checked yet."""
+    return store.one(
+        "SELECT count(*) AS total, count(*) - count(checked_case_id) AS new FROM runs "
+        "WHERE folder_id = ? AND kind = 'hand'",
+        (folder_id,),
+    )
+
+
+def list_runs(store: Store, folder_id: str, show: str = "all", page: int = 1) -> dict:
+    """{runs, more}: one page of the runs that have started, the newest first. `show` is a key of SHOWN_RUNS."""
+    rows = store.all(
+        "SELECT r.*, v.number AS version_number, coalesce(r.started_at, b.created_at) AS at FROM runs r "
+        "LEFT JOIN batches b ON b.id = r.batch_id LEFT JOIN folder_versions v ON v.id = r.version_id "
+        f"WHERE r.folder_id = ? AND r.status != 'queued' AND {SHOWN_RUNS[show]} "
+        "ORDER BY at DESC, r.rowid DESC LIMIT ? OFFSET ?",
+        (folder_id, RUNS_PER_PAGE + 1, RUNS_PER_PAGE * (page - 1)),
+    )
+    runs = rows[:RUNS_PER_PAGE]
+    docs = cases.docs_of_runs(store, [run["id"] for run in runs])
+    kept = ("kind", "model", "version_number")
+    return {
+        "runs": [
+            {
+                **found,
+                **{key: run[key] for key in kept},
+                "at": measures.time(run["at"]),
+                "title": run["title"] or (docs[run["id"]] or {}).get("title"),
+            }
+            for run, found in zip(runs, _with_results(store, runs), strict=True)
+        ],
+        "more": len(rows) > RUNS_PER_PAGE,
+    }
+
+
+def open_batches(store: Store, folder_id: str) -> list[dict]:
+    """The batches that still have something to run or to grade. `jobs.progress` says how far each is."""
+    rows = store.all(
+        "SELECT b.id, b.models_json, v.number AS version_number FROM batches b "
+        "JOIN folder_versions v ON v.id = b.version_id WHERE b.folder_id = ? AND b.finished_at IS NULL ORDER BY b.id",
+        (folder_id,),
+    )
+    return [{**row, "models": json.loads(row.pop("models_json"))} for row in rows]
+
+
+def drafts_waiting(store: Store, folder_id: str) -> int:
+    """Drafted tests that nobody has approved. Checks for one session never become a test."""
+    return store.one(
+        "SELECT count(*) AS n FROM cases WHERE folder_id = ? AND status = 'draft' AND coalesce(source, '') != ?",
+        (folder_id, cases.RUN_CHECKS),
+    )["n"]
+
+
+# --- the grader on the answer key
+
+
+def grader_scores(store: Store) -> dict[str, dict[str, dict]]:
+    """{grader version: {set of the answer key: its last score}}, as scripts/score_grader.py noted them. Damaged lines
+    are skipped."""
+    rows, _ = trace.read_rows(store.path("grader_scores", "history.jsonl"))
+    scores = defaultdict(dict)
+    for row in filter(_is_score, rows):
+        scores[row["version"]][row["set"]] = row
+    return dict(scores)
+
+
+def _is_score(row: dict) -> bool:
+    is_named = all(isinstance(row.get(name), str) for name in ("version", "set"))
+    return is_named and all(row.get(name) is None or measures.amount(row[name]) is not None for name in SCORES)

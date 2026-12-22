@@ -1,0 +1,35 @@
+{% extends "folder.html" %}
+{% set tab = "Runs" %}
+{% block page %}
+<nav class="filters" aria-label="Which runs">
+{% for name, label in [("all", "All"), ("hand", "Your own"), ("tests", "Tests"), ("errors", "Errors")] %}
+<a href="{{ to.runs(folder.id, name) }}"{% if name == show %} aria-current="page"{% endif %}>{{ label }}</a>
+{% endfor %}
+</nav>
+{% if runs %}
+<p class="quiet">Cost is an estimate, at API prices.</p>
+<table class="stacked">
+<thead><tr><th scope="col">Run</th><th scope="col">Started by</th><th scope="col">When</th><th scope="col">Time</th><th scope="col">Cost</th><th scope="col">Result</th></tr></thead>
+<tbody>
+{% for run in runs %}
+<tr data-test="run">
+<td><a href="{{ to.run(run.run_id) }}">{{ run.title or "Untitled" }}</a>
+<span class="quiet">{{ run.model|model }}{% if run.version_number %} · v{{ run.version_number }}{% endif %}{% if run.try_no %} · try {{ run.try_no }}{% endif %}</span></td>
+<td data-label="Started by">{{ "You" if run.kind == "hand" else "A test" }}</td>
+<td data-label="When">{{ run.at|when }}</td>
+<td data-label="Time">{{ run.duration_ms|duration }}</td>
+<td data-label="Cost">{{ run.cost_usd|cost }}</td>
+<td data-label="Result">{{ parts.result(run|result_of) }}
+{% if run.error or (run.reason and run.result not in ["not_checked", "failed"]) %}<span class="quiet">{{ run.error or run.reason }}</span>{% endif %}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% else %}
+<p>There are no runs here{% if page > 1 or show != "all" %} of this kind{% else %} yet{% endif %}.</p>
+{% endif %}
+<p>
+{% if page > 1 %}<a href="{{ to.runs(folder.id, show, page - 1) }}">Newer runs</a>{% endif %}
+{% if more %}<a href="{{ to.runs(folder.id, show, page + 1) }}">Older runs</a>{% endif %}
+</p>
+{% endblock %}

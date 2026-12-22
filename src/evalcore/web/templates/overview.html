@@ -1,0 +1,105 @@
+{% extends "folder.html" %}
+{% set tab = "Overview" %}
+{% block page %}
+<dl class="summary">
+<div>
+<dt>Live version</dt>
+<dd><strong>v{{ folder.live.number }}</strong><br><span class="quiet">{{ folder.live.created_at|when }}</span></dd>
+</div>
+<div>
+<dt>Tests</dt>
+<dd>
+{% if folder.latest.models|selectattr("total")|list %}
+{{ parts.models(folder.latest.models, folder.id, folder.latest.version.number) }}
+{% if folder.latest.version.id != folder.live.id %}
+<span class="quiet">These results are of v{{ folder.latest.version.number }}.</span>
+{% endif %}
+{% else %}
+Not tested yet
+{% endif %}
+</dd>
+</div>
+<div>
+<dt>Real use</dt>
+<dd>
+{% if folder.hand_runs.total %}
+<a href="{{ to.runs(folder.id, 'hand') }}">{{ count(folder.hand_runs.total, "session") }} of your own</a>
+{% if folder.hand_runs.new %}<br><span class="quiet">{{ folder.hand_runs.new }} not checked yet</span>{% endif %}
+{% else %}
+None of your own sessions has used it yet
+{% endif %}
+</dd>
+</div>
+<div>
+<dt>Source</dt>
+<dd>
+{% if source.Repo is defined %}
+{% if source.Repo.startswith("https://") %}
+<a href="{{ source.Repo }}" rel="noopener noreferrer">{{ source.Repo.removeprefix("https://") }}</a>
+{% else %}
+{{ source.Repo }}
+{% endif %}
+{% if source.Path is defined %}<br><span class="quiet">{{ source.Path }}</span>{% endif %}
+{% else %}
+Not recorded
+{% endif %}
+<br><span class="quiet">License: {{ source.License|default("unknown") }}</span>
+</dd>
+</div>
+</dl>
+
+{% for title, entries in [("Skills", about.skills), ("Agents", about.agents)] if entries %}
+<section>
+<h2>{{ title }}</h2>
+<dl class="listed">
+{% for entry in entries %}
+<div>
+<dt><a href="{{ to.file(folder.id, entry.path) }}">{{ entry.name }}</a></dt>
+<dd>{{ entry.description or "No description" }}</dd>
+</div>
+{% endfor %}
+</dl>
+</section>
+{% endfor %}
+
+{% if tools %}
+<section>
+<h2>Fake tools</h2>
+<p>In a test, these stand in for the real systems. They answer from the test's own data, and nothing real is changed.</p>
+{% for server, catalogue in tools.items() %}
+<h3>{{ server }}</h3>
+<dl class="listed">
+{% for name, tool in catalogue.items() %}
+<div>
+<dt>{{ name }}</dt>
+<dd>{{ tool.get('description', 'No description') }}{% if tool.get('writes') %} <span class="quiet">Only noted down, never carried out.</span>{% endif %}</dd>
+</div>
+{% endfor %}
+</dl>
+{% endfor %}
+</section>
+{% endif %}
+
+{% if left_out %}
+<section>
+<h2>Left out of test runs</h2>
+<p>Test runs go without this folder's {{ left_out|listed }}, because they start programs outside the sandbox that keeps
+a test away from your computer and your accounts.</p>
+</section>
+{% endif %}
+
+<section>
+<h2>Recent changes</h2>
+<ul class="rows">
+{% for version in versions %}
+<li>
+<strong>v{{ version.number }}</strong>
+<span class="grow">{{ version.note or ("First version" if version.number == 1 else "No description") }}</span>
+<span class="quiet">{{ version.created_at|when }}</span>
+</li>
+{% endfor %}
+</ul>
+<p><a href="{{ to.folder(folder.id, 'history') }}">All versions</a></p>
+<p class="quiet">On this computer: {{ folder.path }}</p>
+</section>
+{% endblock %}

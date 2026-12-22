@@ -453,8 +453,8 @@ def changed_since(changes, moment):
     """
     try:
         moment = datetime.fromisoformat(moment.replace("Z", "+00:00")).timestamp()  # Python 3.9 doesn't know the Z
-    except ValueError:
-        return True  # no time is recorded
+    except (AttributeError, OverflowError, ValueError):
+        return True  # no time is recorded, or none that can be
     return any(changed > moment and junk <= moment for changed, junk in changes)
 
 

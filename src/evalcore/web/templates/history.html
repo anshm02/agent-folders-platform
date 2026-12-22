@@ -1,0 +1,31 @@
+{% extends "folder.html" %}
+{% set tab = "History" %}
+{% block page %}
+<ul class="cards">
+{% for version in versions %}
+<li data-test="version">
+<div>
+<h2>v{{ version.number }} <span class="note-of">{{ version.note or ("First version" if version.number == 1 else "No description") }}</span>
+{% if version.id == live.id %}<span class="tag">Live</span>{% endif %}
+{% if version.from_copy %}<span class="tag">Installed copy that a session used</span>{% endif %}</h2>
+<p class="quiet">{{ version.created_at|when }}</p>
+{% if version.files %}
+<details{% if version.files|length <= 5 %} open{% endif %}>
+<summary>{{ count(version.files|length, "file") }} changed</summary>
+<ul>{% for name in version.files %}<li>{{ name }}</li>{% endfor %}</ul>
+</details>
+{% endif %}
+</div>
+<div>
+{% if version.models|selectattr("total")|list %}
+{{ parts.models(version.models, folder.id, version.number) }}
+{% else %}
+<p class="quiet">Not tested</p>
+{% endif %}
+<p><a href="{{ to.files(folder.id, version.number) }}">Files</a>
+{% if version.before %} · <a href="{{ to.compare(folder.id, version.before.number, version.number) }}">Compare with v{{ version.before.number }}</a>{% endif %}</p>
+</div>
+</li>
+{% endfor %}
+</ul>
+{% endblock %}

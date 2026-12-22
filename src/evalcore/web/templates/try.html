@@ -1,0 +1,215 @@
+{# One run in detail. Needs `view`, `criteria`, `doc` and `setup`; a test that never ran has no `view`. #}
+{% import "parts.html" as parts %}
+{% macro as_is(text) %}{{ text }}{% endmacro %}
+{% set short = view.short if view else as_is %}
+
+{% if view and (view.result.summary or view.result.summary_error) %}
+<section class="why" data-test="why-failed">
+<h2>Why it failed</h2>
+{% if view.result.summary %}
+<dl>
+{% for part in ["context", "task", "action", "result"] %}
+<div><dt>{{ part|title }}</dt><dd>{{ short(view.result.summary[part]) or "Unknown" }}</dd></div>
+{% endfor %}
+</dl>
+{% else %}
+<p>There is no explanation: {{ view.result.summary_error }}</p>
+{% endif %}
+</section>
+{% endif %}
+
+<div class="columns">
+{% if doc %}
+<section>
+<h2>Expected</h2>
+<div class="written sheet" data-test="expected">{{ doc.expected|default("Nothing was written down.", true)|as_markdown }}</div>
+</section>
+{% endif %}
+{% if view and view.has_ended %}
+<section>
+<h2>Got</h2>
+<div class="written sheet" data-test="got">{% if view.run.final_text %}{{ view.answer }}{% else %}<p>There was no final answer.</p>{% endif %}</div>
+</section>
+{% endif %}
+</div>
+
+{% if view and (view.files or view.not_kept) %}
+<section>
+<h2>Files it made</h2>
+{% for file in view.files %}
+<details class="box">
+<summary>{{ file.name }}</summary>
+{{ parts.file(file) }}
+<p><a href="{{ to.run_file(view.run.id, file.name) }}" download>Save this file</a></p>
+</details>
+{% endfor %}
+{% if view.other_files %}
+<details class="box">
+<summary>{{ count(view.other_files|length, "more file") }}</summary>
+<p>The page only shows the first {{ view.files|length }}. You can save the others:</p>
+<ul>
+{% for name in view.other_files %}<li><a href="{{ to.run_file(view.run.id, name) }}" download>{{ name }}</a></li>
+{% endfor %}
+</ul>
+</details>
+{% endif %}
+{% if view.not_kept %}
+<div {% if not view.left_out %}data-test="left-out"{% endif %}>
+<p>Not kept:</p>
+<ul>
+{% for name, reason in view.not_kept %}<li>{{ name }} <span class="quiet">{{ reason }}</span></li>{% endfor %}
+</ul>
+</div>
+{% endif %}
+</section>
+{% endif %}
+
+{% if criteria %}
+<section>
+<h2>Acceptance criteria</h2>
+{% set missing = "not_graded_yet" if view and view.result.pending else "not_graded" %}
+{% for title, grades in criteria|by_stage %}
+{% if title or not loop.first %}<h3>{{ title or "In general" }}</h3>{% endif %}
+{% for grade in grades %}
+<article class="criterion" data-test="criterion">
+<header>
+<h4>{{ grade.text }}</h4>
+<span class="result {{ grade.verdict or missing }}" data-test="verdict">{{ RESULTS[grade.verdict or missing] }}</span>
+</header>
+<p class="quiet">Graded by {% if grade.kind == "ai" %}the AI grader{% if grade.grader_version %} {{ grade.grader_version }}{% endif %}{% else %}a rule{% endif %}</p>
+{% if grade.reason %}<p>{{ short(grade.reason)|tool_names }}</p>{% endif %}
+{% if grade.review %}
+<p class="note">A person graded this as {{ RESULTS[grade.review.human_verdict]|lower }}, and that counts.
+{% if grade.graded_as != grade.review.human_verdict %}The grade before was {{ RESULTS[grade.graded_as]|lower }}.{% endif %}
+{% if grade.review.why %}Why: {{ grade.review.why }}{% endif %}</p>
+{% endif %}
+{% if grade.evidence %}
+{% set unproven = grade.evidence|rejectattr("verified", "undefined")|rejectattr("verified")|list %}
+<details{% if grade.kind == "ai" and (grade.verdict == "failed" or unproven) %} open{% endif %}>
+<summary>Evidence</summary>
+{{ parts.quotes(grade.evidence, short) }}
+</details>
+{% endif %}
+{% if grade.left_out %}
+<details>
+<summary>What the grader didn't see</summary>
+<ul>{% for one in grade.left_out %}<li>{{ one }}</li>{% endfor %}</ul>
+</details>
+{% endif %}
+</article>
+{% endfor %}
+{% endfor %}
+</section>
+{% endif %}
+
+{% if view and view.has_ended %}
+<section class="happened">
+<h2>What happened</h2>
+{% if not view.steps %}
+<p>There is no log of this run that can be read, so its steps can't be shown.</p>
+{% endif %}
+{% for title, steps in view.stretches %}
+<section data-test="stage">
+{% if title %}<h3>{{ title }}</h3>{% endif %}
+<ol class="steps">
+{% for step in steps %}
+<li data-test="step" id="step-{{ step.number }}">
+<details>
+<summary>
+<span class="number">{{ step.number or "" }}</span>
+<span class="grow">{{ step.what }}
+{% if step.about %} <span class="quiet">{{ step.about }}</span>{% endif %}
+{% if step.who %} <span class="tag">Subagent {{ step.who }}</span>{% endif %}
+{% if step.is_fake %} <span class="tag">Fake tool</span>{% endif %}
+{% if step.trouble %} <span class="problem">{{ step.trouble }}</span>{% endif %}
+</span>
+</summary>
+{% for part in step.parts %}
+<h4>{{ part.label }}</h4>
+<pre>{{ "\n" }}{{ part.text }}</pre>
+{% if part.is_cut %}<p class="note">This is only the beginning. The full log has the rest.</p>{% endif %}
+{% endfor %}
+</details>
+</li>
+{% endfor %}
+</ol>
+</section>
+{% endfor %}
+{% if view.lost_lines %}
+<p class="note">{{ count(view.lost_lines, "line") }} of the log couldn't be read.</p>
+{% endif %}
+</section>
+{% endif %}
+
+{% if view and view.left_out %}
+<p class="note" data-test="left-out">This run went without the folder's {{ view.left_out|listed }}, because they start programs outside the sandbox.</p>
+{% endif %}
+
+{% if setup %}
+<section>
+<h2>Test setup</h2>
+<details class="box" data-test="test-setup">
+<summary>What the agent was given and how it is graded</summary>
+<h3>Request</h3>
+<pre>{{ "\n" }}{{ doc.prompt }}</pre>
+{% if setup.named_skill %}
+<p>It starts by naming the skill {{ setup.named_skill }}.</p>
+{% endif %}
+{% if setup.files %}
+<h3>Files</h3>
+{% for file in setup.files %}
+<details class="box"><summary>{{ file.name }}</summary>{{ parts.file(file) }}</details>
+{% endfor %}
+{% endif %}
+{% if doc.workspace is defined and doc.workspace %}
+<p>It works in a copy of the workspace {{ doc.workspace }}.</p>
+{% endif %}
+{% if setup.tables or setup.answers %}
+<h3>Data of the fake tools</h3>
+{% for table in setup.tables %}
+<details class="box">
+<summary>{{ table.server }}: {{ table.name }} <span class="quiet">{{ count(table.total, "row") }}</span></summary>
+<div class="wide"><table>
+<thead><tr>{% for column in table.columns %}<th scope="col">{{ column }}</th>{% endfor %}</tr></thead>
+<tbody>
+{% for row in table.rows %}<tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>
+{% endfor %}
+</tbody>
+</table></div>
+{% if table.total > table.rows|length %}<p class="note">Only the first {{ table.rows|length }} are shown.</p>{% endif %}
+</details>
+{% endfor %}
+{% for server, tool, answer in setup.answers %}
+<h4>{{ server }}: {{ tool }} always answers</h4>
+<pre>{{ "\n" }}{{ answer }}</pre>
+{% endfor %}
+{% endif %}
+<h3>How each criterion is graded</h3>
+<dl class="listed">
+{% for criterion in doc.criteria %}
+<div>
+<dt>{{ criterion.text }}</dt>
+<dd>
+{% if criterion.kind == "ai" %}
+<p>Instructions for the AI grader: {{ criterion.instructions }}</p>
+{% else %}
+<p>Settings of the rule:</p>
+<pre>{{ "\n" }}{{ criterion.rule|as_yaml }}</pre>
+{% endif %}
+</dd>
+</div>
+{% endfor %}
+</dl>
+<h3>Settings</h3>
+<p>The agent has {{ setup.timeout_ms|duration }} to finish.</p>
+</details>
+</section>
+{% endif %}
+
+{% if view and view.has_log %}
+<section>
+<h2>Full log</h2>
+<p data-test="full-log"><a href="{{ to.run_log(view.run.id) }}">Everything that was recorded</a>
+<span class="quiet">{{ count(view.steps|length, "step") }} · {% if view.run.tokens_in is none %}tokens unknown{% else %}{{ count(view.run.tokens_in + (view.run.tokens_out or 0), "token") }}{% endif %} · for technical readers</span></p>
+</section>
+{% endif %}

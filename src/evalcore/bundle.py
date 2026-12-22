@@ -55,14 +55,19 @@ class CannotCheck(Exception):
 
 def load(run_dir, case: dict, stages: list[dict] | None = None) -> RunBundle:
     run_dir = Path(run_dir)
+    tool_calls, _ = trace.read_rows(run_dir / "tool_calls.jsonl")
+    steps = trace.parse(run_dir, stages)
+    return RunBundle(run_dir, case, steps, output_files(run_dir), tool_calls, read_skipped(run_dir))
+
+
+def output_files(run_dir: Path) -> dict[str, Path]:
+    """What the run created or changed, by path in the workspace."""
     after = run_dir / "after"
-    files = {
+    return {
         path.relative_to(after).as_posix(): path
         for path in sorted(after.rglob("*"))
         if path.is_file() and not path.is_symlink()  # a link may lead anywhere
     }
-    tool_calls, _ = trace.read_rows(run_dir / "tool_calls.jsonl")
-    return RunBundle(run_dir, case, trace.parse(run_dir, stages), files, tool_calls, read_skipped(run_dir))
 
 
 def read_skipped(run_dir: Path) -> dict[str, int]:

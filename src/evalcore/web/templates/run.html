@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% import "parts.html" as parts %}
+{% set run = view.run %}
+{% set title = run.title or (doc.title if doc else "Run") %}
+{% block title %}{{ title }} · {{ folder.name }}{% endblock %}
+{% block content %}
+<p class="way"><a href="/">Folders</a> / <a href="{{ to.folder(folder.id) }}">{{ folder.name }}</a> / <a href="{{ to.runs(folder.id) }}">Runs</a></p>
+<div class="headline">
+<h1>{{ title }}</h1>
+{{ parts.result(view.result|result_of) }}
+</div>
+<p>
+{% if view.is_hand_run %}Your own session{% else %}Try {{ run.try_no }} of a test{% endif %}
+ on {{ run.model|model }} · {% if view.version %}v{{ view.version.number }}{% else %}folder version unknown{% endif %}
+</p>
+{{ parts.measured(run) }}
+{% if case and view.is_hand_run %}
+<p>Checked with {% if case.source == "run_checks" %}checks made for this session{% else %}the test <a href="{{ to.test(folder.id, case.slug) }}">{{ doc.title if doc else case.doc.title }}</a>{% endif %}</p>
+{% elif case %}
+<p><a href="{{ to.test(folder.id, case.slug, run.model, view.version.number) }}">All tries of this test</a></p>
+{% endif %}
+{% if view.is_outdated %}<p class="note">The test changed since this ran. This page shows it as it was then.</p>{% endif %}
+{% if view.is_hand_run and run.error %}<p class="note">{{ view.short(run.error) }}</p>
+{% elif view.result.reason and view.result.result != "not_checked" %}<p class="note">{{ view.short(view.result.reason) }}</p>{% endif %}
+{% include "try.html" %}
+{% endblock %}

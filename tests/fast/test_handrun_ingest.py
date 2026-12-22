@@ -971,3 +971,47 @@ def test_an_entry_that_is_still_being_written_is_left_alone(hand, ingest):
 
 def test_without_an_inbox_there_is_nothing_to_do(hand, ingest):
     assert ingest() == {"runs": [], "problems": []}
+
+
+# --- values that make no sense ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("started_at", ["garbage", "2026-13-45T10:00:00Z", "0001-01-01T00:00:00Z", 5, ["2026"], ""])
+def test_an_unusable_start_is_stored_as_unknown(hand, ingest, started_at):
+    entry = hand.fire(hand.used().say("Done.").cost(0.25))
+    meta = json.loads((entry / "meta.json").read_text())
+    (entry / "meta.json").write_text(json.dumps({**meta, "started_at": started_at}))
+
+    assert ingest()["problems"] == []
+
+    [run] = runs(hand)
+    assert (run["started_at"], run["cost_usd"], run["duration_ms"]) == (None, 0.25, 9000)
+
+
+@pytest.mark.parametrize(
+    "value", ["lots", -5, float("nan"), float("inf"), [5], 10**400], ids=lambda value: str(value)[:9]
+)
+@pytest.mark.parametrize("field, column", [("totalCostUSD", "cost_usd"), ("totalDuration", "duration_ms")])
+def test_an_unusable_cost_or_duration_is_stored_as_unknown(hand, ingest, field, column, value):
+    session = hand.used().say("Done.").cost(0.25)
+    session.rows[-1][field] = value
+    hand.fire(session)
+
+    assert ingest()["problems"] == []
+
+    [run] = runs(hand)
+    assert run[column] is None
+    assert run["started_at"] and {run["cost_usd"], run["duration_ms"]} - {None} <= {0.25, 9000}
+
+
+def test_a_session_whose_first_row_has_no_real_time_is_kept(hand, ingest):
+    """The way an unusable start gets into the inbox."""
+    session = hand.used().say("Done.")
+    session.rows[0]["timestamp"] = "garbage"
+    hand.fire(session)
+
+    assert ingest()["problems"] == []
+
+    [run] = runs(hand)
+    assert run["final_text"] == "Done."
+    assert run["started_at"] != "garbage"

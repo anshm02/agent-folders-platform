@@ -29,6 +29,11 @@ CLAIMABLE = f"owner IS NULL AND (status = 'queued' OR ({TO_GRADE}))"
 _working: set[str] = set()  # the owner ids of the workers whose loop is running in this process
 
 
+def waiting(store: Store) -> int:
+    """How many tries a worker would take on now, to run or to grade them."""
+    return store.one(f"SELECT count(*) AS n FROM runs WHERE {CLAIMABLE}")["n"]
+
+
 def cancel(store: Store, batch_id: int) -> None:
     """Close the queued runs. Workers stop the running ones when they see the status."""
     with store.transaction():
@@ -159,6 +164,10 @@ class Queue:
                 "UPDATE runs SET graded_at = ?, owner = NULL, error = ? WHERE id = ?", (now(), error, run["id"])
             )
             _finish_batch(self._store, run["batch_id"])
+
+    def grading_stopped(self, run: dict) -> None:
+        """This worker is ending. The next one grades the run."""
+        self._store.execute("UPDATE runs SET owner = NULL WHERE id = ?", (run["id"],))
 
     def grading_limited(self, run: dict, resets_at: float | None) -> None:
         """Only the grading is done again, not the run."""

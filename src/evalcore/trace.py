@@ -9,9 +9,10 @@ parent call, build the steps per parent, then put each subagent's steps right af
 import json
 import re
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
+
+from evalcore import measures
 
 MAIN = "main"
 LOST_CALL = "unknown"  # the name of a call whose own line is missing from the log
@@ -119,7 +120,7 @@ def parse_stream(run_dir, rows, skipped, stages):
         final_text=final_text,
         model=init.get("model") or first_model(rows),
         cli_version=init.get("claude_code_version"),
-        cost_usd=last.get("total_cost_usd"),  # cumulative
+        cost_usd=measures.amount(last.get("total_cost_usd")),  # cumulative
         tokens_in=tokens_in,
         tokens_out=tokens_out,
         duration_ms=sum(r.get("duration_ms") or 0 for r in results) if results else None,
@@ -492,5 +493,5 @@ def first_model(rows):
 
 
 def elapsed_ms(rows):
-    times = [datetime.fromisoformat(r["timestamp"]) for r in rows if r.get("timestamp")]
+    times = [at for at in (measures.moment(r.get("timestamp")) for r in rows) if at]
     return round((max(times) - min(times)).total_seconds() * 1000) if times else None

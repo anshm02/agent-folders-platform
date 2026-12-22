@@ -1,0 +1,56 @@
+{% extends "folder.html" %}
+{% set tab = "Compare" %}
+{% block page %}
+<h2>From v{{ before.number }} to v{{ after.number }}</h2>
+<form method="get" action="{{ to.folder(folder.id, 'compare') }}" class="choose">
+{{ parts.choice("From", "base", before.number, version_choices) }}
+{{ parts.choice("To", "new", after.number, version_choices) }}
+{% if model_choices %}{{ parts.choice("Model", "model", model, model_choices) }}{% endif %}
+<button>Compare</button>
+</form>
+
+{% if tests %}
+<section>
+<h2>Tests on {{ model|model }}</h2>
+<p class="score">{{ tests|compared }}</p>
+{% for name, label in [("broke", "Broke"), ("fixed", "Fixed"), ("still_fails", "Still fail"), ("still_passes", "Still pass"), ("not_comparable", "Can't be compared")] if tests[name] %}
+<section data-test="{{ name|replace('_', '-') }}">
+<h3>{{ label }} <span class="quiet">{{ tests[name]|length }}</span></h3>
+<ul class="rows">
+{% for test in tests[name] %}
+<li data-test="test">
+<div class="grow">{{ test.title }}{% if test.reason %}<p class="quiet">{{ test.reason }}</p>{% endif %}
+{% for version, side in [(before, test.base), (after, test.new)] if side.outdated %}
+<p class="problem">The test changed since it ran with v{{ version.number }}</p>
+{% endfor %}
+</div>
+<span class="sides">
+<a href="{{ to.test(folder.id, test.slug, model, before.number) }}">v{{ before.number }}: {{ test.base|tries }}</a>
+<a href="{{ to.test(folder.id, test.slug, model, after.number) }}">v{{ after.number }}: {{ test.new|tries }}</a>
+</span>
+</li>
+{% endfor %}
+</ul>
+</section>
+{% endfor %}
+</section>
+{% else %}
+<p>No test of this folder has run yet, so there are no results to compare.</p>
+{% endif %}
+
+<section>
+<h2>Files</h2>
+{% if not files %}<p>No file differs between the two.</p>{% endif %}
+{% for file in files %}
+<details class="box" data-test="diff"{% if files|length <= 5 %} open{% endif %}>
+<summary>{{ file.name }} <span class="tag">{{ {"added": "New", "removed": "Removed", "changed": "Changed"}[file.change] }}</span>
+{% if file.lines %}<span class="quiet">+{{ file.count("added") }} −{{ file.count("removed") }}</span>{% endif %}</summary>
+{% if file.note %}
+<p class="note">{{ file.note }}</p>
+{% else %}
+<pre class="diff">{{ "\n" }}{% for kind, text in file.lines %}<span class="{{ kind }}">{{ {"added": "+ ", "removed": "- "}[kind]|default("  ") }}{{ text }}{{ "\n" }}</span>{% endfor %}</pre>
+{% endif %}
+</details>
+{% endfor %}
+</section>
+{% endblock %}

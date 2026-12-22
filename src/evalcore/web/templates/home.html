@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% import "parts.html" as parts %}
+{% block title %}Folders{% endblock %}
+{% block content %}
+<h1>Folders</h1>
+{% if not folders %}
+<p>There is no folder here yet.</p>
+{% endif %}
+<ul class="cards">
+{% for folder in folders %}
+<li data-test="folder">
+<div>
+<h2><a href="{{ to.folder(folder.id) }}">{{ folder.name }}</a></h2>
+{% if folder.description %}<p class="clamped">{{ folder.description }}</p>{% endif %}
+<p class="quiet">Live version v{{ folder.live.number }}
+ · {% if folder.last_run_at %}Last run {{ folder.last_run_at|when }}{% else %}Never run{% endif %}
+{% if folder.hand_runs.new %}
+ · <a href="{{ to.runs(folder.id, 'hand') }}">{{ count(folder.hand_runs.new, "new run") }} of your own</a>
+{% endif %}
+</p>
+</div>
+<div>
+{% if folder.latest.models|selectattr("total")|list %}
+{{ parts.models(folder.latest.models) }}
+{% if folder.latest.version.id != folder.live.id %}
+<p class="quiet">These results are of v{{ folder.latest.version.number }}.</p>
+{% endif %}
+{% else %}
+<p class="quiet">Not tested yet</p>
+{% endif %}
+</div>
+</li>
+{% endfor %}
+</ul>
+{% endblock %}
