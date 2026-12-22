@@ -7,8 +7,9 @@ For software and services that we buy: we are the customer. Kept by the legal te
 - **Negotiable**: the deal team negotiates it, without escalation (yellow).
 - **Escalation triggers**: goes to the person named there before anyone answers the other side (red).
 
-A term on one of these topics that fits no entry counts as negotiable. Topics that this playbook doesn't cover get no
-colour. Remarks about them go in a separate list, "Other remarks", and don't hold up signature.
+A term on one of these topics that fits no entry is negotiable only if it is clearly worse for us than the standard. Usual
+details, such as sales tax or how a claim is handled, need no colour, and neither do topics that this playbook doesn't
+cover. Remarks about them go in a separate list, "Other remarks", and don't hold up signature.
 
 ## Limitation of liability
 - Standard: a mutual cap at the fees of twelve (12) months, and no liability for indirect damages on either side.

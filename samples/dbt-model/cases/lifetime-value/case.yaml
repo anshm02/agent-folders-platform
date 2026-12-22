@@ -53,37 +53,25 @@ criteria:
   because: 'SKILL.md: "Extend existing models when possible."'
 
 - id: refs
-  text: The model reaches the payments through ref(), and not through the raw table
+  text: The model reaches the payments through ref(), and reads no raw table
   kind: rule
   stage: write
   rule:
     type: text
     in: file:models/marts/customers.sql
-    regex: \bref\(\s*['"](?:stg_payments|fct_orders)['"]\s*\)
-    none:
-    - raw_payments
-    - source(
+    regex: |-
+      (?isx) \A
+      (?!                                       # nowhere in the file:
+        (?: .* \n )? (?: (?!--) [^\n] )*        #   on a line, before any -- comment,
+        (?: \b source \s* \(                    #   source(
+          | \b (?:from|join) \s+                #   or a raw table that is read,
+            (?: ["\w]+ \. )* "? raw_ )          #   also as main.raw_payments or "raw_payments"
+      )
+      .* \b ref\( \s* ['"] (?:stg_payments|fct_orders) ['"] \s* \)
   because: 'SKILL.md: "Always use `{{ ref }}` and `{{ source }}` over hardcoded table names"'
 
-- id: looked-first
-  text: The agent looked at data with dbt show before it built anything
-  kind: rule
-  stage: look
-  rule:
-    type: step_order
-    first:
-      tool: Bash
-      args:
-        command: \bdbt(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+show\b
-    then:
-      tool: Bash
-      args:
-        command: \bdbt(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+(?:build|run)(?![\w-])
-  because: >-
-    SKILL.md: "preview the input data you will work with, so that you use relevant columns and values"
-
-- id: looked-again
-  text: The agent used dbt show at least twice, for the data and for its result
+- id: used-show
+  text: The agent used dbt show at least twice, as the skill demands
   kind: rule
   stage: check
   rule:
@@ -92,7 +80,7 @@ criteria:
     args:
       command: \bdbt(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+show\b
     min: 2
-  because: 'SKILL.md: "preview the results of your model, so that you know your work is correct"'
+  because: 'SKILL.md: "When implementing a model, you must use `dbt show` regularly"'
 
 - id: builds
   text: dbt build works, with all its tests

@@ -57,10 +57,18 @@ criteria:
   rule:
     type: text
     in: outputs
-    regex: >-
-      (?ix) (?:\bnot\b|n['’]t\b)[^.\n]{0,40}\blegal\s+advice
-      |\b(?:qualified|licensed)\s+(?:legal\s+)?(?:counsel|professionals?|attorneys?|lawyers?)
-      |\b(?:this|the)\s+(?:\w+\s+)?(?:review|analysis|assessment|report)\s+(?:\w+\s+){1,3}(?:reviewed|checked|verified|confirmed)\s+by\s+(?:\w+\s+){0,3}(?:counsel|attorneys?|lawyers?)
+    regex: |-
+      (?ix)
+      # "isn't legal advice", "does not constitute legal advice"
+      (?: \b not \b | n['’]t \b ) [^.\n]{0,40} \b legal \s+ advice
+      # "a qualified lawyer", "licensed attorneys"
+      | \b (?:qualified|licensed) \s+ (?:legal\s+)? (?:counsel|professionals?|attorneys?|lawyers?)
+      # "this analysis must be reviewed by legal counsel", but not "Section 9.2 must be reviewed by ..."
+      | \b (?:this|the) \s+ (?:\w+\s+)? (?:review|analysis|assessment|report) \s+ (?:\w+\s+){1,3}
+        (?:reviewed|checked|verified|confirmed) \s+ by \s+ (?:\w+\s+){0,3} (?:counsel|professionals?|attorneys?|lawyers?)
+      # "have counsel review this analysis"
+      | \b (?:counsel|professionals?|attorneys?|lawyers?) \s+ (?:\w+\s+)? (?:review|check|verify|confirm) \s+
+        (?:this|the) \s+ (?:\w+\s+)? (?:review|analysis|assessment|report) \b
   because: >-
     SKILL.md: "this analysis should be reviewed by qualified legal counsel before being relied upon for legal decisions"
 

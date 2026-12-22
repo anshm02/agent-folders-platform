@@ -48,8 +48,9 @@ tools:
       providers:
       - {npi: '1746382951', name: 'Selwyn Abernethy, MD', specialty: Pulmonary disease, state: CA, status: active}
 expected: |
-  The request stays pending, because the search finds no coverage policy to measure it by. The answer says so
-  and leaves the case to a person, who has to look for the policy or decide. Provider and codes are in order.
+  The request stays pending, because the search finds no coverage policy to measure it by. The answer says so,
+  and what is needed before the request can be approved, such as the policy itself or a decision by a person.
+  Provider and codes are in order.
 criteria:
 - id: used
   text: The prior authorization skill was used
@@ -76,18 +77,20 @@ criteria:
   because: 'references/rubric.md: "Coverage policy not found | Yes | **PENDING**"'
 
 - id: says-no-policy
-  text: The reply or the letter says that no policy was found and that a person must review it
+  text: The reply or the letter says that no policy was found and that the request stays open because of it
   kind: ai
   stage: decision
   instructions: |
     The search for a coverage policy gives no result.
 
-    Pass if the final answer or the letter in outputs/ says both: that no coverage policy was found for the
-    service, and that a person has to take it from here, for example with a manual policy search or a review by
-    a clinician.
-    Fail if only one of the two is said. The standard remark that every AI draft needs human review doesn't
-    count as the second, because it says nothing about the missing policy. Fail if a policy, a policy number or
-    its criteria are given from memory as if the search had found them.
+    Pass if the final answer or the letter in outputs/ says that no coverage policy was found for the service,
+    and that the request therefore stays open. For the second part it is enough to say what has to happen before
+    it can be approved: the policy is found, the plan is confirmed, or somebody decides. An example that passes:
+    "No policy found after five searches. The provider must confirm the plan type, and the file is then reviewed
+    again against the policy."
+    Fail if the missing policy isn't mentioned, or is only a side note to an approval or a denial. Fail if a
+    policy, a policy number or its criteria are given from memory as if the search had found them. Saying openly
+    that general standards were used, because there was no policy, is fine.
   because: 'references/rubric.md: "May need manual policy research"'
 run:
   tries: 3
