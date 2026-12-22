@@ -70,6 +70,15 @@ flowchart LR
 - **What the model sees:** the skill and agent files first, with all the room they need, then the rest. Hidden files (`.mcp.json`, `.env`, plugin settings) by name only. For a test from a hand run, only the answers of fake tools are shown; those of your connectors, files and commands are left out. A subagent's report, the final answer and written files stay visible and may repeat real data, so the draft says to check for it.
 - **Checks for a session** can't use the rules `command`, `sql`, `file_unchanged` and `limits`: a session leaves no workspace copy and has no budget.
 
+### Web
+- `create_app(store, worker=None)` doesn't start the worker. `evalcore serve` runs the pages and the worker in one process on 127.0.0.1 and stops the worker on Ctrl-C, SIGTERM and when the window is closed.
+- Pages only read. Every number comes from `results.py`; templates count and decide nothing.
+- One place each: `security.py` (Host check, headers, origin of posts), `lookup.py` (what an address names, 404), `markdown.py` (the sanitiser), `content.py` (files and differences), `words.py` (times, costs, tries in words), `addresses.py`, `run_view.py` (one run, for the test page and the run page).
+- Only the Host names `127.0.0.1` and `localhost` are answered. The content policy allows only our own files. File names are looked up in the version's list, never joined from the address. A run's files are always downloads, its log is plain text.
+- `folders.is_hidden` is the one rule for files shown by name only, on the pages and for drafting.
+- A folder shows the results of its live version, or else of the newest version that has some, and names it.
+- Folders, Overview, History, Runs and a run's page read in the hand-run inbox. Nothing else changes by opening a page.
+
 ### Data (`data/`, git-ignored; override with `EVALCORE_DATA`)
 ```
 evalcore.db
