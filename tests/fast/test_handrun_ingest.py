@@ -1,0 +1,357 @@
+"""Inbox entries become runs. The entries come from the real hook."""
+
+import json
+import shutil
+import threading
+
+import pytest
+from handrun_kit import (  # noqa: F401 (fixtures)
+    RECORDED_ID,
+    away_from_real_claude,
+    hand,
+    make_plugin,
+    tree,
+)  # fmt: skip
+from sample_folder import load, write
+
+from evalcore import bundle, folders, trace
+
+GL_SKILL = "gl-reconciler:gl-recon"
+
+
+@pytest.fixture
+def ingest(hand):
+    module = load("evalcore.handrun.ingest")
+    return lambda: module.ingest(hand.store)
+
+
+def runs(hand):
+    return hand.store.all("SELECT * FROM runs ORDER BY session_id")
+
+
+def versions(hand, folder_id="gl-reconciler"):
+    return hand.store.all("SELECT * FROM folder_versions WHERE folder_id = ? ORDER BY number", (folder_id,))
+
+
+def run_dir(hand, run):
+    return hand.data / "runs" / run["id"]
+
+
+def everything(hand):
+    tables = ("runs", "folder_versions", "grades", "reviews", "failure_summaries")
+    return {t: hand.store.all(f"SELECT * FROM {t}") for t in tables}, tree(hand.data / "runs")
+
+
+# --- the run ---------------------------------------------------------------
+
+
+def test_a_recorded_session_becomes_a_run(hand, ingest):
+    hand.run_hook(hand.recorded())
+
+    report = ingest()
+
+    [run] = runs(hand)
+    assert report == {"runs": [run["id"]], "problems": []}
+    parsed = trace.parse(hand.data / "runs" / run["id"])
+    expected = {
+        "kind": "hand", "status": "done", "error": None, "folder_id": "gl-reconciler", "session_id": RECORDED_ID,
+        "version_id": versions(hand)[0]["id"], "batch_id": None, "case_id": None, "try_no": None,
+        "title": "Load the gl-recon skill. Then ask the gl-reconciler agent what its first workflow step is. Then w...",
+        "model": "claude-haiku-5-5", "cli_version": "2.1.355", "cost_usd": 0.00393056, "duration_ms": 8644,
+        "tokens_in": parsed.tokens_in, "tokens_out": parsed.tokens_out, "final_text": parsed.final_text,
+    }  # fmt: skip
+    assert {key: run[key] for key in expected} == expected
+    assert run["tokens_in"] > 100_000 and run["tokens_out"] > 0
+    assert run["started_at"].startswith("2026-12-22T06:50:11")
+    assert len(versions(hand)) == 1
+
+
+def test_the_stored_run_can_be_read_without_a_test(hand, ingest):
+    hand.run_hook(hand.recorded())
+    ingest()
+
+    [run] = runs(hand)
+    loaded = bundle.load(run_dir(hand, run), None)
+
+    assert [step.kind for step in loaded.trace.steps][:2] == ["prompt", "skill"]
+    assert "gl-reconciler:gl-reconciler" in {step.actor for step in loaded.trace.steps}  # the subagent's own steps
+    assert set(loaded.files) == {"notes/answer.md"}
+    assert "Pull balances" in loaded.outputs_text()
+    assert loaded.cwd == str(hand.project)
+    assert loaded.tool_calls == []
+
+
+def test_the_title_of_a_slash_command_is_what_was_typed(hand, ingest):
+    hand.fire(hand.session().slash(GL_SKILL, hand.skill_dir, "Reconcile November").say("Done."))
+    ingest()
+
+    assert runs(hand)[0]["title"] == f"/{GL_SKILL} Reconcile November"
+
+
+def test_an_unknown_cost_is_empty_not_zero(hand, ingest):
+    hand.fire(hand.used().say("Done."))
+    ingest()
+
+    [run] = runs(hand)
+    assert run["cost_usd"] is None
+    assert (run["tokens_in"], run["tokens_out"]) == (20, 10)
+
+
+def test_an_interrupted_session_says_so(hand, ingest):
+    hand.fire(hand.used().user("[Request interrupted by user]"))
+    ingest()
+
+    [run] = runs(hand)
+    assert (run["status"], run["error"]) == ("error", "Interrupted by the user.")
+
+
+def test_an_uncertain_folder_stays_uncertain_in_the_run(hand, ingest):
+    hand.register(make_plugin(hand.tmp / "fork", body="The fork's way."), "fork")
+    hand.fire(hand.session().user("Go").skill(GL_SKILL, "/gone/skills/gl-recon").say("Done."))
+    ingest()
+
+    [run] = runs(hand)
+    named = json.loads((run_dir(hand, run) / "meta.json").read_text())["folders"]
+    assert {f["folder_id"]: f["certain"] for f in named} == {"gl-reconciler": False, "fork": False}
+    assert run["folder_id"] in ("gl-reconciler", "fork") and run["version_id"] is None
+
+
+# --- the version of the folder ---------------------------------------------
+
+
+def installed_copy(hand, body="Edited after installing."):
+    copy = shutil.copytree(hand.folder, hand.home / ".claude" / "plugins" / "cache" / "gl-reconciler")
+    return make_plugin(copy, body=body)
+
+
+def use_copy(hand, copy):
+    return hand.fire(hand.session().user("Go").skill(GL_SKILL, copy / "skills" / "gl-recon").say("Done."))
+
+
+def test_an_installed_copy_that_differs_becomes_a_new_version(hand, ingest):
+    copy = installed_copy(hand)
+    use_copy(hand, copy)
+    ingest()
+
+    [run] = runs(hand)
+    first, second = versions(hand)
+    assert (second["number"], second["hash"]) == (2, folders.hash_folder(copy))
+    assert run["version_id"] == second["id"]
+    assert folders.hash_folder(hand.data / "versions" / second["hash"]) == second["hash"]
+
+
+def test_an_older_version_that_is_known_is_used_again(hand, ingest):
+    copy = shutil.copytree(hand.folder, hand.home / "copy")
+    make_plugin(hand.folder, body="Changed since.")
+    folders.scan(hand.store, "gl-reconciler")
+    use_copy(hand, copy)
+    ingest()
+
+    first, _second = versions(hand)
+    assert runs(hand)[0]["version_id"] == first["id"]
+
+
+@pytest.mark.parametrize("change", [shutil.rmtree, lambda copy: make_plugin(copy, body="Updated again.")])
+def test_a_copy_that_is_gone_or_changed_since_gives_no_version(hand, ingest, change):
+    copy = installed_copy(hand)
+    use_copy(hand, copy)
+    change(copy)
+    ingest()
+
+    [run] = runs(hand)
+    assert run["version_id"] is None  # rather than one that isn't what ran
+    assert len(versions(hand)) == 1
+
+
+def test_one_skill_installed_by_itself_does_not_become_a_version_of_the_plugin(hand, ingest):
+    copy = shutil.copytree(hand.skill_dir, hand.home / ".claude" / "skills" / "gl-recon")
+    hand.fire(hand.session().user("Go").skill("gl-recon", copy).say("Done."))
+    ingest()
+
+    assert [run["folder_id"] for run in runs(hand)] == ["gl-reconciler"]
+    assert len(versions(hand)) == 1
+
+
+# --- the same session again ------------------------------------------------
+
+
+def judge(hand, run):
+    hand.store.execute(
+        "INSERT INTO grades (id, run_id, criterion_id, kind, verdict, created_at) "
+        "VALUES (1, ?, 'c', 'ai', 'passed', 't')",
+        (run["id"],),
+    )
+    hand.store.execute(
+        "INSERT INTO reviews (grade_id, run_id, criterion_id, ai_verdict, human_verdict, agrees, created_at) "
+        "VALUES (1, ?, 'c', 'passed', 'failed', 0, 't')",
+        (run["id"],),
+    )
+    hand.store.execute("INSERT INTO failure_summaries (run_id, context) VALUES (?, 'x')", (run["id"],))
+
+
+def judgements(hand, run):
+    id = (run["id"],)
+    return [
+        len(hand.store.all("SELECT id FROM grades WHERE run_id = ? AND is_current = 1", id)),
+        len(hand.store.all("SELECT id FROM reviews WHERE run_id = ?", id)),
+        len(hand.store.all("SELECT run_id FROM failure_summaries WHERE run_id = ?", id)),
+    ]
+
+
+def test_ingesting_twice_changes_nothing(hand, ingest):
+    hand.run_hook(hand.recorded())
+    ingest()
+    before = everything(hand)
+
+    assert ingest() == {"runs": [], "problems": []}
+    assert everything(hand) == before
+
+
+def test_a_session_that_went_on_updates_its_run(hand, ingest):
+    session = hand.used().write("draft.md").say("First answer.")
+    hand.fire(session)
+    ingest()
+    [first] = runs(hand)
+    (hand.project / "draft.md").unlink()
+
+    hand.fire(session.user("And December?").write("final.md").say("Second answer.").cost(0.25), "SessionEnd")
+    assert ingest() == {"runs": [first["id"]], "problems": []}
+
+    [run] = runs(hand)
+    assert (run["id"], run["title"]) == (first["id"], "Reconcile November.")
+    assert (run["final_text"], run["cost_usd"]) == ("Second answer.", 0.25)
+    assert set(bundle.load(run_dir(hand, run), None).files) == {"final.md"}
+    assert [p.name for p in (hand.data / "runs").iterdir()] == [run["id"]]
+
+
+def test_the_same_content_again_keeps_the_grades_and_reviews(hand, ingest):
+    session = hand.used().write("report.md").say("Done.")
+    hand.fire(session)
+    ingest()
+    [run] = runs(hand)
+    judge(hand, run)
+
+    hand.fire(session, "SessionEnd")
+    ingest()
+
+    assert [r["id"] for r in runs(hand)] == [run["id"]]
+    assert judgements(hand, run) == [1, 1, 1]
+
+
+@pytest.mark.parametrize("change", ["another answer", "another file"])
+def test_other_content_drops_the_grades_and_reviews(hand, ingest, change):
+    session = hand.used().write("report.md").say("Done.")
+    hand.fire(session)
+    ingest()
+    [run] = runs(hand)
+    judge(hand, run)
+
+    if change == "another answer":
+        session.user("Look again.").say("There is a third break.")
+    else:
+        write(hand.project / "report.md", "Three breaks.\n")
+    hand.fire(session, "SessionEnd")
+    ingest()
+
+    assert [r["id"] for r in runs(hand)] == [run["id"]]
+    assert judgements(hand, run) == [0, 0, 0]
+
+
+def test_two_page_loads_at_once_make_one_run(hand, ingest):
+    for id in ("one", "two", "three"):
+        hand.fire(hand.used(id=id).write(f"{id}.md").say("Done."))
+    failures = []
+    ready = threading.Barrier(4)
+
+    def load_page():
+        ready.wait()
+        try:
+            failures.extend(ingest()["problems"])
+        except Exception as error:
+            failures.append(error)
+
+    threads = [threading.Thread(target=load_page) for _ in range(4)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+
+    assert failures == []
+    assert [run["session_id"] for run in runs(hand)] == ["one", "three", "two"]
+    assert sorted(p.name for p in (hand.data / "runs").iterdir()) == sorted(run["id"] for run in runs(hand))
+    for run in runs(hand):
+        assert f"{run['session_id']}.md" in bundle.load(run_dir(hand, run), None).files
+
+
+# --- damaged entries -------------------------------------------------------
+
+
+def no_meta(entry):
+    (entry / "meta.json").unlink()
+
+
+def broken_meta(entry):
+    (entry / "meta.json").write_text('{"session_id": ')
+
+
+def meta_of_another_shape(entry):
+    (entry / "meta.json").write_text("[]")
+
+
+def no_transcript(entry):
+    (entry / "raw.jsonl").unlink()
+
+
+def transcript_of_garbage(entry):
+    (entry / "raw.jsonl").write_text("not json\n\x00\x01\n")
+
+
+def folder_that_is_not_registered(entry):
+    meta = json.loads((entry / "meta.json").read_text())
+    meta["folders"][0]["folder_id"] = "unknown"
+    (entry / "meta.json").write_text(json.dumps(meta))
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [no_meta, broken_meta, meta_of_another_shape, no_transcript, transcript_of_garbage, folder_that_is_not_registered],
+)
+def test_a_damaged_entry_is_reported_once_and_kept_aside(hand, ingest, damage):
+    for id in ("a-good", "b-bad", "c-good"):
+        entry = hand.fire(hand.used(id=id).write("report.md").say("Done."))
+        if id == "b-bad":
+            damage(entry)
+            damaged = tree(entry)
+
+    report = ingest()
+
+    assert [run["session_id"] for run in runs(hand)] == ["a-good", "c-good"]
+    assert sorted(report["runs"]) == sorted(p.name for p in (hand.data / "runs").iterdir())
+    [problem] = report["problems"]
+    assert problem["entry"] == "b-bad" and problem["reason"]
+    assert not (hand.inbox / "b-bad").exists()
+    assert tree(hand.data / "inbox_damaged" / "b-bad") == damaged
+    assert ingest() == {"runs": [], "problems": []}
+
+
+def test_a_session_can_be_damaged_twice_and_then_arrive(hand, ingest):
+    session = hand.used().say("Done.")
+    for _ in range(2):
+        no_meta(hand.fire(session))
+        assert len(ingest()["problems"]) == 1
+
+    hand.fire(session)
+
+    assert ingest()["problems"] == [] and len(runs(hand)) == 1
+
+
+def test_an_entry_that_is_still_being_written_is_left_alone(hand, ingest):
+    hand.fire(hand.used().say("Done."))
+    half = write(hand.inbox / ".tmp-5b0c" / "raw.jsonl", '{"type":')  # temporary names start with a dot
+
+    report = ingest()
+
+    assert len(report["runs"]) == 1 and report["problems"] == []
+    assert half.exists()
+
+
+def test_without_an_inbox_there_is_nothing_to_do(hand, ingest):
+    assert ingest() == {"runs": [], "problems": []}

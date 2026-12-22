@@ -1,0 +1,463 @@
+"""The hook as Claude Code runs it: a process of its own that never disturbs the session."""
+
+import json
+import os
+import shutil
+import subprocess
+import time
+
+import pytest
+from handrun_kit import (  # noqa: F401 (fixtures)
+    EVENTS,
+    LOG,
+    RECORDED,
+    RECORDED_CWD,
+    RECORDED_ID,
+    RECORDED_PLUGIN,
+    away_from_real_claude,
+    child_env,
+    hand,
+    make_plugin,
+    rows_of,
+    tree,
+)  # fmt: skip
+from sample_folder import write
+
+from evalcore import trace
+
+MB = 1024 * 1024
+
+
+# --- what is stored --------------------------------------------------------
+
+
+def test_a_recorded_session_is_stored_whole(hand):
+    hand.run_hook(hand.recorded())
+
+    entry = hand.inbox / RECORDED_ID
+    raw = (RECORDED / "raw.jsonl").read_text()
+    raw = raw.replace(RECORDED_PLUGIN, str(hand.folder)).replace(RECORDED_CWD, str(hand.project))
+    assert rows_of(entry / "raw.jsonl") == [json.loads(line) for line in raw.splitlines()]
+    assert tree(entry / "subagents").keys() == tree(RECORDED / "subagents").keys()
+    assert [s.kind for s in trace.parse(entry).steps] == [s.kind for s in trace.parse(RECORDED).steps]
+    assert (entry / "after" / "notes" / "answer.md").read_text().startswith("The first workflow step")
+    assert hand.errors() == []
+
+
+def test_the_entry_describes_the_session(hand):
+    meta = hand.meta(hand.fire(hand.used().say("Done.")))
+
+    assert meta["session_id"] == "5b0c7d7e-1111-4222-8333-944455556666"
+    assert meta["cwd"] == str(hand.project)
+    assert meta["started_at"] == "2026-12-22T06:00:01.500Z"  # the first and last row
+    assert meta["ended_at"] == "2026-12-22T06:00:05.500Z"
+    assert meta["left_out"] == []
+
+
+@pytest.mark.parametrize("event", EVENTS)
+def test_every_installed_event_stores_the_session(hand, event):
+    assert hand.matched(hand.fire(hand.used(), event)) == {"gl-reconciler": True}
+
+
+def test_an_event_it_does_not_know_is_ignored(hand):
+    hand.fire(hand.used(), "PreToolUse")
+
+    assert not hand.inbox.exists() and hand.errors() == []
+
+
+ACCOUNT_ROWS = [
+    {"type": "session-owner", "sessionId": "s", "owner": "kim@corp.example"},
+    {"type": "credential_org", "sessionId": "s", "value": "Corp Example Ltd"},
+    {"type": "some-later-row", "sessionId": "s", "emailAddress": "kim@corp.example"},
+    {"type": "some-later-row", "sessionId": "s", "account": {"organizationName": "Corp Example Ltd"}},
+]
+
+
+@pytest.mark.parametrize("row", ACCOUNT_ROWS)
+def test_account_rows_are_dropped(hand, row):
+    session = hand.used().agent("Explore")
+    session.rows.insert(1, row)
+    session.agents["a1"][1].insert(0, row)
+
+    entry = hand.fire(session)
+
+    stored = b"".join(content or b"" for kind, content in tree(entry).values() if kind == "file")
+    assert b"kim@corp.example" not in stored and b"Corp Example" not in stored
+    assert len(rows_of(entry / "raw.jsonl")) == len(session.rows) - 1
+    assert len(rows_of(entry / "subagents" / "agent-a1.jsonl")) == len(session.agents["a1"][1]) - 1
+
+
+def test_an_email_address_in_the_conversation_stays(hand):
+    entry = hand.fire(hand.used().user("Send it to ops@corp.example"))
+
+    assert "ops@corp.example" in (entry / "raw.jsonl").read_text()
+
+
+# --- the files the session wrote -------------------------------------------
+
+
+def after(entry):
+    return {name for name, (kind, _) in tree(entry / "after").items() if kind != "other"}
+
+
+def left_out(hand, entry):
+    return {item["path"]: item["reason"] for item in hand.meta(entry)["left_out"]}
+
+
+def test_files_that_were_written_or_edited_are_kept_with_their_paths(hand):
+    write(hand.project / "only-read.md", "x")
+    write(hand.project / "not-allowed.md", "x")
+    session = hand.used().write("out/report.md", "Two breaks.\n").write("ledger.csv", b"\xff\x00\x01", tool="Edit")
+    session.write("book.ipynb", "{}", tool="NotebookEdit")
+    session.call("Read", file_path=str(hand.project / "only-read.md"))
+    session.call("Edit", file_path=str(hand.project / "not-allowed.md"), output="denied", is_error=True)
+    session.agent("Explore", lambda sub: sub.write("by-subagent.md"))
+
+    entry = hand.fire(session)
+
+    assert after(entry) == {"out/report.md", "ledger.csv", "book.ipynb", "by-subagent.md"}
+    assert (entry / "after" / "ledger.csv").read_bytes() == b"\xff\x00\x01"
+
+
+def test_paths_are_relative_to_where_the_session_started(hand):
+    """The agent may change folders, and the event then names the new one."""
+    session = hand.used().write("report.md").save()
+
+    hand.run_hook(hand.event(session.id, session.transcript, cwd=hand.project / "sub"))
+
+    assert after(hand.inbox / session.id) == {"report.md"}
+    assert hand.meta(hand.inbox / session.id)["cwd"] == str(hand.project)
+
+
+def test_a_project_reached_through_a_link_is_still_the_project(hand):
+    """Like /tmp on macOS, which is /private/tmp."""
+    link = hand.tmp / "short"
+    link.symlink_to(hand.project)
+    session = hand.used(cwd=link).write("a.md")
+    write(hand.project / "b.md", "x")
+
+    assert after(hand.fire(session.wrote(hand.project / "b.md"))) == {"a.md", "b.md"}
+
+
+def test_files_outside_the_project_are_kept_apart(hand):
+    elsewhere = hand.tmp / "elsewhere" / "x.md"
+
+    entry = hand.fire(hand.used().write(elsewhere).write("../../" + str(hand.tmp.name) + "/up.md"))
+
+    assert after(entry) == {f"_outside{elsewhere}", f"_outside{hand.tmp}/up.md"}
+
+
+def test_a_large_file_is_named_but_not_copied(hand):
+    session = hand.used().write("fits.bin", b"x" * 5_000_000).write("large.bin", b"x" * (5 * MB + 1))
+
+    entry = hand.fire(session)
+
+    assert after(entry) == {"fits.bin"}
+    assert left_out(hand, entry) == {str(hand.project / "large.bin"): "too_large"}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [".env", ".env.production", "certs/server.pem", "id_rsa", ".ssh/id_ed25519", "private.key", "credentials.json",
+     ".aws/credentials", "SERVER.PEM"],
+)  # fmt: skip
+def test_a_file_that_looks_like_credentials_is_named_but_not_copied(hand, name):
+    entry = hand.fire(hand.used().write(name, "hunter2-on-disk").write("keynotes-environment.md"))
+
+    assert after(entry) == {"keynotes-environment.md"}
+    assert left_out(hand, entry) == {str(hand.project / name): "credentials"}
+    assert not [name for name, (_, content) in tree(entry).items() if b"hunter2-on-disk" in (content or b"")]
+
+
+def test_links_are_not_followed_out_of_the_project(hand):
+    secret = write(hand.tmp / "private" / "secret.txt", "do-not-copy")
+    (hand.project / "link.txt").symlink_to(secret)
+    (hand.project / "folder").symlink_to(secret.parent)
+    session = hand.used().wrote(hand.project / "link.txt").wrote(hand.project / "folder" / "secret.txt")
+    subagents = session.agent("Explore").save().transcript.with_suffix("") / "subagents"
+    (subagents / "agent-zz.jsonl").symlink_to(secret)
+
+    entry = hand.fire(session)
+
+    stored = tree(entry)
+    assert not [name for name, (kind, _) in stored.items() if kind == "link"]
+    # The second path really is a file outside the project, so it may be kept there and nowhere else.
+    places = {name for name, (_, content) in stored.items() if b"do-not-copy" in (content or b"")}
+    assert places <= {f"after/_outside{secret}"}
+    assert left_out(hand, entry)[str(hand.project / "link.txt")] == "link"
+
+
+def test_what_is_no_longer_a_file_is_named(hand):
+    (hand.project / "now-a-folder").mkdir()
+    os.mkfifo(hand.project / "pipe")  # opening it would wait forever
+    session = hand.used().write("kept.md")
+    for name in ("deleted.md", "now-a-folder", "pipe"):
+        session.wrote(hand.project / name)
+
+    entry = hand.fire(session)
+
+    assert after(entry) == {"kept.md"}
+    assert left_out(hand, entry) == {
+        str(hand.project / "deleted.md"): "missing",
+        str(hand.project / "now-a-folder"): "not_a_file",
+        str(hand.project / "pipe"): "not_a_file",
+    }
+
+
+# --- several events and sessions -------------------------------------------
+
+
+def test_a_second_event_replaces_the_entry(hand):
+    session = hand.used().write("draft.md").agent("Explore")
+    hand.fire(session)
+    (hand.project / "draft.md").unlink()
+    shutil.rmtree(session.transcript.with_suffix(""))
+    session.agents.clear()
+
+    entry = hand.fire(session.write("final.md").say("Done."), "SessionEnd")
+
+    assert after(entry) == {"final.md"}
+    assert not list(entry.glob("subagents/*"))
+    assert rows_of(entry / "raw.jsonl") == session.rows
+    assert [p.name for p in hand.inbox.iterdir()] == [session.id]
+
+
+def test_events_at_the_same_time_do_not_mix(hand):
+    sessions = []
+    for name in ("one", "two"):
+        cwd = hand.tmp / name
+        session = hand.used(id=name, cwd=cwd).write("report.md", f"By {name}.\n" * 20_000)
+        sessions.append(session.agent("Explore", lambda sub, name=name: sub.say(name)).save())
+
+    running = []
+    for _ in range(4):
+        for session, event in zip(sessions, ("SubagentStop", "Stop"), strict=True):
+            stdin = write(hand.tmp / "events" / f"{len(running)}.json", json.dumps(hand.event_of(session, event)))
+            with open(stdin) as opened:
+                running.append(
+                    subprocess.Popen(
+                        hand.command(), stdin=opened, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                        env=child_env(hand.home),
+                    )
+                )  # fmt: skip
+    assert [(p.communicate(timeout=30)[0], p.returncode) for p in running] == [(b"", 0)] * 8
+
+    assert hand.errors() == []
+    assert sorted(p.name for p in hand.inbox.iterdir()) == ["one", "two"]
+    for session in sessions:
+        entry = hand.inbox / session.id
+        assert rows_of(entry / "raw.jsonl") == session.rows
+        assert rows_of(entry / "subagents" / "agent-a1.jsonl") == session.agents["a1"][1]
+        assert (entry / "after" / "report.md").read_text() == f"By {session.id}.\n" * 20_000
+        assert hand.meta(entry)["session_id"] == session.id
+
+
+@pytest.mark.parametrize(
+    "id", ["../../x", "../registry.json", "a/b", "/{tmp}/elsewhere", "..", ".", "", "../inbox-2/x", "a\0b"]
+)
+def test_a_session_id_cannot_lead_out_of_the_inbox(hand, id):
+    session = hand.used(id=id.replace("{tmp}", str(hand.tmp))).write("report.md").save()
+    before = tree(hand.tmp, ignore=["scratch-tmp"])
+
+    hand.run_hook(hand.event_of(session))
+
+    ours = ["scratch-tmp", "data/inbox", f"data/{LOG}"]
+    assert tree(hand.tmp, ignore=ours) == before
+    entries = list(hand.inbox.iterdir()) if hand.inbox.exists() else []
+    assert all((entry / "meta.json").is_file() for entry in entries)
+    assert entries or len(hand.errors()) == 1  # stored under a safe name, or refused
+
+
+def test_an_entry_that_is_a_link_is_not_written_through(hand):
+    session = hand.used()
+    target = hand.tmp / "elsewhere"
+    write(target / "keep.md", "x")
+    hand.inbox.mkdir()
+    (hand.inbox / session.id).symlink_to(target)
+
+    hand.fire(session)
+
+    assert tree(target) == {"keep.md": ("file", b"x")}
+
+
+# --- when something is wrong -----------------------------------------------
+
+
+def broken_event(hand, session):
+    return '{"session_id": "5b0c7d7e", "prompt": "payroll'
+
+
+def event_that_is_a_list(hand, session):
+    return ["payroll"]
+
+
+def no_event(hand, session):
+    return ""
+
+
+def event_that_is_not_text(hand, session):
+    return b"\xff\xfe\x00payroll"
+
+
+def missing_transcript(hand, session):
+    session.transcript.unlink()
+    return hand.event_of(session)
+
+
+def no_transcript_path(hand, session):
+    event = hand.event_of(session)
+    del event["transcript_path"]
+    return event
+
+
+def transcript_that_is_a_folder(hand, session):
+    session.transcript.unlink()
+    session.transcript.mkdir()
+    return hand.event_of(session)
+
+
+def broken_registry(hand, session):
+    (hand.data / "registry.json").write_text('[{"folder_id": ')
+    return hand.event_of(session)
+
+
+def registry_of_another_shape(hand, session):
+    (hand.data / "registry.json").write_text('{"folders": 3}')
+    return hand.event_of(session)
+
+
+def unreadable_registry(hand, session):
+    (hand.data / "registry.json").chmod(0)
+    return hand.event_of(session)
+
+
+def inbox_that_is_a_file(hand, session):
+    hand.inbox.write_text("x")
+    return hand.event_of(session)
+
+
+UNKNOWN_SESSION = [
+    broken_event, event_that_is_a_list, no_event, event_that_is_not_text, missing_transcript, no_transcript_path,
+    transcript_that_is_a_folder, broken_registry, registry_of_another_shape, unreadable_registry,
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("breaking", [*UNKNOWN_SESSION, inbox_that_is_a_file])
+def test_a_failure_is_one_line_in_the_log_and_nothing_else(hand, breaking):
+    event = breaking(hand, hand.used().save())  # run_hook checks the exit code and the silence
+    before = tree(hand.data, ignore=["registry.json", LOG]) if breaking is not unreadable_registry else None
+
+    hand.run_hook(event)
+    assert len(hand.errors()) == 1
+    hand.run_hook(event)
+
+    assert len(hand.errors()) == 2
+    assert all(line.strip() for line in hand.errors())
+    if before is not None:
+        assert tree(hand.data, ignore=["registry.json", LOG]) == before
+
+
+@pytest.mark.parametrize("breaking", UNKNOWN_SESSION)
+def test_the_log_does_not_say_which_session_failed(hand, breaking):
+    """The hook can't know yet whether the session used a registered folder."""
+    session = hand.used().user("payroll").save()
+    hand.run_hook(breaking(hand, session))
+
+    [line] = hand.errors()
+    for private in (session.id, "5b0c7d7e", str(hand.project), str(session.transcript), str(hand.home), "payroll"):
+        assert private not in line
+
+
+def test_a_read_only_data_folder(hand):
+    session = hand.used().save()
+    before = tree(hand.data)
+    hand.data.chmod(0o500)
+    try:
+        hand.run_hook(hand.event_of(session))
+        assert tree(hand.data) == before
+    finally:
+        hand.data.chmod(0o700)
+
+
+def test_a_missing_data_folder_is_not_created(hand):
+    hand.fire(hand.used(), data=hand.tmp / "deleted")
+
+    assert not (hand.tmp / "deleted").exists()
+
+
+def test_a_full_disk_keeps_the_entry_from_before(hand):
+    entry = hand.fire(hand.used())
+    before = tree(hand.inbox)
+
+    hand.fire(hand.used().user("x" * 300_000), "SessionEnd", limit=100_000)
+
+    assert len(hand.errors()) == 1
+    assert tree(entry) == {name.split("/", 1)[1]: v for name, v in before.items() if "/" in name}
+    assert [p.name for p in hand.inbox.iterdir()] == [entry.name]  # and no half-written one
+
+
+def test_a_damaged_line_does_not_stop_a_session_from_being_stored(hand):
+    session = hand.used().save()
+    with open(session.transcript, "a") as transcript:
+        transcript.write('{"type": "user", "mess')  # still being written
+
+    hand.run_hook(hand.event_of(session))
+
+    assert rows_of_whole_lines(hand.inbox / session.id / "raw.jsonl") == session.rows
+    assert hand.errors() == []
+
+
+def rows_of_whole_lines(path):
+    return [json.loads(line) for line in path.read_text().splitlines() if line.endswith("}")]
+
+
+# --- runs started by the platform itself -----------------------------------
+
+
+@pytest.mark.parametrize("breaking", [None, broken_event, missing_transcript, broken_registry])
+def test_an_eval_run_is_never_stored_nor_logged(hand, breaking):
+    session = hand.used().save()
+    event = breaking(hand, session) if breaking else hand.event_of(session)
+    before = tree(hand.data)
+
+    hand.run_hook(event, env={"EVALCORE_RUN": "1"})
+
+    assert tree(hand.data) == before
+
+
+def test_an_eval_run_does_not_wait_for_the_hook(hand):
+    """It exits before it reads the event."""
+    process = subprocess.Popen(
+        hand.command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        env=child_env(hand.home, EVALCORE_RUN="1"),
+    )  # fmt: skip
+    try:
+        assert process.wait(timeout=10) == 0
+        assert process.stdout.read() == b""
+    finally:
+        process.kill()
+        process.communicate()
+
+
+# --- speed -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("matching", [True, False])
+def test_a_20_mb_transcript_takes_under_a_second(hand, matching):
+    session = hand.session().user("Reconcile November.")
+    for n in range(500):  # each names the skill, so a plain text search doesn't settle it
+        mention = f"{n} gl-reconciler:gl-recon Base directory for this skill: {hand.skill_dir}\n"
+        session.call("Read", file_path=f"/data/{n}.csv", output=mention + "1000,4321.17\n" * 3200)
+    if matching:
+        session.write("report.md").skill("gl-reconciler:gl-recon", hand.skill_dir)
+    session.save()
+    assert session.transcript.stat().st_size > 20 * MB
+
+    def seconds():
+        started = time.monotonic()
+        hand.run_hook(hand.event_of(session))
+        return time.monotonic() - started
+
+    # The best of a few: other tests are running on this machine too.
+    assert any(seconds() < 1 for _ in range(5))
+    assert (hand.inbox / session.id).exists() == matching
