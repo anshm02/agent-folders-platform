@@ -12,9 +12,9 @@
 | grading-results | merged, approved in the second review |
 | drafting | **merged** (200e6cf) after two review rounds; whole fast suite: 3070 passed |
 | samples-fix | **merged** (44e1b40) after one review round and two sentences checked by the lead; whole fast suite: 3082 passed |
-| answer key | base runs under way; the builder is preparing broken folder copies |
-| web-read | review round 1: two serious and four medium points, all accepted; tests being written |
-| live | tests being written |
+| answer key | 15 broken folder copies ready; base runs under way |
+| web-read | review round 1: tests committed (93271c4), fixes being written |
+| live | written and approved; small improvements before its first real run |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
 | grader | merged after two review rounds; the last nine points fixed and checked by the lead. Tuning waits for the answer key |
