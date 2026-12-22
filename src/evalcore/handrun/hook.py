@@ -48,8 +48,9 @@ SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 JUNK = {".git", ".DS_Store", "__pycache__"}  # as in folders.py
 MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_FILES_BYTES = 50 * 1024 * 1024  # all files of a session together
+LOCK_WAIT_S = 2  # the session waits for this script
 ABANDONED_S = 10 * 60  # after that, a temporary folder is from a hook that was killed
-# A larger folder isn't hashed, because the session waits for this script.
+# A larger folder isn't hashed: that would take too long.
 MAX_FOLDER_FILES = 5000
 MAX_FOLDER_BYTES = 100 * 1024 * 1024
 
@@ -114,7 +115,7 @@ def record(data, event):
         about = read_json(path.with_suffix(".meta.json"))
         abouts[f"subagents/{path.stem}.meta.json"] = {key: about[key] for key in KEPT_AGENT_FIELDS if key in about}
 
-    uses, written = [], []
+    uses, written = {}, []
     for rows, _ in logs.values():
         read_session(rows, uses, written)
     folders = match_folders(registry, uses)
@@ -127,7 +128,7 @@ def record(data, event):
     times = [row["timestamp"] for row in rows if row.get("timestamp")]
     meta = {
         "session_id": event["session_id"],
-        "progress": [len(content), started],  # the event with the higher one is the newer one
+        "progress": [started, len(content)],  # the event with the higher one is the newer one
         # Where the session started. The event has the current folder, which the agent may have changed.
         "cwd": next((row["cwd"] for row in rows if row.get("cwd")), event.get("cwd")),
         "started_at": times[0] if times else None,
@@ -140,6 +141,7 @@ def record(data, event):
     inbox.mkdir(exist_ok=True)
     work = inbox / f".tmp-{uuid.uuid4().hex}"
     try:
+        # raw.jsonl comes first: if the folder is removed at any time after that, put_in_inbox() sees that it's gone.
         for name, (_, lines) in logs.items():
             write(work / "new" / name, b"".join(line + b"\n" for line in lines))
         for name, about in abouts.items():
@@ -160,7 +162,15 @@ def locked(inbox):
     """Hooks and ingest change the inbox one at a time. They hold the lock only to rename, never to copy."""
     folder = os.open(inbox, os.O_RDONLY)
     try:
-        fcntl.flock(folder, fcntl.LOCK_EX)
+        deadline = time.monotonic() + LOCK_WAIT_S
+        while True:
+            try:
+                fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > deadline:
+                    raise TimeoutError(errno.ETIMEDOUT, "The inbox is in use") from None
+                time.sleep(0.02)
         yield
     finally:
         os.close(folder)  # also unlocks
@@ -168,17 +178,20 @@ def locked(inbox):
 
 def put_in_inbox(inbox, work, meta):
     """Makes work/new the session's entry, unless a newer event was faster."""
+    os.utime(work)  # it is in use, however long the laptop slept
     clean_up(inbox)
-    entry = inbox / meta["session_id"]
+    entry, new = inbox / meta["session_id"], work / "new"
     before = read_json(entry / "meta.json")
     if progress_of(before) > progress_of(meta):
         return
     keep_versions(meta, before)
-    write(work / "new" / "meta.json", json.dumps(meta, indent=1).encode())
+    write(new / "meta.json", json.dumps(meta, indent=1).encode())
+    if not (new / "raw.jsonl").is_file() or not (new / "meta.json").is_file():
+        raise FileNotFoundError(errno.ENOENT, "The temporary folder was cleaned up too early")
     ignore_stop_signals()  # from here on, stopping would lose the entry
     if os.path.lexists(entry):
         entry.rename(work / "old-entry")
-    (work / "new").rename(entry)
+    new.rename(entry)
 
 
 def clean_up(inbox):
@@ -202,18 +215,17 @@ def progress_of(meta):
 
 
 def keep_versions(meta, before):
-    """Sets which versions the session used. `before` is the description from an earlier event.
+    """Fills in the versions that only an earlier event could see, and sets the version of the last use.
 
-    The hook sees only the folder as it is now, which is right for a use since the last event. For an earlier use,
-    what an earlier event saw counts.
+    `before` is that event's description. Uses that are no longer in the transcript don't count.
     """
     earlier = {folder["folder_id"]: folder["version_at_use"] for folder in before.get("folders", [])}
     for folder in meta["folders"]:
-        at_use = {**folder["version_at_use"], **earlier.get(folder["folder_id"], {})}
-        hashes = [at_use[number] for number in sorted(at_use, key=int)]
+        known = earlier.get(folder["folder_id"], {})
+        at_use = {use: known.get(use) or version for use, version in folder["version_at_use"].items()}
         folder["version_at_use"] = at_use
-        folder["version_hash"] = hashes[-1]
-        folder["versions_used"] = list(dict.fromkeys(digest for digest in hashes if digest))
+        folder["version_hash"] = list(at_use.values())[-1]
+        folder["versions_used"] = list(dict.fromkeys(at_use.values()))  # None: unknown
 
 
 # --- reading the session ---------------------------------------------------
@@ -251,19 +263,27 @@ def kind_of(row):
 
 
 def read_session(rows, uses, written):
-    """Adds to `uses` what the session really used, as (kind, name, base directory), and to `written` its files.
+    """Adds to `uses` what the session really used, by the id of the tool call or row, and to `written` its files.
 
     A name in someone's text is not use. Proof is a tool call that worked, or the instructions that Claude Code
     adds when a skill starts.
     """
-    calls, skills = {}, {}
+    calls = {}
     command = None  # the slash command typed just before
+
+    def use(id, kind, name, time, base=None):
+        uses[id] = {"kind": kind, "name": name, "base": base, "time": time or ""}
+
     for number, row in enumerate(rows):
-        if row["type"] == "agent-setting":  # `claude --agent <name>`
-            uses.append(("agents", row.get("agentSetting"), None))
+        now = row.get("timestamp")
+        if row["type"] == "agent-setting":  # `claude --agent <name>`; the row has no id or time
+            name = row.get("agentSetting")
+            use(f"agent-setting {name}", "agents", name, None)
         elif row["type"] == "assistant":
             command = None
-            calls.update((block.get("id"), block) for block in blocks_of(row) if block.get("type") == "tool_use")
+            for block in blocks_of(row):
+                if block.get("type") == "tool_use":
+                    calls[block.get("id")] = {**block, "time": now}
         elif row["type"] == "user":
             for block in blocks_of(row):
                 if block.get("type") == "text":
@@ -273,21 +293,22 @@ def read_session(rows, uses, written):
                         command = typed and typed[1]
                     elif text.startswith(SKILL_BODY):
                         base = text.split("\n", 1)[0][len(SKILL_BODY) :].strip()
-                        call = row.get("sourceToolUseID")
-                        name = input_of(calls.get(call)).get("skill") or command or os.path.basename(base)
-                        skills[call or number] = ("skills", name, base)
+                        id = row.get("sourceToolUseID")
+                        call = calls.get(id, {})
+                        name = input_of(call).get("skill") or command or os.path.basename(base)
+                        use(id or row.get("uuid") or f"row {number}", "skills", name, call.get("time") or now, base)
                 elif block.get("type") == "tool_result" and not block.get("is_error"):
                     id = block.get("tool_use_id")
-                    tool, given = calls.get(id, {}).get("name"), input_of(calls.get(id))
+                    call = calls.get(id, {})
+                    tool, given = call.get("name"), input_of(call)
                     if tool == "Skill":
-                        skills[id] = ("skills", given.get("skill"), None)  # its instructions follow
+                        use(id, "skills", given.get("skill"), call["time"])  # its instructions follow
                     elif tool in ("Agent", "Task"):
-                        uses.append(("agents", given.get("subagent_type"), None))
+                        use(id, "agents", given.get("subagent_type"), call["time"])
                     elif tool in WRITING_TOOLS:
                         path = given.get("file_path") or given.get("notebook_path")
                         if path:
                             written.append(path)
-    uses += skills.values()
 
 
 def blocks_of(row):
@@ -299,7 +320,7 @@ def blocks_of(row):
 
 
 def input_of(call):
-    given = (call or {}).get("input")
+    given = call.get("input")
     return given if isinstance(given, dict) else {}
 
 
@@ -308,25 +329,33 @@ def input_of(call):
 
 def match_folders(registry, uses):
     """The registered folders that were used. Not `certain`: another folder fits just as well."""
-    matches = [(find_folders(registry, *use), use[2]) for use in uses]
-    certain = {fitting[0]["folder_id"] for fitting, _ in matches if len(fitting) == 1}
-    found, uses_of = {}, Counter()
-    for fitting, base in matches:
+    in_order = sorted(uses.items(), key=lambda item: item[1]["time"])
+    matches = [(id, use, find_folders(registry, use["kind"], use["name"], use["base"])) for id, use in in_order]
+    certain = {fitting[0]["folder_id"] for _, _, fitting in matches if len(fitting) == 1}
+    found = {}
+    for id, use, fitting in matches:
         # If the rest of the session shows which of them it was, it was that one here too.
         for entry in [e for e in fitting if e["folder_id"] in certain] or fitting:
-            id = entry["folder_id"]
-            uses_of[id] += 1
-            folder = found.setdefault(id, {"folder_id": id, "certain": id in certain, "base_dirs": []})
-            if base and base not in folder["base_dirs"]:
-                folder["base_dirs"].append(base)
-    for entry in registry:
-        folder = found.get(entry["folder_id"])
-        if folder:
-            root = find_root(entry, folder)
-            folder["root"] = str(root) if root else None
-            # The version now, by the number of the last use. keep_versions() adds those of earlier uses.
-            folder["version_at_use"] = {str(uses_of[entry["folder_id"]]): hash_folder(root) if root else None}
-    return sorted(found.values(), key=lambda folder: not folder["certain"])
+            found.setdefault(entry["folder_id"], (entry, {}))[1][id] = use
+    folders = [describe(entry, its_uses, id in certain) for id, (entry, its_uses) in found.items()]
+    return sorted(folders, key=lambda folder: not folder["certain"])
+
+
+def describe(entry, uses, certain):
+    """How the session used one registered folder: which copy of it, and its version at each use."""
+    bases = list(dict.fromkeys(use["base"] for use in uses.values() if use["base"]))
+    roots = {root_of(entry, base) for base in bases} if certain else set()
+    root = roots.pop() if len(roots) == 1 else None
+    version = hash_folder(root) if root else None
+    changes = list_changes(root) if version else []
+    return {
+        "folder_id": entry["folder_id"],
+        "certain": certain,
+        "base_dirs": bases,
+        "root": str(root) if root else None,
+        # The version now is what was used, unless something changed since. keep_versions() completes this.
+        "version_at_use": {id: None if changed_since(changes, use["time"]) else version for id, use in uses.items()},
+    }
 
 
 def find_folders(registry, kind, name, base):
@@ -364,12 +393,6 @@ def hash_file(path):
         return None
 
 
-def find_root(entry, folder):
-    """The copy of the registered folder that was used, or None if that is unclear."""
-    roots = {root_of(entry, base) for base in folder["base_dirs"]} if folder["certain"] else set()
-    return roots.pop() if len(roots) == 1 else None
-
-
 def root_of(entry, base):
     """The whole folder around a skill, or None if the skill was installed by itself."""
     roots, registered = possible_roots(base), Path(entry["path"]).resolve()
@@ -388,10 +411,11 @@ def hash_folder(root):
     """The same hash as folders.hash_folder, or None if the folder is too large or can't be read."""
     try:
         paths = list(islice(walk(root, [root]), MAX_FOLDER_FILES + 1))
-        if len(paths) > MAX_FOLDER_FILES or sum(path.stat().st_size for path in paths) > MAX_FOLDER_BYTES:
+        files = [path for path in paths if path.is_file()]
+        if len(paths) > MAX_FOLDER_FILES or sum(path.stat().st_size for path in files) > MAX_FOLDER_BYTES:
             return None
         total = hashlib.sha256()
-        for rel, path in sorted((path.relative_to(root).as_posix(), path) for path in paths):
+        for rel, path in sorted((path.relative_to(root).as_posix(), path) for path in files):
             executable = bool(path.stat().st_mode & stat.S_IXUSR)
             total.update(os.fsencode(rel) + b"\0" + hashlib.sha256(path.read_bytes()).digest() + bytes([executable]))
         return total.hexdigest()
@@ -399,9 +423,48 @@ def hash_folder(root):
         return None
 
 
+def list_changes(root):
+    """For each file and directory, when it last changed, and when the junk directly in it did.
+
+    To be read after the hash, so that an edit made meanwhile is noticed too.
+    """
+    try:
+        changes = []
+        for path in walk(root, [root]):
+            junk = [child for child in path.iterdir() if child.name in JUNK] if path.is_dir() else []
+            changes.append((changed_at(path), max(map(changed_at, junk), default=0)))
+        return changes
+    except OSError:
+        return [(time.time(), 0)]  # something was removed just now
+
+
+def changed_at(path):
+    """Seconds since 1970. An edit can restore the modification time (`cp -p`), but not the change time."""
+    info = path.stat()
+    return max(info.st_mtime, info.st_ctime)
+
+
+def changed_since(changes, moment):
+    """Whether the folder may have changed after this moment, a row's timestamp.
+
+    New junk changes the time of its directory, so running a skill's own Python script would look like an edit. A
+    directory's time therefore doesn't count if junk in it changed after the moment too. The limit of that: a file
+    that was removed from such a directory goes unnoticed. New and edited files have a new time of their own.
+    """
+    try:
+        moment = datetime.fromisoformat(moment.replace("Z", "+00:00")).timestamp()  # Python 3.9 doesn't know the Z
+    except ValueError:
+        return True  # no time is recorded
+    return any(changed > moment and junk <= moment for changed, junk in changes)
+
+
 def walk(directory, parents):
-    """As in folders.py: no junk, no links that leave the folder. `parents` are the real paths down to here."""
+    """The directories and files of a folder, as in folders.py: no junk, no links that leave it.
+
+    `parents` are the real paths down to here.
+    """
     root = parents[0]
+    yield directory
     for path in directory.iterdir():
         if path.is_symlink() and not path.exists():
             continue

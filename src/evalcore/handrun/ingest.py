@@ -8,7 +8,7 @@ import sqlite3
 from pathlib import Path
 
 from evalcore import folders, trace
-from evalcore.handrun import hook
+from evalcore.handrun import hook, write_atomic
 from evalcore.runqueue import new_run_id
 from evalcore.store import Store
 from evalcore.trace import Trace
@@ -29,10 +29,13 @@ def ingest(store: Store) -> dict:
         taken.mkdir(exist_ok=True)
         _undo_unfinished(store, taken)
         waiting = _entries(taken)
-        with hook.locked(inbox):
-            hook.clean_up(inbox)
-            names = {entry.name for entry in waiting}  # their newer entries wait for the next time
-            waiting += [e.rename(taken / e.name) for e in _entries(inbox) if e.name not in names]
+        try:
+            with hook.locked(inbox):
+                hook.clean_up(inbox)
+                names = {entry.name for entry in waiting}  # their newer entries wait for the next time
+                waiting += [e.rename(taken / e.name) for e in _entries(inbox) if e.name not in names]
+        except TimeoutError as error:
+            report["problems"].append({"entry": inbox.name, "reason": f"Will be tried again: {error}"})
         for entry in waiting:
             try:
                 run_id = _ingest_entry(store, entry)
@@ -92,9 +95,11 @@ def _store_run(store: Store, entry: Path, meta: dict, parsed: Trace) -> tuple[st
         if hook.progress_of(stored) >= hook.progress_of(meta):
             return last["id"], False  # from an older event, whose hook was slower
         hook.keep_versions(meta, stored)
+        # In the entry itself: after a crash it is ingested again, and `stored` may be gone by then.
+        write_atomic(entry / "meta.json", json.dumps(meta, indent=1).encode())
         if _what_is_graded(entry, parsed) == _what_is_graded(run_dir):
             _update(store, last["id"], measured)
-            _put_files(store, last["id"], entry, meta)
+            _put_files(store, last["id"], entry)
             return last["id"], False
 
     used = next(folder for folder in meta["folders"] if folders.get(store, folder["folder_id"]))
@@ -125,7 +130,7 @@ def _store_run(store: Store, entry: Path, meta: dict, parsed: Trace) -> tuple[st
         store.execute(
             f"INSERT INTO runs ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})", tuple(values.values())
         )
-    _put_files(store, run_id, entry, meta)
+    _put_files(store, run_id, entry)
     return run_id, True
 
 
@@ -135,12 +140,11 @@ def _update(store: Store, run_id: str, values: dict) -> None:
     )
 
 
-def _put_files(store: Store, run_id: str, entry: Path, meta: dict) -> None:
+def _put_files(store: Store, run_id: str, entry: Path) -> None:
     """Copy the entry to the run's folder. What was there stays in `.old-<run id>` until the database has the run."""
     run_dir, new, old = store.path("runs", run_id), entry.with_name(f".new-{run_id}"), entry.with_name(f".old-{run_id}")
     shutil.rmtree(new, ignore_errors=True)
     shutil.copytree(entry, new)
-    (new / "meta.json").write_text(json.dumps(meta, indent=1))
     if run_dir.exists():
         run_dir.rename(old)
     else:
