@@ -12,16 +12,14 @@ Real run folders and the fake `claude`; nothing of ours is mocked. What these te
 import hashlib
 import json
 import re
-import shlex
 import shutil
-import sys
 from pathlib import Path
 
 import pytest
+from fake_programs import fake_claude
 from run_dirs import GL_AGENT, built, call, failed, make_run, pdf, skill, subagent, unanswered, xlsx
 from run_dirs import answering as answer_of
 
-FAKE = Path(__file__).resolve().parents[1] / "fixtures" / "fake_claude.py"
 RESETS_AT = 1797934800
 CALL_COST = 0.0125  # what the fake reports
 BALANCES = "mcp__internal-gl__get_balances"
@@ -88,11 +86,10 @@ def shipped(grader):
 
 
 class Claude:
-    """The fake `claude`. The grader gives its child a clean environment, so a launcher sets the fake's variables."""
+    """The fake `claude`: the answers it gives and the calls it got."""
 
-    def __init__(self, folder, launcher):
-        self.log, self.rules, self.binary = folder / "calls.jsonl", folder / "script.json", folder / "claude"
-        self.binary.symlink_to(launcher)
+    def __init__(self, folder):
+        self.log, self.rules, self.binary = folder / "calls.jsonl", folder / "script.json", fake_claude(folder)
         self.script()
 
     def script(self, *rules):
@@ -109,23 +106,11 @@ class Claude:
         return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
 
 
-@pytest.fixture(scope="session")
-def launcher(tmp_path_factory):
-    """One file for all tests, because macOS scans every new executable. It looks beside the link that started it."""
-    path = tmp_path_factory.mktemp("launcher") / "claude"
-    variables = 'FAKE_CLAUDE_LOG="${0%/*}/calls.jsonl" FAKE_CLAUDE_SCRIPT="${0%/*}/script.json"'
-    path.write_text(
-        f'#!/bin/sh\nexport {variables}\nexec {shlex.quote(sys.executable)} {shlex.quote(str(FAKE))} "$@"\n'
-    )
-    path.chmod(0o755)
-    return path
-
-
 @pytest.fixture
-def claude(tmp_path, monkeypatch, launcher):
+def claude(tmp_path, monkeypatch):
     folder = tmp_path / "fake claude"
     folder.mkdir()
-    fake = Claude(folder, launcher)
+    fake = Claude(folder)
     monkeypatch.setenv("EVALCORE_CLAUDE_BIN", str(fake.binary))
     return fake
 
