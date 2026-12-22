@@ -17,7 +17,10 @@ MAIN = "main"
 AGENT_TOOLS = ("Agent", "Task")  # Task is the older name
 SKILL_BODY = "Base directory for this skill:"
 LOCAL_COMMAND = "<local-command-"
-NOT_TYPED = (LOCAL_COMMAND, "<task-notification>")
+NOTIFICATION = "<task-notification>"
+INTERRUPTED = "[Request interrupted by user"
+DENIED = re.compile(r"Permission to use .+ has been denied")
+ENDED_EARLY = "The run ended early: the log stops before the final answer."
 FILE_INPUTS = ("file_path", "path", "notebook_path", "command")
 LOADED = ("skills", "agents", "mcp_servers", "plugins", "tools")
 TITLE_LENGTH = 100
@@ -80,7 +83,7 @@ def parse_stream(run_dir, rows, skipped, stages):
     last = results[-1] if results else {}
 
     builder = StepBuilder()
-    prompt = read_prompt(run_dir)
+    prompt = read_json(run_dir / "meta.json").get("prompt")
     if prompt:
         builder.add_prompt(prompt)
         command = re.match(r"/(\S+)", prompt)
@@ -93,14 +96,12 @@ def parse_stream(run_dir, rows, skipped, stages):
     kinds = [r.get("subtype") if r.get("type") == "system" else r.get("type") for r in rows]
     ended_early = next((k for k in reversed(kinds) if k in ("init", "assistant", "result")), None) != "result"
     answers = [r["result"] for r in results if r.get("result") and not r.get("is_error")]
-    final_text = answers[-1] if answers and not ended_early else builder.last_main_text()
-
     if ended_early:
-        error = "The run ended early: the log has no final result."
+        error, final_text = ENDED_EARLY, builder.last_main_text()
     elif last.get("is_error"):
-        error = str(last.get("result") or last.get("subtype"))
+        error, final_text = str(last.get("result") or last.get("subtype")), ""
     else:
-        error = None
+        error, final_text = None, answers[-1] if answers else builder.last_main_text()
 
     denied = {d["tool_use_id"]: d for r in results for d in r.get("permission_denials") or []}
     model_usage = list((last.get("modelUsage") or {}).values())
@@ -129,37 +130,59 @@ def parse_stream(run_dir, rows, skipped, stages):
 
 
 def parse_transcript(run_dir, rows, skipped, stages):
-    builder = StepBuilder(typed_prompts=True)
-    for row in rows:
-        builder.read(row, None)
-
-    all_rows = list(rows)
+    agent_files = {}
     for path in sorted((run_dir / "subagents").glob("agent-*.jsonl")):
-        agent_rows, agent_skipped = read_rows(path)
-        meta_path = path.with_suffix(".meta.json")
-        meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
-        for row in agent_rows:
-            builder.read(row, meta.get("toolUseId") or path.stem, meta.get("agentType"))
-        all_rows += agent_rows
+        agent_files[path], agent_skipped = read_rows(path)
         skipped += agent_skipped
+    all_rows = [*rows, *(row for agent_rows in agent_files.values() for row in agent_rows)]
+    calls = agent_calls(all_rows)
 
-    final_text = builder.last_main_text()
+    builder = StepBuilder(is_transcript=True)
+    for row in rows:
+        builder.read(row, calls.get(row.get("agentId"), "sidechain") if row.get("isSidechain") else None)
+    for path, agent_rows in agent_files.items():
+        meta = read_json(path.with_suffix(".meta.json"))
+        parent = meta.get("toolUseId") or calls.get(path.stem.removeprefix("agent-")) or path.stem
+        for row in agent_rows:
+            builder.read(row, parent, meta.get("agentType"))
+
+    error = builder.transcript_error()
+    final_text = "" if error else builder.last_main_text()
+    steps = finish_steps(builder, final_text, False, stages, fake_tool_names(run_dir))
+    main_rows = [r for r in rows if not r.get("isSidechain")]
     costs = [r for r in rows if r.get("type") == "cost-state"]
     cost = costs[-1] if costs else {}
     tokens_in, tokens_out = count_tokens(all_rows)
     return Trace(
-        steps=finish_steps(builder, final_text, False, stages, fake_tool_names(run_dir)),
+        steps=steps,
         final_text=final_text,
-        model=first_model(rows),
+        model=first_model(main_rows),
         cli_version=next((r["version"] for r in rows if r.get("version")), None),
         cost_usd=cost.get("totalCostUSD"),
         tokens_in=tokens_in,
         tokens_out=tokens_out,
-        duration_ms=cost.get("totalDuration") or elapsed_ms(rows),
-        num_turns=len({message_of(r).get("id") for r in rows if r.get("type") == "assistant"}),
+        duration_ms=cost.get("totalDuration") or elapsed_ms(main_rows),
+        num_turns=len({message_of(r).get("id") for r in main_rows if r.get("type") == "assistant"}),
         loaded={key: [] for key in LOADED},  # a transcript doesn't say
+        denials=[
+            {"tool": {"skill": "Skill", "agent": "Agent"}.get(s.kind, s.name), "input": s.input}
+            for s in steps
+            if s.is_error and DENIED.match(s.output or "")
+        ],
+        error=error,
         skipped_lines=skipped,
     )
+
+
+def agent_calls(rows):
+    """Agent id to the id of the call that started it, from the results of those calls."""
+    calls = {}
+    for row in rows:
+        agent_id = details_of(row).get("agentId")
+        for block in blocks_of(row) if agent_id else []:
+            if block.get("type") == "tool_result":
+                calls.setdefault(agent_id, block["tool_use_id"])
+    return calls
 
 
 # --- messages to steps -----------------------------------------------------
@@ -168,30 +191,46 @@ def parse_transcript(run_dir, rows, skipped, stages):
 class StepBuilder:
     """Collects steps per parent call. The main session's parent is None."""
 
-    def __init__(self, typed_prompts=False):
-        self.typed_prompts = typed_prompts  # only transcripts record what the user typed
+    def __init__(self, is_transcript=False):
+        self.is_transcript = is_transcript  # only transcripts record what the user typed
         self.by_parent: dict[str | None, list[Step]] = {None: []}
         self.agent_types: dict[str, str] = {}
         self.calls: dict[str, Step] = {}
         self.launched: list[Step] = []  # background agents, whose result only says that they started
-        self.bodiless: list[tuple[str | None, Step]] = []  # skill steps waiting for their instructions
-        self.command: str | None = None  # the last typed slash command
+        self.reports: dict[str, tuple[str, bool]] = {}  # call id to a background agent's (output, is_error)
+        self.loading: dict[str | None, Step] = {}  # per parent, the skill whose instructions may come next
+        self.command: str | None = None  # the slash command typed just before
+        self.failures: dict[int, str] = {}  # number of main steps so far to what went wrong at that point
 
     def read(self, row, parent, agent_type=None):
         if parent and agent_type:
             self.agent_types[parent] = agent_type
-        if row.get("type") == "assistant":
+        kind = row.get("type")
+        if kind == "assistant":
+            self.loading.pop(parent, None)
+            if parent is None:
+                self.command = None
             for block in blocks_of(row):
                 self.read_assistant_block(block, parent)
-        elif row.get("type") == "user":
+            if parent is None and row.get("isApiErrorMessage"):
+                self.failures[len(self.by_parent[None])] = flatten(blocks_of(row))
+        elif kind == "user":
             for block in blocks_of(row):
                 if block.get("type") == "tool_result":
-                    self.add_result(block, row)
-            text = flatten([b for b in blocks_of(row) if b.get("type") != "tool_result"])
-            if text.startswith(SKILL_BODY):
-                self.add_skill_body(text, parent)
-            elif self.typed_prompts and parent is None:
-                self.read_typed(text, row)
+                    self.add_result(block, row, parent)
+            self.read_user_text(flatten([b for b in blocks_of(row) if b.get("type") != "tool_result"]), row, parent)
+        elif kind == "attachment" and (row.get("attachment") or {}).get("type") == "queued_command":
+            self.read_user_text(flatten(row["attachment"].get("prompt")), row, parent)
+        elif kind == "system" and row.get("subtype") == "task_notification":
+            self.add_report(row.get("tool_use_id"), row.get("status"), row.get("summary"))
+
+    def read_user_text(self, text, row, parent):
+        if text.startswith(SKILL_BODY):
+            self.add_skill_body(text, row, parent)
+        elif text.startswith(NOTIFICATION):
+            self.read_notification(text)
+        elif self.is_transcript and parent is None:
+            self.read_typed(text, row)
 
     def read_assistant_block(self, block, parent):
         if block.get("type") == "text" and block["text"].strip():
@@ -208,54 +247,77 @@ class StepBuilder:
         if name == "Skill":
             step.kind, step.name = "skill", given.get("skill")
             step.title = step.name or name
-            self.bodiless.append((parent, step))
         elif name in AGENT_TOOLS:
             step.kind, step.name = "agent", given.get("subagent_type") or "general-purpose"
         self.calls[step.tool_use_id] = step
         self.add(step, parent)
 
-    def add_result(self, block, row):
-        step = self.calls.get(block.get("tool_use_id"))
-        if not step:
-            return
+    def add_result(self, block, row, parent):
+        id = block.get("tool_use_id")
+        if id not in self.calls:  # the line with the call is lost
+            self.add_call({"id": id, "name": "unknown"}, parent)
+        step = self.calls[id]
         step.output = flatten(block.get("content"))
         step.is_error = bool(block.get("is_error"))
-        details = row.get("tool_use_result") or row.get("toolUseResult")
-        if isinstance(details, dict) and details.get("status") == "async_launched":
+        if step.kind == "skill":
+            self.loading[parent] = step
+        if details_of(row).get("status") == "async_launched":
             self.launched.append(step)
+
+    def read_notification(self, text):
+        def tag(name):
+            found = re.search(f"<{name}>(.*?)</{name}>", text, re.DOTALL)
+            return found and found[1]
+
+        report = re.search(r"<result>(.*)</result>", text, re.DOTALL)
+        self.add_report(tag("tool-use-id"), tag("status"), report[1] if report else tag("summary"))
+
+    def add_report(self, id, status, output):
+        self.reports[id] = (output, status != "completed")
 
     def add_prompt(self, text):
         self.add(Step("prompt", title="Prompt", text=text))
 
     def add_skill(self, name, parent=None):
-        """A skill that a slash command loaded: there is no Skill call to carry it."""
+        """A skill without a Skill call: a slash command loaded it, or the agent starts with it."""
         step = Step("skill", name=name, title=name)
         self.add(step, parent)
-        self.bodiless.append((parent, step))
+        self.loading[parent] = step
 
-    def add_skill_body(self, text, parent):
-        directory = Path(text.splitlines()[0].removeprefix(SKILL_BODY).strip()).name
-        if not any(p == parent and not s.is_error for p, s in self.bodiless):
-            self.add_skill(self.command or directory, parent)
-            self.command = None
-        waiting = [s for p, s in self.bodiless if p == parent and not s.is_error]
-        step = next((s for s in waiting if (s.name or "").split(":")[-1] == directory), waiting[0])
+    def add_skill_body(self, text, row, parent):
+        """Transcripts name the call. In a stream the body follows its call's result."""
+        step = self.calls.get(row.get("sourceToolUseID")) or self.loading.get(parent)
+        if not step:
+            directory = Path(text.splitlines()[0].removeprefix(SKILL_BODY).strip()).name
+            self.add_skill(self.command if parent is None and self.command else directory, parent)
+            step = self.loading[parent]
         step.output = text
-        self.bodiless = [(p, s) for p, s in self.bodiless if s is not step]
+        self.loading.pop(parent, None)
 
     def read_typed(self, text, row):
         main = self.by_parent[None]
         if text.startswith(LOCAL_COMMAND) and self.command and main[-1].kind == "prompt":
             main.pop()  # /clear and the like: the CLI answered it, not the agent
             self.command = None
-        if not text.strip() or text.startswith(NOT_TYPED) or row.get("isMeta") or row.get("isCompactSummary"):
+        if text.startswith(INTERRUPTED):
+            self.failures[len(main)] = "Interrupted by the user."
+            return
+        if not text.strip() or text.startswith(LOCAL_COMMAND) or row.get("isMeta") or row.get("isCompactSummary"):
             return
         command = re.search(r"<command-name>/?(.*?)</command-name>", text)
         self.command = command[1] if command else None
         if command:
             args = re.search(r"<command-args>(.*?)</command-args>", text, re.DOTALL)
             text = f"/{command[1]} {args[1] if args else ''}".strip()
+        self.loading.pop(None, None)
         self.add_prompt(text)
+
+    def transcript_error(self):
+        """A session is finished if its last main step is an answer and nothing went wrong after it."""
+        main = self.by_parent[None]
+        if len(main) in self.failures:
+            return self.failures[len(main)]
+        return None if main and main[-1].kind == "text" else ENDED_EARLY
 
     def last_main_text(self):
         return next((s.text for s in reversed(self.by_parent[None]) if s.kind == "text"), "")
@@ -275,8 +337,7 @@ def finish_steps(builder, final_text, has_result, stages, fakes):
         final = [Step("final", title="Final answer", text=final_text)]
 
     for step in builder.launched:
-        said = [s.text for s in builder.by_parent.get(step.tool_use_id, []) if s.kind == "text"]
-        step.output = said[-1] if said else None
+        step.output, step.is_error = builder.reports.get(step.tool_use_id, (None, False))
 
     steps = []
 
@@ -352,14 +413,23 @@ def read_rows(path):
     return rows, skipped
 
 
-def read_prompt(run_dir):
-    path = run_dir / "meta.json"
-    return json.loads(path.read_text()).get("prompt") if path.exists() else None
+def read_json(path):
+    """An object from a file, or an empty one if the file is missing or damaged."""
+    try:
+        return json.loads(path.read_text())
+    except (FileNotFoundError, ValueError):
+        return {}
 
 
 def fake_tool_names(run_dir):
     calls, _ = read_rows(run_dir / "tool_calls.jsonl")
     return {f"mcp__{c['server']}__{c['tool']}" for c in calls}
+
+
+def details_of(row):
+    """The structured form of a tool result. Some tools give a string or a list instead."""
+    details = row.get("tool_use_result") or row.get("toolUseResult")
+    return details if isinstance(details, dict) else {}
 
 
 def message_of(row):

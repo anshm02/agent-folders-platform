@@ -11,3 +11,10 @@
 | 7 | The lead wrote `pyproject.toml`, `.gitignore` additions and `scripts/*.sh` | Set-up only, no product behaviour. |
 | 8 | Test definitions for samples live in `samples/<id>/cases/`, not `tests/` | The role guards treat `tests/` as code tests. |
 | 9 | `.gitignore` is committed; your other untracked files aren't | It keeps run data and the healthcare folder out of git. |
+| 10 | **Overrun:** at one point four slices were open at once (trace, claude-cli, cases, rules), against the brief's limit of two | My mistake while filling waiting time. Each was in its own worktree with separate files, and nothing collided. From then on: at most two. |
+| 11 | Hand-run logs drop Claude Code's account rows (`session-owner`, `credential_org`) before storing | They identify your account and add nothing to grading. Everything else is stored raw. |
+| 12 | The grader's answer-key run copies live in `data/` (git-ignored); only labels are committed | You asked for no run data in git, and healthcare runs quote the licensed folder. Back up `data/answer_key/`. |
+| 13 | A tested folder's own hooks don't run in eval runs (`disableAllHooks`) | Hooks run outside the Bash sandbox, so a folder could reach your machine. None of the five samples has hooks. A folder that depends on hooks will need a container later. |
+| 14 | Re-importing a changed test returns it to draft; editing an approved test yourself keeps its approval | Approval has to mean that a person saw this content. |
+| 15 | Approval names the exact version that was reviewed | Otherwise an edit made in between would be approved unseen. |
+| 16 | **Incident:** a test-writer agent ran `rm -rf tmp*` in this build session's scratch folder and deleted about 17 temp folders made by other build agents, without checking them first | They were throwaway probe folders in `/private/tmp`, and can't be recovered. The repo, the worktrees and your files weren't touched. Agents are now told to delete only folders they created, by full name. |
