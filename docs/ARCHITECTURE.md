@@ -64,7 +64,7 @@ sequenceDiagram
   Grade-->>UI: verdict, reason, evidence, stage
 ```
 
-A rate limit puts the run back in the queue. It never counts as a failed test.
+A rate limit puts the run back in the queue. Problems that aren't the folder's fault (limits, a missing login, an unavailable model, a fake tool that didn't start) never count as a failed test.
 
 ## 3. How the AI grader is tuned
 
@@ -144,7 +144,8 @@ flowchart TB
 - **Would change it:** nothing planned. More rule types would shrink the AI's share further.
 
 ### A pass needs a quote that code can find
-- **Why:** the worst error is a false pass. A grader that must quote the run can't pass something that isn't there.
+- **Why:** the worst error is a false pass. Code checks that each quote really is in the run, so an invented one never counts.
+- **What it doesn't prove:** that the quote means what the grader says. So each quote is stored with its surrounding sentence or row, common traps ("not", "only if", a cut number) are refused, and the answer key measures how often the grader is still wrong.
 - **Rejected:** trusting the grader's stated confidence.
 - **Would change it:** held-out scores showing that this rule causes many false fails.
 

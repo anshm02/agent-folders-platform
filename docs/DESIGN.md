@@ -50,7 +50,9 @@ flowchart LR
 | `bundle.py` | `load(run_dir, case, stages=None) -> RunBundle(run_dir, case, trace, files, tool_calls)`: everything grading may look at |
 | `rules.py` | deterministic checks, one function per rule type; helpers in `calls.py`, `matching.py`, `tables.py`, `documents.py` (reads spreadsheets and PDFs in a process with a time limit) and `stored_workspace.py` (runs `command` and `sql` in the sandbox) |
 | `runner.py` | one try; `AgentRunner` protocol |
-| `jobs.py` | queue, concurrency, back-off, estimate |
+| `templates.py` | workspace templates, pinned by hash; a `build.py` only for the product's own samples |
+| `jobs.py`, `runqueue.py` | the worker, and every state change of the queue |
+| `estimates.py` | runs, time, tokens and cost before you start |
 | `grader/` | AI grader, versions, quote check, "Why it failed" |
 | `grading.py` | runs rules + AI grader for a run, stores grades, human overrides, regrade |
 | `results.py` | pass/fail/flaky, per-model totals, version compare |
