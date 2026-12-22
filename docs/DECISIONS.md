@@ -47,3 +47,5 @@
 | 43 | The installed hook command always succeeds and stays silent, even when the script is gone | Review showed that if this repo is moved, a missing script would exit with 2, which Claude Code reads as "don't stop yet". It would have disturbed every one of your sessions. |
 | 44 | A hand run belongs to the folder version of its last real use; earlier ones are listed | Using a skill, seeing a problem and editing the folder in the same session is normal work. The old output must not be credited to the new version. |
 | 45 | One agent removed 959 files called `xcrun_db-*` from your temp folder | They were cut-off copies of an Apple tool's cache, left by its own test probes, chosen by name, exact size and time. macOS makes that cache again by itself. |
+| 46 | When it isn't certain which folder version a hand run used, it gets none | For example when the skill was edited in the same turn it was used. "Unknown" is better than crediting old output to the new version. |
+| 47 | handrun had no approval after two review rounds. Safer option taken: all remaining points are fixed with tests first, and the lead checks them before merging | Same rule as 24 and 40. |
