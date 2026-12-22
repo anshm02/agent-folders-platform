@@ -157,6 +157,7 @@ Each run gets `<tmp>/agent-evals/<run_id>/` with `work/` (cwd), `plugin/<name>/`
 - Built-in tools: `Bash Read Write Edit Glob Grep Skill Agent`. No web tools.
 - Sandbox: reads denied for home, the runs root and other sessions' temp folders; writes only in `work/` and temp; empty network allowlist; no unsandboxed escape; fail closed. The plugin copy and what other sessions already had in `/tmp/claude-<uid>` can't be written. Entries created there after a run starts aren't covered: that folder is shared by Claude Code itself.
 - **File tools:** the Bash sandbox doesn't cover Read, Grep and Glob, and a skill's `allowed-tools: Read` lifts the permission rules. `--restricted` confines the file tools to `work/` and the plugin copy (`--add-dir`), and an `Edit` deny rule keeps that copy read-only. Proven live with decoy files: without the flag a skill read all of them, with it none.
+- **Temp folder:** the system temp folder is read-denied, because grader calls keep their files there; only the run's own folders inside it are readable. dbt, Python temp files and subagents still work under these settings, and subagents are confined in the same way (one live run).
 - Parts of a folder that start programs outside the sandbox are left out of the plugin copy: MCP servers, hooks, language servers, monitors. Hooks are also switched off (`disableAllHooks`; a live control run showed they fire without it).
 - The folder's own `.mcp.json` is never loaded: `--strict-mcp-config`, and the file is left out of the plugin copy.
 

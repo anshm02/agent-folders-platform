@@ -11,6 +11,7 @@
 ## 1. dbt-model
 **Workspace `shop`:** dbt project on DuckDB. Sources `raw_customers`, `raw_orders`, `raw_payments`; `stg_customers`, `stg_orders`, `stg_payments` (views, with YAML); `customers` (one row per customer) and `fct_orders` (one row per order, `amount` in dollars) as marts; exposure `finance_revenue_dashboard` depends on `fct_orders`. Amounts are stored in **cents** in raw, documented in YAML. Some orders are `returned`; some customers have no orders; some payments failed. `shop.duckdb` is built by a script and git-ignored, so the workspace is made on demand.
 **Stages:** look at the data · write · check.
+**Environment:** `DBT_PROFILES_DIR: "."`, `DBT_SEND_ANONYMOUS_USAGE_STATS: "false"`. dbt otherwise tries to send usage statistics; the sandbox blocks that, but the warning would distract the agent.
 
 | Test | Plants | Pass when |
 |---|---|---|
