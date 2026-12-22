@@ -1,0 +1,7 @@
+# Programs an eval run may use: dbt for the dbt sample, spreadsheet and PDF libraries for the others.
+dbt-core==1.12.8
+dbt-duckdb==1.12.0
+duckdb==2.0.1
+openpyxl==3.1.5
+pypdf==7.4.2
+reportlab==5.1.3

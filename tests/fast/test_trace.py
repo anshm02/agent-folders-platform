@@ -414,6 +414,25 @@ def test_stream_prompt_starting_with_a_slash_command(run_dir, command, skills):
     assert [s.name for s in trace.steps if s.kind == "skill"] == skills
 
 
+@pytest.mark.parametrize(
+    ("loaded", "steps"),
+    [
+        (["colour-words:colour-words"], ["colour-words:colour-words"]),
+        (["paint:colour-words", "colour-words"], ["colour-words"]),
+        (["paint:colour-words", "print:colour-words"], []),
+        (["paint:colour-words-extra"], []),
+    ],
+    ids=["short-for-one", "exact-name-wins", "two-plugins-share-it", "only-a-longer-name"],
+)
+def test_stream_slash_command_by_its_short_name(run_dir, loaded, steps):
+    # Seen live: `/colour-words` runs the skill that the init event lists as `colour-words:colour-words`.
+    rows = [init(skills=loaded), said(text("Red.")), result("Red.")]
+
+    trace = parse(run_dir(rows, prompt="/colour-words two"))
+
+    assert [s.name for s in trace.steps if s.kind == "skill"] == steps
+
+
 # --- subagents -------------------------------------------------------------
 
 

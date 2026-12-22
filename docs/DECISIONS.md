@@ -27,3 +27,7 @@
 | 23 | A rule that finds several matching files or sheets fails as ambiguous | Picking one could pass the wrong file. Prompts name their output files, so this should be rare. |
 | 24 | claude-cli had no approval after two review rounds. Safer option taken: all remaining findings are fixed with tests first, and the lead checks them before merging | The brief leaves this call to the lead. Nothing was waived. |
 | 25 | Cleanup kills whatever still works inside a run's own folder | That includes a terminal you opened there yourself. Run folders are temporary and in the system temp folder, so this should be rare; the README says so. |
+| 26 | A rate limit while grading keeps the run and repeats only the grading | Running the agent again would cost more and give a different run. |
+| 27 | "Not logged in" stops the batch as an infrastructure problem | It says nothing about the folder, so it must never look like a failed test. |
+| 28 | Every attempt keeps its own row and log, also after a rate limit | You can see what happened; only the last attempt of a try counts. |
+| 29 | A test with several tries passes only if all tries pass; some passes mean flaky | It follows the mockups ("Failed 2 of 3 tries"). |

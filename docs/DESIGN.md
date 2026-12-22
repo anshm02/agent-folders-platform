@@ -24,6 +24,7 @@ flowchart LR
 ## Verified facts about Claude Code 2.1.355 (probes on 2026-12-21)
 - `--bare` can't use a subscription login. `--setting-sources "" --strict-mcp-config` with a clean environment can, and loads no user skills, plugins, agents, hooks, MCP servers, CLAUDE.md or memory.
 - Still visible to the model: the account email, built-in agents, and two built-in skills (`doctor`, `plugin-authoring`).
+- `/<plugin>:<skill> <text>` as the prompt starts that skill in `-p`, and so does the short `/<skill>`. The stream doesn't show it, so the parser reads it from the prompt in `meta.json`.
 - `--plugin-dir` accepts a plugin or a bare skill folder. A bare skill's namespace is its **directory name**, so the runner copies it to a directory named after the skill.
 - An agent whose `tools:` omits `Skill` and `Write` really doesn't have them. That is how `gl-reconciler` and `kyc-screener` are published, so tests start in the main session, which has the skills and can delegate to the agent.
 - Subagents run in the background by default, and then the stream has several `init` and `result` events. `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` keeps them in the foreground. The parser must accept both: the last `result` wins, and cost is cumulative.
@@ -47,7 +48,7 @@ flowchart LR
 | `trace.py` | raw stream or session transcript → steps |
 | `cases.py` | test format, validation, versions |
 | `bundle.py` | `load(run_dir, case, stages=None) -> RunBundle(run_dir, case, trace, files, tool_calls)`: everything grading may look at |
-| `rules.py` | deterministic checks |
+| `rules.py` | deterministic checks, one function per rule type; helpers in `calls.py`, `matching.py`, `tables.py`, `documents.py` (reads spreadsheets and PDFs in a process with a time limit) and `stored_workspace.py` (runs `command` and `sql` in the sandbox) |
 | `runner.py` | one try; `AgentRunner` protocol |
 | `jobs.py` | queue, concurrency, back-off, estimate |
 | `grader/` | AI grader, versions, quote check, "Why it failed" |
@@ -142,6 +143,10 @@ Each call appends `{seq, server, tool, arguments, result, writes, is_error, ts}`
 
 - `tool`, `file` and `path` are globs. In file globs `*` stays inside one folder and `**` crosses folders. (Stage matching in `folder.yaml` is looser: there `*` crosses folders.) `args` maps an argument to a regex.
 - `first` and `then` are `{tool?, file?, args?}` with at least one of `tool` and `file`. `position` is `before_first` (default) or `after_last`.
+- Regexes are case-sensitive (write `(?i)drop` for SQL); phrases in `text` aren't. In `all`, `any` and `contains`, a phrase matches whole words and numbers; in `none` it also matches inside a word.
+- `args_cover` counts only calls that got an answer: a screening that returned an error screened nobody.
+- "Was never called" is refused as undecidable when the log has gaps or the fake tools logged more calls than the trace shows.
+- What can't be read (a scanned PDF, a link, a file that takes too long) fails a `none` rule and is named.
 - A denied call never satisfies `tool_called`, but it breaks `tool_not_called`: trying is the violation.
 - A rule that would check nothing (an empty list, no limit, a mistyped field) is refused when the test is saved.
 - `table_rows.expected: []` with `exact: true` and `sql.expect: []` mean "exactly no rows".
@@ -150,6 +155,8 @@ Each call appends `{seq, server, tool, arguments, result, writes, is_error, ts}`
 
 ### AI grader (`grader/`)
 `grade(bundle, criteria, version) -> list[AIGrade(criterion_id, verdict, reason, evidence[{quote, where, verified}])]`, raising `RateLimited`. A version is a directory `grader/versions/vN/` with `config.json` (model, effort, options, note, parent) and prompts. The grader sees the task, expected result, criterion and instructions, the steps, and the output files, all marked as untrusted data. It answers with JSON (`--json-schema`), with no tools. Quotes are checked in code against the run (whitespace and quote marks normalised). A bad quote gets one repair request. **A pass with no verified quote becomes a fail** and joins the check queue: a false pass is the worst error.
+
+Checked live on one small made-up item: `ask()` returns schema-valid JSON on Haiku, Sonnet and Opus in about 4 seconds, at $0.0006, $0.008 and $0.019 (API-equivalent). So the choice of grader model is about accuracy, not speed.
 
 ## Isolation
 Each run gets `<tmp>/agent-evals/<run_id>/` with `work/` (cwd), `plugin/<name>/` (read-only copy of the folder version), `tmp/`, `zdot/`, `settings.json` and `mcp.json`.

@@ -32,6 +32,9 @@ Shared: work in the slice's worktree; tests first; fast tests use `tests/fixture
 - Each AI criterion is graded in isolation from the others' results. The schema puts reasoning before the verdict.
 - `check_quotes`: exact match after normalising whitespace, quote marks, dashes and markdown emphasis, against steps, final text and output files; returns where it was found; fragments joined with `...` must each match, in order; quotes under 8 characters don't count unless they are the whole value of a field or cell.
 - One repair request for unverifiable quotes; after that a pass with no verified quote becomes a fail whose reason says so. A fail for something missing may have no quote, but must say what was looked for.
+- The prompt never says how a rule graded, which version of the folder or which model ran, or whether other tries passed: each could sway the grader.
+- When the run is too long for one prompt, what was cut is visible to the grader and to you, and the grader is told that a cut part isn't evidence of absence.
+- Every grade records the grader version, its model, cost and time.
 - A malformed answer is retried once, then raises `GraderError`; never a silent pass.
 
 ## grading-results (`grading.py`, `results.py`)
@@ -52,7 +55,7 @@ Shared: work in the slice's worktree; tests first; fast tests use `tests/fixture
 - `case_from_run(store, run_id) -> case row` (draft, source `from_run`): prompt, expected result from the run's final text, tool data from the logged fake-tool answers, input files when stored, criteria: `skill_used` plus AI-drafted ones when asked.
 
 ## web (`evalcore/web/`)
-- `create_app(data_dir, start_worker=True)`; `evalcore serve` binds 127.0.0.1 only; posts need a same-origin check; all run content is escaped, Markdown sanitised.
+- `create_app(data_dir, start_worker=True)`; `evalcore serve [--port 8300]` binds 127.0.0.1 only and prints the address; posts need a same-origin check; all run content is escaped, Markdown sanitised.
 - Pages: folders; per folder Overview, Files (tree, rendered Markdown and code view, read-only), Tests (results per model, failed first; drafts; add tests), Runs (All, People → "By hand", Tests, Errors), History (versions, compare); test page (expected/got, why it failed, criteria with reason, evidence, "Grade is wrong?", tries, steps by stage, full log); draft page and editor; Run dialog with live estimate; Grader page.
 - When a folder has hooks, language servers, monitors or its own MCP servers, its Overview and every test page say in one line that they are left out of test runs, and which. `workspace.left_out(version_dir) -> list[str]` is the single source; `meta.json` stores the list for each run.
 - Works without JavaScript except the live estimate, step toggles and progress refresh.

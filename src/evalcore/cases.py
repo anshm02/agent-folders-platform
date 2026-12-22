@@ -81,6 +81,8 @@ def _yes_or_no(value) -> str | None:
 
 
 def _regex(value) -> str | None:
+    if value == "":
+        return "is empty, and an empty regex matches everything"
     try:
         re.compile(value)
     except (re.error, TypeError) as error:
@@ -348,14 +350,15 @@ def _criteria_problems(criteria, stages: list[dict]) -> Iterator[str]:
                 yield f"{where}: an AI criterion needs 'instructions'"
         elif kind == "rule":
             uses_skill = uses_skill or (isinstance(rule, dict) and rule.get("type") == "skill_used")
-            yield from (f"{where}: {problem}" for problem in _rule_problems(rule))
+            yield from (f"{where}: {problem}" for problem in rule_problems(rule))
         else:
             yield f"{where}: 'kind' must be 'rule' or 'ai', not {kind!r}"
     if not uses_skill:
         yield "criteria: at least one must be a 'skill_used' rule"
 
 
-def _rule_problems(rule) -> Iterator[str]:
+def rule_problems(rule) -> Iterator[str]:
+    """Everything wrong with one rule. Nothing means that `rules.evaluate` can run it."""
     if not isinstance(rule, dict):
         yield "'rule' must be a mapping with a 'type'"
         return

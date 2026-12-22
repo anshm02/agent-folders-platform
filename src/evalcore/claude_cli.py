@@ -125,13 +125,7 @@ def run(
             command, cwd=cwd, env=_with_node(env, binary), stdin=stdin, stdout=stdout, stderr=stderr,
             start_new_session=True,
         )  # fmt: skip
-        descendants: dict[int, str] = {}
-        try:
-            timed_out = not _wait(process, started + timeout_s, descendants)
-        finally:
-            _stop_group(process)
-            _record_descendants(process, descendants)
-            kill_processes(descendants)
+        timed_out = not wait_and_stop(process, timeout_s)
         duration_ms = round((time.monotonic() - started) * 1000)
         stderr.seek(max(0, stderr.seek(0, os.SEEK_END) - STDERR_TAIL_BYTES))
         stderr_tail = stderr.read().decode(errors="replace")
@@ -156,8 +150,22 @@ def _with_node(env: dict[str, str], binary: str) -> dict[str, str]:
     return env
 
 
+def wait_and_stop(process: subprocess.Popen, timeout_s: float) -> bool:
+    """Wait for the end, then stop everything the process started. False if the time ran out.
+
+    The process must lead its own session.
+    """
+    descendants: dict[int, str] = {}
+    try:
+        return _wait(process, time.monotonic() + timeout_s, descendants)
+    finally:
+        _stop_group(process)
+        _record_descendants(process, descendants)
+        kill_processes(descendants)
+
+
 def _wait(process: subprocess.Popen, deadline: float, descendants: dict[int, str]) -> bool:
-    """Wait for the end, noting what claude starts meanwhile. False when the deadline comes first."""
+    """Wait for the end, noting what it starts meanwhile. False when the deadline comes first."""
     while True:
         _record_descendants(process, descendants)
         remaining = deadline - time.monotonic()
@@ -171,9 +179,9 @@ def _wait(process: subprocess.Popen, deadline: float, descendants: dict[int, str
 
 
 def _record_descendants(process: subprocess.Popen, descendants: dict[int, str]) -> None:
-    """Add every process below claude to `descendants` (id → start time).
+    """Add every process below this one to `descendants` (id → start time).
 
-    A process that leaves claude's group can only be found through its parent. If the parent starts
+    A process that leaves the group can only be found through its parent. If the parent starts
     it and exits between two polls, it is missed; `kill_processes_in` is the second net.
     """
     table = _processes()
@@ -239,7 +247,7 @@ def _kill(pid: int) -> None:
 
 
 def _stop_group(process: subprocess.Popen) -> None:
-    """Stop claude and what it started. It is asked first, so it can stop its own shells."""
+    """Stop the process and what it started. It is asked first, so it can stop its own shells."""
     if process.poll() is None:
         _signal_group(process.pid, signal.SIGTERM)
         try:
