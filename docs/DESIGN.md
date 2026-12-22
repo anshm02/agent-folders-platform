@@ -56,10 +56,19 @@ flowchart LR
 | `grader/` | AI grader, versions, quote check, "Why it failed" |
 | `grading.py` | runs rules + AI grader for a run, stores grades, human overrides, regrade |
 | `results.py` | pass/fail/flaky, per-model totals, version compare |
-| `drafting.py` | AI-drafted tests, run → test |
+| `asking.py` | one question to a model with a fixed answer form and one retry; used by the grader and by drafting |
+| `drafting/` | AI-drafted tests, run → test, checks for a session; its prompts are files in `drafting/prompts/` |
 | `handrun/` | hook script, install/uninstall, ingest |
 | `web/` | pages |
 | `cli.py` | `evalcore …` |
+
+### Drafting
+- `draft_tests` asks for 1 to 10 tests in one call and returns `{cases, dropped, cost_usd, duration_ms}`; `DraftJobs` runs it in the background. A cost that isn't fully known is `None`.
+- A draft is checked like any test, plus: its tool data must fit the fake tools, and skill or agent names must exist in the folder. There is one repair request; what is still wrong is dropped and named with its reason. A repair with another number of items isn't used, because nobody can tell which is which.
+- Where a test comes from: `drafted` (from the folder's text), `from_run` (starts as the run did), `run_checks` (checks for one session; never becomes a test).
+- Every draft waits for approval. One made from a run can't be approved while its expected result still begins with "To be checked".
+- **What the model sees:** the skill and agent files first, with all the room they need, then the rest. Hidden files (`.mcp.json`, `.env`, plugin settings) by name only. For a test from a hand run, the answers of your real connectors are left out.
+- **Checks for a session** can't use the rules `command`, `sql`, `file_unchanged` and `limits`: a session leaves no workspace copy and has no budget.
 
 ### Data (`data/`, git-ignored; override with `EVALCORE_DATA`)
 ```

@@ -10,7 +10,7 @@
 | handrun | merged after two review rounds; last fixes checked by the lead, with a real simulated hand run |
 | samples | **merged** (1f32a36) after two review rounds and real runs on two models; whole fast suite: 2962 passed |
 | grading-results | merged, approved in the second review |
-| drafting | review round 1: tests committed (f54f1b7), fixes being written |
+| drafting | review round 1 fixed (5f2c46a), eval-core merged in; second review running |
 | web-read | tests being written |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
@@ -47,3 +47,5 @@ To resume: read `DESIGN.md`, `PLAN.md`, `SAMPLES.md`, this file and `git log --a
 **Trial of prior-auth (one try each, 473 s with grading):** 5 of 6 on both models. Real finding: Sonnet approved a request although it found no coverage policy; both rubrics say that needs a person. Our own mistake: the registry had no name for the sample's provider, so a careful Haiku run held the request back; corrected. `unverified-npi` without the sentence "Decide by the folder's current decision rubric": 6 of 6 tries still came out PENDING (3 per model), so the folder's contradiction doesn't show in the default version.
 
 **Trial of prior-auth with the strict rubric (one try each, 505 s):** against the default version exactly `invalid-code` and `unverified-npi` flip from pending to denied, on both models. `no-policy` fails on Sonnet in both versions (approves without a policy); on Haiku it failed only because our AI criterion asked for more than the rubric does (corrected, decision 61).
+
+**Second trial of review-contract with the corrected contract (779 s):** 5 of 6 on both models; all five deviations found with the right colours. `fully-compliant` failed on both because of our own test: clause 10.2 also excludes direct lost profits (more than the playbook accepts), and our AI criterion took a question of fact to the business for a condition. Both to be corrected.

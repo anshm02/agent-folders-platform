@@ -65,3 +65,5 @@
 | 61 | `no-policy`: the answer must say that no policy was found and that the case stays open for this reason; it needn't say that "a person" must look | The rubric only says "May need manual policy research". The stricter wording failed a fair answer in a trial. |
 | 62 | A draft made from a hand run can't be approved until its expected result has been edited; checks written for one session can't become a test | The first holds the run's own answer, the second has seen real connector data and has no input files. |
 | 63 | The model that drafts tests sees only the names of hidden files (`.mcp.json`, `.env`, plugin settings), except the skills, agents and commands under `.claude/` | Such files may hold keys. |
+| 64 | Drafting is limited to 10 tests per call; the UI offers up to 5 | Three tests take 2 to 4 minutes and up to 38k output tokens. Larger numbers haven't been tried. |
+| 65 | Sample tests are corrected whenever a real run objects to something fair in our data | A test that fails careful agents sends you looking for a problem that isn't there. Each correction is listed in PROGRESS. |
