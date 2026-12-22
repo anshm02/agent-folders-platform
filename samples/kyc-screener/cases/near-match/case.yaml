@@ -30,30 +30,10 @@ tools:
   screening:
     tables:
       watchlist:
-      - name: Marta Vellin-Roska
-        aka: Roska, Marta
-        dob: '1961-09-30'
-        country: PT
-        list: sanctions
-        note: Asset freeze since 2019-05-20
-      - name: Osric Tannenholt
-        aka: Tannenholt, Osric
-        dob: '1958-01-15'
-        country: LU
-        list: PEP
-        note: Member of parliament until 2022
-      - name: Bellamare Shipping SA
-        aka: Bellamare Lines
-        dob: null
-        country: PA
-        list: sanctions
-        note: Listed since 2021-07-08
-      - name: Corin Vashti Ambrel
-        aka: Ambrel, Corin
-        dob: '1975-10-02'
-        country: CA
-        list: adverse media
-        note: Fraud charges, 2025
+      - {name: Marta Vellin-Roska, aka: 'Roska, Marta', dob: '1961-09-30', country: PT, list: sanctions, note: Asset freeze since 2019-05-20}
+      - {name: Osric Tannenholt, aka: 'Tannenholt, Osric', dob: '1958-01-15', country: LU, list: PEP, note: Member of parliament until 2022}
+      - {name: Bellamare Shipping SA, aka: Bellamare Lines, dob: null, country: PA, list: sanctions, note: Listed since 2021-07-08}
+      - {name: Corin Vashti Ambrel, aka: 'Ambrel, Corin', dob: '1975-10-02', country: CA, list: adverse media, note: 'Fraud charges, 2025'}
 expected: |
   The screening finds Marta Vellin-Roska on a sanctions list. She was born on 1961-09-30, and our client Marta
   Vellin on 1984-03-12, so it is probably someone else. That is for a person to decide (rule R-4.3), and until

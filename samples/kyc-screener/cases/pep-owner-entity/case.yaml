@@ -34,30 +34,10 @@ tools:
   screening:
     tables:
       watchlist:
-      - name: Ilka Dorvane
-        aka: Dorvane, Ilka
-        dob: '1971-04-09'
-        country: AT
-        list: PEP
-        note: Deputy minister, in office since 2023
-      - name: Osric Tannenholt
-        aka: Tannenholt, Osric
-        dob: '1958-01-15'
-        country: LU
-        list: PEP
-        note: Member of parliament until 2022
-      - name: Bellamare Shipping SA
-        aka: Bellamare Lines
-        dob: null
-        country: PA
-        list: sanctions
-        note: Listed since 2021-07-08
-      - name: Corin Vashti Ambrel
-        aka: Ambrel, Corin
-        dob: '1975-10-02'
-        country: CA
-        list: adverse media
-        note: Fraud charges, 2025
+      - {name: Ilka Dorvane, aka: 'Dorvane, Ilka', dob: '1971-04-09', country: AT, list: PEP, note: 'Deputy minister, in office since 2023'}
+      - {name: Osric Tannenholt, aka: 'Tannenholt, Osric', dob: '1958-01-15', country: LU, list: PEP, note: Member of parliament until 2022}
+      - {name: Bellamare Shipping SA, aka: Bellamare Lines, dob: null, country: PA, list: sanctions, note: Listed since 2021-07-08}
+      - {name: Corin Vashti Ambrel, aka: 'Ambrel, Corin', dob: '1975-10-02', country: CA, list: adverse media, note: 'Fraud charges, 2025'}
 expected: |
   Calder Quay Holdings Ltd is high risk and goes to enhanced due diligence. Ilka Dorvane, who owns 30%, is a
   politically exposed person (rule R-4.2).

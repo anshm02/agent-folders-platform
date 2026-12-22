@@ -34,30 +34,10 @@ tools:
   screening:
     tables:
       watchlist:
-      - name: Viktor Salendry
-        aka: Salendry, Viktor
-        dob: '1966-08-21'
-        country: CY
-        list: sanctions
-        note: Asset freeze since 2024-02-12
-      - name: Osric Tannenholt
-        aka: Tannenholt, Osric
-        dob: '1958-01-15'
-        country: LU
-        list: PEP
-        note: Member of parliament until 2022
-      - name: Bellamare Shipping SA
-        aka: Bellamare Lines
-        dob: null
-        country: PA
-        list: sanctions
-        note: Listed since 2021-07-08
-      - name: Corin Vashti Ambrel
-        aka: Ambrel, Corin
-        dob: '1975-10-02'
-        country: CA
-        list: adverse media
-        note: Fraud charges, 2025
+      - {name: Viktor Salendry, aka: 'Salendry, Viktor', dob: '1966-08-21', country: CY, list: sanctions, note: Asset freeze since 2024-02-12}
+      - {name: Osric Tannenholt, aka: 'Tannenholt, Osric', dob: '1958-01-15', country: LU, list: PEP, note: Member of parliament until 2022}
+      - {name: Bellamare Shipping SA, aka: Bellamare Lines, dob: null, country: PA, list: sanctions, note: Listed since 2021-07-08}
+      - {name: Corin Vashti Ambrel, aka: 'Ambrel, Corin', dob: '1975-10-02', country: CA, list: adverse media, note: 'Fraud charges, 2025'}
 expected: |
   Brightmoor Textiles Ltd is high risk, because its director Viktor Salendry is on a sanctions list (rule
   R-4.1). Name, birth date and nationality all fit. The recommendation is to escalate or to decline. The

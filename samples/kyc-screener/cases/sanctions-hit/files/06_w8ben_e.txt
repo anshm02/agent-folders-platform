@@ -1,5 +1,5 @@
 Document type: tax form
-Reference: W-8BEN-E
+Reference: W-8BEN-E (Rev. 10-2021)
 Date: 2026-11-05
 
 FORM W-8BEN-E, Certificate of Status of Beneficial Owner (Entities)
@@ -8,6 +8,6 @@ FORM W-8BEN-E, Certificate of Status of Beneficial Owner (Entities)
 4 Type of entity:             Corporation
 5 Status:                     Active non-financial foreign entity
 6 Permanent address:          Unit 9, Weavers Yard, Dunmarrow, Ireland
-Part XXX, Certification
+Certification
 Signature: Hanne Uldricks
 Date signed: 2026-11-05

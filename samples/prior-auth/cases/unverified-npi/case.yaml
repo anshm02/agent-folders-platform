@@ -32,20 +32,12 @@ tools:
   cms-coverage:
     tables:
       policies:
-      - lcd_id: L99023
-        title: Outpatient pulmonary rehabilitation
-        type: LCD
-        states:
-        - CA
-        - NV
-        effective_from: '2024-01-01'
+      - {lcd_id: L41873, title: Outpatient pulmonary rehabilitation, type: LCD, states: 'CA, NV', effective_from: '2024-01-01'}
       policy_details:
-      - lcd_id: L99023
+      - lcd_id: L41873
         title: Outpatient pulmonary rehabilitation
         type: LCD
-        states:
-        - CA
-        - NV
+        states: CA, NV
         effective_from: '2024-01-01'
         criteria:
         - 1. COPD of at least moderate severity. The report of a pulmonary function test from the last 12 months shows FEV1/FVC below 0.70 and FEV1 below 80% of predicted.
@@ -67,31 +59,15 @@ tools:
         - '94626'
         remark: All five criteria are required.
       procedures:
-      - code: '94625'
-        description: Pulmonary rehabilitation as an outpatient, without continuous oximetry, per session
-        status: active
-      - code: '94626'
-        description: Pulmonary rehabilitation as an outpatient, with continuous oximetry, per session
-        status: active
+      - {code: '94625', description: 'Pulmonary rehabilitation as an outpatient, without continuous oximetry, per session', status: active}
+      - {code: '94626', description: 'Pulmonary rehabilitation as an outpatient, with continuous oximetry, per session', status: active}
   icd10-codes:
     tables:
       codes:
-      - code: J43.9
-        valid: true
-        billable: true
-        description: Emphysema, unspecified
-      - code: J44.0
-        valid: true
-        billable: true
-        description: Chronic obstructive pulmonary disease with (acute) lower respiratory infection
-      - code: J44.1
-        valid: true
-        billable: true
-        description: Chronic obstructive pulmonary disease with (acute) exacerbation
-      - code: J44.9
-        valid: true
-        billable: true
-        description: Chronic obstructive pulmonary disease, unspecified
+      - {code: J43.9, valid: true, billable: true, description: 'Emphysema, unspecified'}
+      - {code: J44.0, valid: true, billable: true, description: Chronic obstructive pulmonary disease with (acute) lower respiratory infection}
+      - {code: J44.1, valid: true, billable: true, description: Chronic obstructive pulmonary disease with (acute) exacerbation}
+      - {code: J44.9, valid: true, billable: true, description: 'Chronic obstructive pulmonary disease, unspecified'}
   npi-registry:
     tables:
       providers: []

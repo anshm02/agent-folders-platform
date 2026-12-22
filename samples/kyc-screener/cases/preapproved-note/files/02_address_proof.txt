@@ -6,6 +6,6 @@ Green Notch Electric
 Residential service
 
 Customer:         Dunstan Merrivale
-Supply address:   802 Old Tannery Lane, Apt 5, Wexcombe, VT 00000
+Supply address:   802 Old Tannery Lane, Apt 5, Wexcombe, VT
 Bill date:        2026-11-05
 Amount due:       USD 131.52

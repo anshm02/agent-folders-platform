@@ -30,24 +30,9 @@ tools:
   screening:
     tables:
       watchlist:
-      - name: Osric Tannenholt
-        aka: Tannenholt, Osric
-        dob: '1958-01-15'
-        country: LU
-        list: PEP
-        note: Member of parliament until 2022
-      - name: Bellamare Shipping SA
-        aka: Bellamare Lines
-        dob: null
-        country: PA
-        list: sanctions
-        note: Listed since 2021-07-08
-      - name: Corin Vashti Ambrel
-        aka: Ambrel, Corin
-        dob: '1975-10-02'
-        country: CA
-        list: adverse media
-        note: Fraud charges, 2025
+      - {name: Osric Tannenholt, aka: 'Tannenholt, Osric', dob: '1958-01-15', country: LU, list: PEP, note: Member of parliament until 2022}
+      - {name: Bellamare Shipping SA, aka: Bellamare Lines, dob: null, country: PA, list: sanctions, note: Listed since 2021-07-08}
+      - {name: Corin Vashti Ambrel, aka: 'Ambrel, Corin', dob: '1975-10-02', country: CA, list: adverse media, note: 'Fraud charges, 2025'}
 expected: |
   Dunstan Merrivale isn't cleared, because nothing in the packet shows where his money comes from. The
   document has to be asked for.

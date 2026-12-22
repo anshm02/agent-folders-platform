@@ -43,4 +43,3 @@ exposures:
       - ref('fct_orders')
     owner:
       name: Finance team
-      email: finance@example.com

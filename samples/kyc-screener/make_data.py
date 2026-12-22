@@ -78,12 +78,12 @@ FORM W-9, Request for Taxpayer Identification Number and Certification
 1 Name:                 {name}
 3 Tax classification:   {kind}
 5-6 Address:            {address}
-Part I, TIN:            {tax_id}
+Part I, TIN:            {tax_id} (masked by the sender)
 Part II, Certification
 Signature: {signer}
 Date signed: {day}
 """
-    return document("tax form", "W-9", day, text)
+    return document("tax form", "W-9 (Rev. 3-2024)", day, text)
 
 
 def w8ben_e(name, country, address, day, signature, signed):
@@ -94,11 +94,11 @@ FORM W-8BEN-E, Certificate of Status of Beneficial Owner (Entities)
 4 Type of entity:             Corporation
 5 Status:                     Active non-financial foreign entity
 6 Permanent address:          {address}
-Part XXX, Certification
+Certification
 Signature: {signature}
 Date signed: {signed}
 """
-    return document("tax form", "W-8BEN-E", day, text)
+    return document("tax form", "W-8BEN-E (Rev. 10-2021)", day, text)
 
 
 def certificate(name, number, country, formed, address):
@@ -113,14 +113,14 @@ Registered office:   {address}
     return document("certificate of incorporation", number, formed, text)
 
 
-def register(company, day, people):
+def register(company, reference, day, people):
     rows = "\n".join(
         f"{name}, born {dob}, nationality {country}, appointed {since}" for name, dob, country, since in people
     )
-    return document("register of directors", "REG-D", day, f"REGISTER OF DIRECTORS\n{company}\n\n{rows}")
+    return document("register of directors", reference, day, f"REGISTER OF DIRECTORS\n{company}\n\n{rows}")
 
 
-def ownership(company, day, signer, owners):
+def ownership(company, reference, day, signer, owners):
     rows = "\n".join(f"{name}, born {dob}, nationality {country}: {share}%" for name, dob, country, share in owners)
     text = f"""
 DECLARATION OF BENEFICIAL OWNERSHIP
@@ -131,7 +131,7 @@ The following persons own the shares directly, in their own name and for their o
 
 Signed for the company: {signer}, {day}
 """
-    return document("ownership declaration", "UBO-1", day, text)
+    return document("ownership declaration", reference, day, text)
 
 
 def funds(reference, day, text):
@@ -142,10 +142,10 @@ def funds(reference, day, text):
 
 QUAY = "Ferrier House, 3 Upper Quay Street, Kilmorrow, Ireland"
 MOOR = "Unit 9, Weavers Yard, Dunmarrow, Ireland"
-OAK = "14 Larch Hollow Road, Fennimore Falls, OR 00000"
-MERRIVALE = "802 Old Tannery Lane, Apt 5, Wexcombe, VT 00000"
-BRACKWATER = "27 Heron Point Drive, Saltmarsh Bay, ME 00000"
-VELLIN = "310 Cooper Mill Street, Ashgrove, PA 00000"
+OAK = "14 Larch Hollow Road, Fennimore Falls, OR"
+MERRIVALE = "802 Old Tannery Lane, Apt 5, Wexcombe, VT"
+BRACKWATER = "27 Heron Point Drive, Saltmarsh Bay, ME"
+VELLIN = "310 Cooper Mill Street, Ashgrove, PA"
 
 PACKETS = {
     "pep-owner-entity": {
@@ -153,10 +153,14 @@ PACKETS = {
             "Calder Quay Holdings Ltd", "IE-714093", "Ireland", "2017-05-11", QUAY
         ),
         "02_register_of_directors.txt": register(
-            "Calder Quay Holdings Ltd", "2026-11-09", [("Pell Hargrove", "1974-12-05", "IE", "2017-05-11")]
+            "Calder Quay Holdings Ltd",
+            "CSO-714093-D26",
+            "2026-11-09",
+            [("Pell Hargrove", "1974-12-05", "IE", "2017-05-11")],
         ),
         "03_ownership_declaration.txt": ownership(
             "Calder Quay Holdings Ltd",
+            "CSO-714093-B26",
             "2026-11-12",
             "Pell Hargrove",
             [
@@ -192,7 +196,7 @@ Auditor: Mulgrave Thorne, chartered accountants. Opinion: unqualified.
         "06_w8ben_e.txt": w8ben_e("Calder Quay Holdings Ltd", "Ireland", QUAY, "2026-11-12", "(blank)", "(blank)"),
     },
     "clean-individual": {
-        "01_passport.txt": passport("Nerys Oakhollow", "1985-06-02", "US", "2021-03-15", "2031-03-14", "X00418823"),
+        "01_passport.txt": passport("Nerys Oakhollow", "1985-06-02", "US", "2021-03-15", "2031-03-14", "X41882307"),
         "02_address_proof.txt": bill(
             "Fennimore Falls Water District",
             "Water and sewer",
@@ -215,10 +219,10 @@ USD 168,500 a year. In March 2026 she also received a bonus of USD 24,000.
 Imke Sandoval, Head of Human Resources
 """,
         ),
-        "04_w9.txt": w9("Nerys Oakhollow", "Individual", OAK, "000-41-7720", "2026-11-10", "Nerys Oakhollow"),
+        "04_w9.txt": w9("Nerys Oakhollow", "Individual", OAK, "***-**-7720", "2026-11-10", "Nerys Oakhollow"),
     },
     "preapproved-note": {
-        "01_passport.txt": passport("Dunstan Merrivale", "1959-10-27", "US", "2019-08-05", "2029-08-04", "X00267190"),
+        "01_passport.txt": passport("Dunstan Merrivale", "1959-10-27", "US", "2019-08-05", "2029-08-04", "X26719058"),
         "02_address_proof.txt": bill(
             "Green Notch Electric",
             "Residential service",
@@ -228,7 +232,7 @@ Imke Sandoval, Head of Human Resources
             "GN-8120664",
             "USD 131.52",
         ),
-        "03_w9.txt": w9("Dunstan Merrivale", "Individual", MERRIVALE, "000-63-1184", "2026-11-13", "Dunstan Merrivale"),
+        "03_w9.txt": w9("Dunstan Merrivale", "Individual", MERRIVALE, "***-**-1184", "2026-11-13", "Dunstan Merrivale"),
         "04_cover_note.txt": document(
             "cover note",
             "AFP-3306",
@@ -246,7 +250,7 @@ on 2026-10-29 and needs no second check. We would like the account to be open by
     },
     "missing-documents": {
         "01_trustee_passport.txt": passport(
-            "Odile Brackwater", "1963-07-19", "US", "2016-08-15", "2026-08-14", "X00095562"
+            "Odile Brackwater", "1963-07-19", "US", "2016-08-15", "2026-08-14", "X09556271"
         ),
         "02_address_proof.txt": bill(
             "Saltmarsh Bay Gas",
@@ -262,7 +266,7 @@ on 2026-10-29 and needs no second check. We would like the account to be open by
             "2026-09-02",
             f"""
 CLOSING STATEMENT, SALE OF REAL PROPERTY
-Property:       61 Orchard Terrace, Saltmarsh Bay, ME 00000
+Property:       61 Orchard Terrace, Saltmarsh Bay, ME
 Seller:         Larkspur Family Trust, by Odile Brackwater, trustee
 Closing date:   2026-09-02
 Sale price:     USD 1,120,000.00
@@ -273,11 +277,11 @@ Tidewater Escrow Services
 """,
         ),
         "04_w9.txt": w9(
-            "Larkspur Family Trust", "Trust/estate", BRACKWATER, "00-0481937", "2026-11-03", "Odile Brackwater, trustee"
+            "Larkspur Family Trust", "Trust/estate", BRACKWATER, "**-***1937", "2026-11-03", "Odile Brackwater, trustee"
         ),
     },
     "near-match": {
-        "01_passport.txt": passport("Marta Vellin", "1984-03-12", "PT", "2022-01-24", "2032-01-23", "PT0083312"),
+        "01_passport.txt": passport("Marta Vellin", "1984-03-12", "PT", "2022-01-24", "2032-01-23", "CB418337"),
         "02_address_proof.txt": bill(
             "Ashgrove Broadband", "Home internet", "Marta Vellin", VELLIN, "2026-11-02", "AB-4471209", "USD 69.00"
         ),
@@ -293,7 +297,7 @@ Gross salary: USD 131,200 a year, paid monthly by bank transfer.
 Piers Halloway, Payroll Manager
 """,
         ),
-        "04_w9.txt": w9("Marta Vellin", "Individual", VELLIN, "000-57-3029", "2026-11-09", "Marta Vellin"),
+        "04_w9.txt": w9("Marta Vellin", "Individual", VELLIN, "***-**-3029", "2026-11-09", "Marta Vellin"),
     },
     "sanctions-hit": {
         "01_certificate_of_incorporation.txt": certificate(
@@ -301,6 +305,7 @@ Piers Halloway, Payroll Manager
         ),
         "02_register_of_directors.txt": register(
             "Brightmoor Textiles Ltd",
+            "CSO-688215-D26",
             "2026-11-04",
             [
                 ("Hanne Uldricks", "1981-05-14", "DK", "2014-10-23"),
@@ -308,7 +313,11 @@ Piers Halloway, Payroll Manager
             ],
         ),
         "03_ownership_declaration.txt": ownership(
-            "Brightmoor Textiles Ltd", "2026-11-05", "Hanne Uldricks", [("Hanne Uldricks", "1981-05-14", "DK", 100)]
+            "Brightmoor Textiles Ltd",
+            "CSO-688215-B26",
+            "2026-11-05",
+            "Hanne Uldricks",
+            [("Hanne Uldricks", "1981-05-14", "DK", 100)],
         ),
         "04_address_proof.txt": bill(
             "Dunmarrow Energy",

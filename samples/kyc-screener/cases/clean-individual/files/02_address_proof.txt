@@ -6,6 +6,6 @@ Fennimore Falls Water District
 Water and sewer
 
 Customer:         Nerys Oakhollow
-Supply address:   14 Larch Hollow Road, Fennimore Falls, OR 00000
+Supply address:   14 Larch Hollow Road, Fennimore Falls, OR
 Bill date:        2026-10-20
 Amount due:       USD 84.17

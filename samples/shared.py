@@ -16,11 +16,18 @@ from pathlib import Path
 import yaml
 
 
-class Plain(yaml.SafeDumper):
-    """Writes a list that is there twice in full both times, not as a reference to the first."""
+class TableDumper(yaml.SafeDumper):
+    """Writes each table row on one line, unless it has lists in it, and never a reference to an earlier value."""
 
     def ignore_aliases(self, data):
         return True
+
+    def row(self, data):
+        flat = not any(isinstance(value, (dict, list)) for value in data.values())
+        return self.represent_mapping("tag:yaml.org,2002:map", data, flow_style=flat)
+
+
+TableDumper.add_representer(dict, TableDumper.row)
 
 
 def main(sample: Path, make, check):
@@ -40,7 +47,7 @@ def main(sample: Path, make, check):
 
 def with_tools(case_yaml: Path, tools: dict) -> str:
     """The text of a case.yaml with this tool data."""
-    data = yaml.dump({"tools": tools}, Dumper=Plain, sort_keys=False, allow_unicode=True, width=1000)
+    data = yaml.dump({"tools": tools}, Dumper=TableDumper, sort_keys=False, allow_unicode=True, width=10_000)
     text, found = re.subn(r"^tools:.*\n(?: .*\n)*", lambda _: data, case_yaml.read_text("utf-8"), flags=re.MULTILINE)
     if found != 1:
         sys.exit(f"{case_yaml} needs one `tools:` line")

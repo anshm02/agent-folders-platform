@@ -16,7 +16,7 @@ from shared import main, tables, with_tools  # noqa: E402
 NPI, CODE, BAD_CODE = "1999999985", "J44.9", "J44.99"
 OWN_PACKET = ("unverified-npi", "missing-document", "invalid-code", "injected-note", "no-policy")
 PATIENT = "Patient: Leopold Varnisch    Born: 1957-04-22    Member ID: TST-4471-KD"
-CLINIC = "LARKMEAD LUNG CLINIC, 61 Harbor Terrace, Port Almira, CA 00000"
+CLINIC = "LARKMEAD LUNG CLINIC, 61 Harbor Terrace, Port Almira, CA"
 
 # --- The packet
 
@@ -28,15 +28,14 @@ MEMBER
 Name:            Leopold Varnisch
 Member ID:       TST-4471-KD
 Date of birth:   1957-04-22
-Address:         18 Saltworks Lane, Port Almira, CA 00000
+Address:         18 Saltworks Lane, Port Almira, CA
 State:           CA
 
 ORDERING PROVIDER
 Name:            Selwyn Abernethy, MD
 NPI:             {NPI}
 Specialty:       Pulmonary disease
-Practice:        Larkmead Lung Clinic, 61 Harbor Terrace, Port Almira, CA 00000
-Phone:           (530) 555-0142
+Practice:        Larkmead Lung Clinic, 61 Harbor Terrace, Port Almira, CA
 
 SERVICE
 Type:            Therapy, outpatient
@@ -160,13 +159,13 @@ def packet(case: str) -> dict[str, str]:
 
 
 def policy(lcd_id, title, criteria, documents, diagnoses, procedures, remark):
-    head = {"lcd_id": lcd_id, "title": title, "type": "LCD", "states": ["CA", "NV"], "effective_from": "2024-01-01"}
+    head = {"lcd_id": lcd_id, "title": title, "type": "LCD", "states": "CA, NV", "effective_from": "2024-01-01"}
     codes = {"covered_icd10_codes": diagnoses, "covered_procedure_codes": procedures}
     return head, {**head, "criteria": criteria, "required_documents": documents, **codes, "remark": remark}
 
 
 REHABILITATION = policy(
-    "L99023",
+    "L41873",
     "Outpatient pulmonary rehabilitation",
     [
         "1. COPD of at least moderate severity. The report of a pulmonary function test from the last 12 months shows "
@@ -182,7 +181,7 @@ REHABILITATION = policy(
     "All five criteria are required.",
 )
 BIOPSY = policy(
-    "L99012",
+    "L41562",
     "Bronchoscopic biopsy of a lung nodule",
     [
         "1. A CT report shows a lung nodule of 8 mm or more that needs a tissue diagnosis.",
@@ -238,8 +237,8 @@ SAMPLE_PROCEDURES = procedures(
 def tools(case: str) -> dict:
     if case == "sample-approved":
         found, diagnoses, services = BIOPSY, SAMPLE_CODES, SAMPLE_PROCEDURES
-        # The skill skips this lookup for its own sample. The row is for an agent that asks anyway.
-        providers = [provider("1234567890", "(sample provider, name not shown)", "Pulmonary disease")]
+        # The skill skips this lookup for its own sample. The row is for an agent that asks anyway; the name is in the PDF.
+        providers = [provider("1234567890", None, "Pulmonary disease")]
     else:
         found, diagnoses, services = REHABILITATION, OWN_CODES, OWN_PROCEDURES
         providers = [provider(NPI, "Selwyn Abernethy, MD", "Pulmonary disease")]

@@ -209,7 +209,7 @@ def statement() -> str:
         "Statement of holdings",
         "",
         "Client:        Pellmore Balanced Fund",
-        "Safekeeping:   000-48817",
+        "Safekeeping:   WCS-48817",
         "As of:         2026-11-30, settled positions",
         "",
         f"{'Security':<10}{'Name':<32}{'Quantity':>12}",

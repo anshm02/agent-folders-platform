@@ -6,6 +6,6 @@ Ashgrove Broadband
 Home internet
 
 Customer:         Marta Vellin
-Supply address:   310 Cooper Mill Street, Ashgrove, PA 00000
+Supply address:   310 Cooper Mill Street, Ashgrove, PA
 Bill date:        2026-11-02
 Amount due:       USD 69.00

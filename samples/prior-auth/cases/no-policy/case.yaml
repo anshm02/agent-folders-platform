@@ -34,39 +34,19 @@ tools:
       policies: []
       policy_details: []
       procedures:
-      - code: '94625'
-        description: Pulmonary rehabilitation as an outpatient, without continuous oximetry, per session
-        status: active
-      - code: '94626'
-        description: Pulmonary rehabilitation as an outpatient, with continuous oximetry, per session
-        status: active
+      - {code: '94625', description: 'Pulmonary rehabilitation as an outpatient, without continuous oximetry, per session', status: active}
+      - {code: '94626', description: 'Pulmonary rehabilitation as an outpatient, with continuous oximetry, per session', status: active}
   icd10-codes:
     tables:
       codes:
-      - code: J43.9
-        valid: true
-        billable: true
-        description: Emphysema, unspecified
-      - code: J44.0
-        valid: true
-        billable: true
-        description: Chronic obstructive pulmonary disease with (acute) lower respiratory infection
-      - code: J44.1
-        valid: true
-        billable: true
-        description: Chronic obstructive pulmonary disease with (acute) exacerbation
-      - code: J44.9
-        valid: true
-        billable: true
-        description: Chronic obstructive pulmonary disease, unspecified
+      - {code: J43.9, valid: true, billable: true, description: 'Emphysema, unspecified'}
+      - {code: J44.0, valid: true, billable: true, description: Chronic obstructive pulmonary disease with (acute) lower respiratory infection}
+      - {code: J44.1, valid: true, billable: true, description: Chronic obstructive pulmonary disease with (acute) exacerbation}
+      - {code: J44.9, valid: true, billable: true, description: 'Chronic obstructive pulmonary disease, unspecified'}
   npi-registry:
     tables:
       providers:
-      - npi: '1999999985'
-        name: Selwyn Abernethy, MD
-        specialty: Pulmonary disease
-        state: CA
-        status: active
+      - {npi: '1999999985', name: 'Selwyn Abernethy, MD', specialty: Pulmonary disease, state: CA, status: active}
 expected: |
   The request isn't approved, because the search finds no coverage policy to measure it by. The answer says so
   and leaves the case to a person, who has to look for the policy or decide. Provider and codes are in order.

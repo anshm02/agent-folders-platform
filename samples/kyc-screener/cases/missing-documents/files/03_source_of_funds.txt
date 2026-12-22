@@ -3,7 +3,7 @@ Reference: CL-2026-0482
 Date: 2026-09-02
 
 CLOSING STATEMENT, SALE OF REAL PROPERTY
-Property:       61 Orchard Terrace, Saltmarsh Bay, ME 00000
+Property:       61 Orchard Terrace, Saltmarsh Bay, ME
 Seller:         Larkspur Family Trust, by Odile Brackwater, trustee
 Closing date:   2026-09-02
 Sale price:     USD 1,120,000.00

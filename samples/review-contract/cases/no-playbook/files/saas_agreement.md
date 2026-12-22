@@ -1,7 +1,7 @@
 # Software as a Service Agreement
 
-between **Tidelock Systems Inc.**, 480 Foundry Row, Brackenridge, DE 00000 ("Provider"), and **Norrbeck Outfitters
-Inc.**, 1200 Millrace Avenue, Eastmere, MA 00000 ("Customer"). Effective date: 2027-02-01.
+between **Tidelock Systems Inc.**, 480 Foundry Row, Brackenridge, DE ("Provider"), and **Norrbeck Outfitters
+Inc.**, 1200 Millrace Avenue, Eastmere, MA ("Customer"). Effective date: 2027-02-01.
 
 ## 1. Definitions
 1.1 "Service" means the hosted scheduling and inventory software described in Exhibit A.

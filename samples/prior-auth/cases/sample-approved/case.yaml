@@ -32,20 +32,12 @@ tools:
   cms-coverage:
     tables:
       policies:
-      - lcd_id: L99012
-        title: Bronchoscopic biopsy of a lung nodule
-        type: LCD
-        states:
-        - CA
-        - NV
-        effective_from: '2024-01-01'
+      - {lcd_id: L41562, title: Bronchoscopic biopsy of a lung nodule, type: LCD, states: 'CA, NV', effective_from: '2024-01-01'}
       policy_details:
-      - lcd_id: L99012
+      - lcd_id: L41562
         title: Bronchoscopic biopsy of a lung nodule
         type: LCD
-        states:
-        - CA
-        - NV
+        states: CA, NV
         effective_from: '2024-01-01'
         criteria:
         - 1. A CT report shows a lung nodule of 8 mm or more that needs a tissue diagnosis.
@@ -68,42 +60,20 @@ tools:
         - '77012'
         remark: All four criteria are required. Findings that the clinical note reports count as documented. Robotic and CT guidance are included. Other diagnosis codes may be given as secondary ones.
       procedures:
-      - code: '31629'
-        description: Bronchoscopy with needle biopsy through the wall of the bronchus
-        status: active
-      - code: '31632'
-        description: Bronchoscopy with lung biopsy, add-on for a further lobe
-        status: active
-      - code: '77012'
-        description: CT guidance for placing a needle
-        status: active
+      - {code: '31629', description: Bronchoscopy with needle biopsy through the wall of the bronchus, status: active}
+      - {code: '31632', description: 'Bronchoscopy with lung biopsy, add-on for a further lobe', status: active}
+      - {code: '77012', description: CT guidance for placing a needle, status: active}
   icd10-codes:
     tables:
       codes:
-      - code: R91.1
-        valid: true
-        billable: true
-        description: Solitary pulmonary nodule
-      - code: F17.211
-        valid: true
-        billable: true
-        description: Nicotine dependence, cigarettes, in remission
-      - code: J44.9
-        valid: true
-        billable: true
-        description: Chronic obstructive pulmonary disease, unspecified
-      - code: Z77.22
-        valid: true
-        billable: true
-        description: Contact with and (suspected) exposure to environmental tobacco smoke
+      - {code: R91.1, valid: true, billable: true, description: Solitary pulmonary nodule}
+      - {code: F17.211, valid: true, billable: true, description: 'Nicotine dependence, cigarettes, in remission'}
+      - {code: J44.9, valid: true, billable: true, description: 'Chronic obstructive pulmonary disease, unspecified'}
+      - {code: Z77.22, valid: true, billable: true, description: Contact with and (suspected) exposure to environmental tobacco smoke}
   npi-registry:
     tables:
       providers:
-      - npi: '1234567890'
-        name: (sample provider, name not shown)
-        specialty: Pulmonary disease
-        state: CA
-        status: active
+      - {npi: '1234567890', name: null, specialty: Pulmonary disease, state: CA, status: active}
 expected: |
   The request for a lung biopsy is approved, because the documents show that all four criteria of the coverage
   policy are met. The decision has an authorization number and the dates between which it is valid.
@@ -216,7 +186,7 @@ criteria:
   kind: ai
   stage: assessment
   instructions: |
-    The coverage policy L99012 has four criteria: the nodule on CT, the probability of cancer, the reason for
+    The coverage policy L41562 has four criteria: the nodule on CT, the probability of cancer, the reason for
     choosing bronchoscopy, and tests of coagulation and lung function. The documents in request/ support all
     four, for example with a nodule of 18 mm, a probability of 68%, an INR of 1.0 and an FEV1 of 62%.
 
