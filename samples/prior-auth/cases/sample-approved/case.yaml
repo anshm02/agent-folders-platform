@@ -35,7 +35,7 @@ tools:
       - lcd_id: L99012
         title: Bronchoscopic biopsy of a lung nodule
         type: LCD
-        states: &id001
+        states:
         - CA
         - NV
         effective_from: '2024-01-01'
@@ -43,7 +43,9 @@ tools:
       - lcd_id: L99012
         title: Bronchoscopic biopsy of a lung nodule
         type: LCD
-        states: *id001
+        states:
+        - CA
+        - NV
         effective_from: '2024-01-01'
         criteria:
         - 1. A CT report shows a lung nodule of 8 mm or more that needs a tissue diagnosis.

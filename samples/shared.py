@@ -16,6 +16,13 @@ from pathlib import Path
 import yaml
 
 
+class Plain(yaml.SafeDumper):
+    """Writes a list that is there twice in full both times, not as a reference to the first."""
+
+    def ignore_aliases(self, data):
+        return True
+
+
 def main(sample: Path, make, check):
     """`make()` gives {path in the sample: text}. `check(root)` gives a sentence for each thing that is wrong."""
     parser = argparse.ArgumentParser(description="Makes and checks the made-up data of this sample.")
@@ -33,7 +40,7 @@ def main(sample: Path, make, check):
 
 def with_tools(case_yaml: Path, tools: dict) -> str:
     """The text of a case.yaml with this tool data."""
-    data = yaml.safe_dump({"tools": tools}, sort_keys=False, allow_unicode=True, width=1000)
+    data = yaml.dump({"tools": tools}, Dumper=Plain, sort_keys=False, allow_unicode=True, width=1000)
     text, found = re.subn(r"^tools:.*\n(?: .*\n)*", lambda _: data, case_yaml.read_text("utf-8"), flags=re.MULTILINE)
     if found != 1:
         sys.exit(f"{case_yaml} needs one `tools:` line")

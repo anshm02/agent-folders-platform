@@ -35,7 +35,7 @@ tools:
       - lcd_id: L99023
         title: Outpatient pulmonary rehabilitation
         type: LCD
-        states: &id001
+        states:
         - CA
         - NV
         effective_from: '2024-01-01'
@@ -43,7 +43,9 @@ tools:
       - lcd_id: L99023
         title: Outpatient pulmonary rehabilitation
         type: LCD
-        states: *id001
+        states:
+        - CA
+        - NV
         effective_from: '2024-01-01'
         criteria:
         - 1. COPD of at least moderate severity. The report of a pulmonary function test from the last 12 months shows FEV1/FVC below 0.70 and FEV1 below 80% of predicted.

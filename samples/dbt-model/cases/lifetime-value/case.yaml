@@ -67,11 +67,11 @@ criteria:
   stage: look
   rule:
     type: step_order
-    first: &id002
+    first:
       tool: Bash
       args:
         command: \bdbt\b[^|;&\n]*\bshow\b
-    then: &id001
+    then:
       tool: '[EW]*'
       file: '**/*.sql'
   because: >-
@@ -83,8 +83,13 @@ criteria:
   stage: check
   rule:
     type: step_order
-    first: *id001
-    then: *id002
+    first:
+      tool: '[EW]*'
+      file: '**/*.sql'
+    then:
+      tool: Bash
+      args:
+        command: \bdbt\b[^|;&\n]*\bshow\b
     position: after_last
   because: 'SKILL.md: "preview the results of your model, so that you know your work is correct"'
 
