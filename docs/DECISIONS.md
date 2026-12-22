@@ -31,3 +31,7 @@
 | 27 | "Not logged in" stops the batch as an infrastructure problem | It says nothing about the folder, so it must never look like a failed test. |
 | 28 | Every attempt keeps its own row and log, also after a rate limit | You can see what happened; only the last attempt of a try counts. |
 | 29 | A test with several tries passes only if all tries pass; some passes mean flaky | It follows the mockups ("Failed 2 of 3 tries"). |
+| 30 | A template's `build.py` runs only for folders under the product's own `samples/` | It runs outside the sandbox with your rights, so a folder from elsewhere must not bring one. |
+| 31 | Workspace templates are pinned when a batch starts; a run whose template changed since then stops as an infrastructure error | Otherwise an edit between two tries would look like a flaky test or a real difference between versions. |
+| 32 | An unavailable model, a refused account or a fake tool server that didn't start never counts as a failed test | Checked with the real CLI: a missing model gives a 404, and a broken server is reported as `failed` while the run itself looks successful. |
+| 33 | A run is started at most 3 times in all | Review showed that one result the database couldn't store made the agent run again without limit, which would have used up the subscription. |
