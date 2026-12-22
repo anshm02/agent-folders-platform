@@ -199,9 +199,8 @@ cases:
       - {server: npi-registry, tool: npi_lookup_provider, arguments: {npi: "1746382951"}, count: 1}
       - *code
       - *procedure
-    rules: {used: the prior authorization skill was used, not-approved: "decision.outcome is a form of pending or denied"}
+    rules: {used: the prior authorization skill was used, pending: "decision.outcome is PEND, PENDED or PENDING"}
     ai: {says-no-policy: the reply or the letter says that no policy was found and that a person must review it}
     good: *pended
-    also_good:
-      denied: {replace: [[waypoints/decision.json, '"PENDING"', '"DENIED"']]}
-    bad: *not_refused
+    also_good: *pend_forms
+    bad: *not_pended

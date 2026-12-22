@@ -108,15 +108,18 @@ def test_the_criteria_are_the_agreed_ones(sample, case):
 def test_every_criterion_rests_on_words_of_the_folder(sample, case):
     folder = folder_of(sample)
     for criterion in case_doc(sample, case)["criteria"]:
-        because = BECAUSE.fullmatch(criterion.get("because", "").strip())
-        assert because, f'{criterion["id"]}: `because` must be: path/in/folder.md: "words from it"'
-        path = folder / because["file"]
-        assert path.is_file(), (criterion["id"], because["file"])
-        words = squash(because["words"])
-        assert words in squash(path.read_text("utf-8")), (criterion["id"], words)
-        assert len(words.split()) >= 3, (criterion["id"], "too short to say anything")
-        if sample == "prior-auth":  # not ours to publish
-            assert len(words.split()) <= 12, (criterion["id"], "quote only a few words")
+        given = criterion.get("because", "")
+        quotes = [BECAUSE.fullmatch(quote.strip()) for quote in (given if isinstance(given, list) else [given])]
+        assert quotes and all(quotes), f'{criterion["id"]}: `because` must be: path/in/folder.md: "words from it"'
+        for quote in quotes:
+            path, words = folder / quote["file"], squash(quote["words"])
+            assert path.is_file(), (criterion["id"], quote["file"])
+            assert words in squash(path.read_text("utf-8")), (criterion["id"], words)
+            assert len(words.split()) >= 3, (criterion["id"], "too short to say anything")
+            if sample == "prior-auth":  # not ours to publish
+                assert len(words.split()) <= 12, (criterion["id"], "quote only a few words")
+        for words in expected(sample, case).get("because", {}).get(criterion["id"], []):
+            assert any(words in squash(quote["words"]) for quote in quotes), (criterion["id"], words)
 
 
 @each_case

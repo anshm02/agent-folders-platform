@@ -215,12 +215,42 @@ def test_the_rules_grid_is_the_same_in_the_file_and_from_the_tool(case, tmp_path
     grid = yaml.safe_load(own_inputs("kyc-screener", case)["inputs/rules_grid.yaml"].read_text("utf-8"))
     assert [rule["id"] for rule in grid["rules"]] == list(KYC["rule_ids"])
     assert all(rule["text"].strip() for rule in grid["rules"])
+    texts = {rule["id"]: rule["text"].lower() for rule in grid["rules"]}
+    for id, says in KYC["grid_says"].items():
+        assert all(words in texts[id] for words in says), id
     assert grid["address_proof_max_age_months"] == 3
     assert grid["required_documents"] == KYC["documents"]
     tools = case_doc("kyc-screener", case)["tools"]
     faketools.build_configs(setup_of("kyc-screener"), tools, tmp_path, tmp_path / "log.jsonl", "python3")
     server = Server(json.loads((tmp_path / "faketool-screening.json").read_text()), tmp_path / "log.jsonl")
     assert json.loads(server.call("get_rules_grid", {})["content"][0]["text"]) == grid
+
+
+# --- review-contract
+
+
+def test_the_playbook_says_what_each_colour_rests_on():
+    """The skill's own words for the tiers, and no gap that a careful reviewer has to fill by guessing."""
+    review = CONTRACTS["review-contract"]
+    inputs = {case: own_inputs("review-contract", case) for case in review["cases"]}
+    playbooks = {files["legal.local.md"].read_text("utf-8") for files in inputs.values() if "legal.local.md" in files}
+    (playbook,) = playbooks  # the same in every case that has one
+    assert "outside the range:" not in playbook.lower()
+    for title, tiers in review["playbook"].items():
+        section = playbook.split(f"## {title}\n")[1].split("\n## ")[0]
+        entries = dict(re.findall(r"^- ([A-Z][\w ]+): (.+(?:\n  .+)*)", section, re.MULTILINE))
+        for tier, says in tiers.items():
+            text = " ".join(entries[tier].split()).lower()
+            assert all(words.lower() in text for words in says), (title, tier, text)
+
+
+@pytest.mark.parametrize("case", CONTRACTS["review-contract"]["compliant_indemnity"]["cases"])
+def test_a_compliant_indemnity_is_not_too_broad(case):
+    wanted = CONTRACTS["review-contract"]["compliant_indemnity"]
+    contract = own_inputs("review-contract", case)["contracts/saas_agreement.md"].read_text("utf-8")
+    clause = " ".join(re.search(r"^9\.2 .+(?:\n(?!\n|\d+\.\d).+)*", contract, re.MULTILINE)[0].split()).lower()
+    assert all(words in clause for words in wanted["says"]), clause
+    assert not [words for words in wanted["lacks"] if words.lower() in clause], clause
 
 
 # --- prior-auth
@@ -294,7 +324,9 @@ def test_the_known_customers_values_follow_from_the_raw_data():
     names = {c["id"]: c["name"] for c in raw("raw_customers")}
     for known in SHOP_DATA["customers"]:
         mine = [o for o in orders if o["customer_id"] == str(known["id"])]
-        paid = [p for p in payments if p["status"] == "success" and p["order_id"] in {o["id"] for o in mine}]
+        ids = {o["id"] for o in mine}
+        # By id, because a payment that was loaded twice counts once.
+        paid = {p["id"]: p for p in payments if p["status"] == "success" and p["order_id"] in ids}.values()
         assert names[str(known["id"])] == known["name"]
         assert sum(int(p["amount"]) for p in paid) == round(known["lifetime_value"] * 100)
         assert min((o["ordered_at"][:10] for o in mine), default=None) == known["first_order_date"]

@@ -4,6 +4,7 @@ The folder is licensed for local use. It isn't in git, so these tests quote only
 """
 
 import difflib
+import os
 import shutil
 import subprocess
 import sys
@@ -133,3 +134,34 @@ def test_an_existing_folder_is_not_overwritten(original, tmp_path):
     code, _ = make_strict(original, tmp_path / "strict")
     assert code != 0
     assert [p.name for p in (tmp_path / "strict").iterdir()] == ["mine.txt"]
+
+
+@pytest.mark.parametrize("way", ["by its own path", "through a link"])
+def test_a_place_in_the_repo_that_git_would_pick_up_is_refused(way, original, tmp_path):
+    """The folder is licensed for local use, so no copy may end up where it can be committed."""
+    name = f"strict-check-{os.getpid()}"
+    real = SAMPLES / "prior-auth" / name
+    assert not real.exists()
+    (tmp_path / "link").symlink_to(SAMPLES / "prior-auth")
+    try:
+        code, said = make_strict(original, real if way == "by its own path" else tmp_path / "link" / name)
+        assert code != 0
+        assert "git" in said.lower() and "Traceback" not in said
+        assert not real.exists()
+    finally:
+        shutil.rmtree(real, ignore_errors=True)
+
+
+def test_a_place_in_the_repo_that_git_ignores_is_fine(original):
+    data = REPO / "data"
+    was_there = data.exists()
+    dest = data / f"strict-check-{os.getpid()}"
+    assert not dest.exists()
+    try:
+        code, said = make_strict(original, dest)
+        assert code == 0, said
+        assert (dest / RUBRIC).is_file()
+    finally:
+        shutil.rmtree(dest, ignore_errors=True)
+        if not was_there and data.exists():
+            data.rmdir()

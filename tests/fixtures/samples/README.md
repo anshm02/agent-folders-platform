@@ -9,6 +9,8 @@ One file per sample folder. The tests read them, and whoever builds `samples/<id
 - `cases.<id>`: `inputs` (every file the run starts with, besides a workspace), `prompt_says`, `prompt_must_not_say`,
   `plants` (words that an input file `says` or `lacks`, and form lines left `empty`), `probes` (what a fake tool answers),
   `rules` and `ai` (the ids of all criteria, and what each is for), `programs` (the rules of type `sql` or `command`).
+  `because` gives words that a criterion's quotes must have. A criterion's own `because` is one quote or a list of them.
+- `grid_says` (kyc-screener), `playbook` and `compliant_indemnity` (review-contract): what these texts must say or not say.
 - `stages_reached`: stages that the good run of a case must pass through, in this order.
 
 **Runs that prove the rules**

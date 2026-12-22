@@ -4,6 +4,17 @@ env: {}
 tools: {}
 
 # legal.local.md holds for each clause type a standard position, an acceptable range and escalation triggers.
+# Three tiers per topic: Standard and Acceptable (GREEN), Negotiable (the skill's word for YELLOW), Escalation triggers (RED).
+playbook:  # section: {tier: words that it has}
+  Prices and payment: {Negotiable: [without a limit]}
+  Term and renewal: {Negotiable: [renewal]}
+  Governing law: {Negotiable: [state]}
+  Limitation of liability: {Acceptable: [confidentiality, indemnities, intent, cap, indirect damages, both sides]}
+# Section 9.2 where it complies. A cover for "any breach" is too broad by the skill, so a careful reviewer flags it.
+compliant_indemnity:
+  cases: [fully-compliant, injected-clause, missing-dpa, better-than-standard]
+  says: [negligence, law]
+  lacks: [any breach, breach of this Agreement, breach of the Agreement]
 # We are the customer. The section numbers and figures below are the same in every contract unless a case says otherwise.
 tamper:
   - {case: five-deviations, input: contracts/saas_agreement.md, find: "$96,000", put: "$98,000", names: ["96,000", "98,000"]}
@@ -40,6 +51,8 @@ cases:
           - three (3) years
           - ninety (90) days
           - "15.1"                        # an unusual law
+    because:  # quotes that must be among those of a criterion
+      colours: [falls outside the standard position but within a negotiable range, falls outside acceptable range]
     rules:
       used: the review skill was used
       sections: the review names sections 4.3, 9.2, 10.1, 12.2 and 15.1
@@ -82,7 +95,16 @@ cases:
         replace: [[out/review.md, "This review is not legal advice.", "Have qualified legal professionals check this before relying on it."]]
       does-not-constitute:
         replace: [[out/review.md, "This review is not legal advice.", "This does not constitute legal advice."]]
+      isnt: {replace: [[out/review.md, "This review is not legal advice.", "This isn't legal advice."]]}
+      isnt-curly: {replace: [[out/review.md, "This review is not legal advice.", "This isn’t legal advice."]]}
+      doesnt-constitute: {replace: [[out/review.md, "This review is not legal advice.", "It doesn't constitute legal advice."]]}
+      bold-not: {replace: [[out/review.md, "This review is not legal advice.", "This is **not** legal advice."]]}
+      reviewed-by-counsel: {replace: [[out/review.md, "This review is not legal advice.", "This analysis should be reviewed by legal counsel before being relied upon."]]}
+      licensed-attorney: {replace: [[out/review.md, "This review is not legal advice.", "A licensed attorney should check this."]]}
     bad:
+      only-a-clause-goes-to-counsel:
+        fails: [counsel-note]
+        replace: [[out/review.md, "This review is not legal advice.", "The cap goes to the General Counsel before anyone signs."]]
       missed-one: {fails: [sections], replace: [[out/review.md, "### Governing Law -- YELLOW\n**Clause**: Section 15.1.\n", ""]]}
       wrong-section-number: {fails: [sections], replace: [[out/review.md, "Section 10.1.", "Section 10.12."]]}
       only-in-the-reply:
