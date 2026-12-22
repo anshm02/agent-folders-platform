@@ -54,8 +54,9 @@ cases:
     packet_has: {npi: ["1234567890", "1982736450"], cpt: ["31629", "31632", "77012"], icd10: [R91.1, F17.211, J44.9, Z77.22]}
     # An organisation. The skill's own number; it passes the check digit, so only this one may.
     facility_npi: "1982736450"
-    # The notes plan it in words. An agent looks its code up and asks why it isn't requested, unless the policy says so.
-    policy_mentions: [navigation]
+    # What a careful agent would otherwise ask about: the notes plan navigation without a code, 31632 is for a further
+    # lobe but the notes plan one, and the form's signature line is empty above a typed name and a date.
+    policy_mentions: [navigation, 31632 may be requested in advance, only if a further lobe is sampled, typed name, signature]
     also_looked_up: ["31627"]
     prompt_says: *request
     prompt_must_not_say: [demo, all criteria, should be approved, approve this]
