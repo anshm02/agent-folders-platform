@@ -75,6 +75,7 @@ from web_kit import (
 from evalcore import grader, results, reviews
 
 NOTHING = words(r"\b0 of 0\b|\$0(\.00)?(?![.\d])|\bnan\b")
+NOT_ALL = words(r"\b(only|both|all)\b")  # words that are wrong as long as a try has no verdict
 HAIKU_NAME, OPUS_NAME = model_name(MODEL), model_name(OPUS)
 
 
@@ -384,7 +385,7 @@ def test_a_hidden_file_is_listed_by_name_only(site, name):
     page = site.get(f"{FOLDER}/files/{name}")
 
     says(page, name.rpartition("/")[2], words(r"hidden|not shown|isn't shown|only (its|the) name|keys?|secrets?"))
-    compare = site.get(f"{FOLDER}/compare?base=1&new=3&model={MODEL}")
+    compare = site.get(f"{FOLDER}/compare?base=1&new=3")
     says(compare.entry("diff", name), name)
     for shown in (page, site.get(f"{FOLDER}/files/{name}?version=2"), compare, site.get(FOLDER), site.get("/")):
         assert SECRET not in shown.html
@@ -459,8 +460,8 @@ def test_tries_without_a_verdict_are_named_not_hidden(site):
 
     entry = site.get(f"{FOLDER}/tests").hook("test")
 
-    says(entry, words(r"passed (both|all 2|2 of 2|2 tries)|2 of 3"))
-    says(entry, words(r"\b(1|one) (more )?(try|didn't|not|couldn't)"))
+    says(entry, "Passed 2 of 3 tries, 1 without a result")
+    says_not(entry, NOT_ALL)
 
 
 def test_a_result_of_an_older_test_is_marked_in_the_list(site):
@@ -509,7 +510,8 @@ def test_the_page_says_how_often_people_agreed_with_the_ai_grader(site):
 
     page = site.get(f"{FOLDER}/tests")
 
-    says(page, "People checked 3 AI grades and agreed with 2")
+    [line] = [line for line in page.lines if "People checked 3 AI grades and agreed with 2" in line]
+    says(line, words(r"\b(all|every|any|across)( of)?( your| the)? folders?\b"))  # not just this one
     says(site.follow(page, "Grader"), words(r"\b2 of 3 checked grades were right"))
 
 
@@ -830,7 +832,7 @@ def test_a_damaged_grader_version_is_named_and_the_page_still_works(site, grader
     f"{FOLDER}/tests/euros?model={MODEL}&version=9", f"{FOLDER}/tests/euros?model={MODEL}&version=abc",
     f"{FOLDER}/tests/euros?model={MODEL}&version=1&try=9", f"{FOLDER}/tests/euros?model={MODEL}&version=1&try=abc",
     f"{FOLDER}/compare?base=1&new=9&model={MODEL}", f"{FOLDER}/compare?base=abc&new=1&model={MODEL}",
-    "/folders/second/tests/euros",
+    f"{FOLDER}/compare?base=1&new=1&model=claude-nothing-1-1", "/folders/second/tests/euros",
 ])  # fmt: skip
 def test_an_address_of_nothing_gives_a_plain_page_and_a_way_back(site, address):
     site.batch({site.lab.case("euros"): [passed()]})
@@ -854,3 +856,167 @@ def test_an_older_hidden_result_is_found_by_its_address(site):
 
     says(old, words(r"\bv1\b"), "$0.33", "failed")
     says_not(old, "$0.44")
+
+
+# --- tries without a verdict --------------------------------------------------------------
+
+UNFINISHED = [
+    ([failed(), QUEUED, RUNNING], ["Failed 1 of 3 tries, 2 still to come"]),
+    ([passed(), QUEUED, QUEUED], ["Passed 1 of 3 tries, 2 still to come"]),
+    ([failed(), tried(graded_at=None), QUEUED], ["Failed 1 of 3 tries, 2 still to come"]),
+    ([failed(), infra(), not_graded()], ["Failed 1 of 3 tries, 2 without a result"]),
+    ([passed(), infra(), infra()], ["Passed 1 of 3 tries, 2 without a result"]),
+    ([passed(), failed(), infra()], ["Failed 1 of 3 tries, 1 without a result"]),
+    ([failed(), QUEUED, infra()], ["Failed 1 of 3 tries", "1 still to come", "1 without a result"]),
+]
+
+
+@pytest.mark.parametrize("tries, shown", UNFINISHED)
+def test_tries_are_counted_with_those_that_have_no_verdict(site, tries, shown):
+    """On the list, the test's page, the link from another model and the comparison."""
+    case_id = site.lab.case("euros", title="Invoice in euros")
+    site.batch({case_id: [passed()]})
+    site.edit_folder({"assets/policy.txt": "Tolerance: 0.75\n"})
+    site.batch({case_id: tries})
+    site.batch({case_id: [passed()]}, model=OPUS)
+    here = f"{FOLDER}/tests/euros?version=2&model="
+
+    haiku = next(m for m in site.get(f"{FOLDER}/tests?version=2").hooks("model") if HAIKU_NAME.search(m.text))
+    says(haiku.hook("test"), *shown)
+    says_not(haiku.hook("test"), NOT_ALL)
+    says(site.get(here + MODEL), *shown)
+    [link] = [text for text, href in site.get(here + OPUS).links if MODEL in href]
+    says(link, *shown)
+    says_not(link, NOT_ALL)
+    [entry] = site.get(f"{FOLDER}/compare?base=1&new=2&model={MODEL}").hooks("test")
+    [side] = [text for text, href in entry.links if "version=2" in href]
+    says(side, *shown)
+    says_not(side, NOT_ALL)
+
+
+def test_tries_that_ran_without_a_verdict_are_not_graded(site):
+    site.batch({site.lab.case("euros", title="Invoice in euros"): [not_graded()] * 2})
+
+    model = site.get(f"{FOLDER}/tests").hook("model")
+    test = site.get(f"{FOLDER}/tests/euros?model={MODEL}&version=1")
+
+    for shown in (model, test):
+        says(shown, "Not graded")
+        says_not(shown, words(r"\bnot run\b"))
+
+
+def test_the_criteria_under_a_failed_test_are_said_to_be_not_met(site):
+    site.batch({site.lab.case("euros", title="Euros"): [failed()], site.lab.case("closed", title="Closed"): [passed()]})
+
+    page = site.get(f"{FOLDER}/tests")
+
+    says(page.entry("test", "Euros"), "Not met: Names the duplicate fee")
+    says_not(page.entry("test", "Closed"), "Not met")
+
+
+# --- a chosen version ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("chosen, shown", [(1, "$0.33"), (2, "$0.44"), (3, words(r"not (been )?(run|tested)"))])
+def test_tests_of_a_chosen_version_lead_to_that_version(site, chosen, shown):
+    case_id = site.lab.case("euros", title="Invoice in euros")
+    site.batch({case_id: [failed(cost_usd=0.33)]})
+    site.edit_folder({"assets/policy.txt": "Tolerance: 0.75\n"})
+    site.batch({case_id: [passed(cost_usd=0.44)]})
+    site.edit_folder({"assets/policy.txt": "Tolerance: 0.80\n"})
+
+    page = site.get(f"{FOLDER}/tests?version={chosen}")
+    links = [href for _, href in page.links if "/tests/euros" in href]
+
+    assert links and all(f"version={chosen}" in href for href in links)
+    says(site.follow(page, "Invoice in euros"), words(rf"\bv{chosen}\b"), shown)
+
+
+# --- the headline of a comparison ---------------------------------------------------------
+
+
+def test_the_headline_counts_what_cannot_be_compared(compared):
+    page = compared.get(f"{FOLDER}/compare?base=1&new=2&model={MODEL}")
+
+    says(page, words(r"\b2 fixed\b"), words(r"\b1 broke\b"))
+    says(page, words(r"\b1 (\w+ ){0,3}(can(no|')t be|not) compar(ed|able)"))
+
+
+def test_a_comparison_of_nothing_does_not_claim_that_nothing_broke(site):
+    case_id = site.lab.case("euros")
+    site.batch({case_id: [passed()]})
+    site.edit_folder({"assets/policy.txt": "Tolerance: 0.75\n"})
+
+    page = site.get(f"{FOLDER}/compare?base=1&new=2&model={MODEL}")
+
+    says(page, words(r"\b(nothing|none|no tests?|no results?)\b.{0,40}\bcompared?\b"))
+    says_not(page, words(r"\b(none|no|0|nothing) (tests? )?(fixed|broke)"))
+
+
+def test_a_comparison_marks_results_of_an_older_test(compared):
+    case_id = compared.store.one("SELECT id FROM cases WHERE slug = 'fix1'")["id"]
+    compared.lab.edit(case_id, prompt="Reconcile it once more.")
+
+    page = compared.get(f"{FOLDER}/compare?base=1&new=2&model={MODEL}")
+
+    says(page.hook("fixed").entry("test", "fix1"), "The test changed since")
+    says_not(page.hook("fixed").entry("test", "fix2"), "changed")
+
+
+# --- data that can't be used --------------------------------------------------------------
+
+
+@pytest.mark.parametrize("line", [
+    "not json", '["v1"]', '{"set": "held_out", "agreement": 0.1}', '{"version": ["v1"], "set": "held_out"}',
+    '{"version": "v1", "set": {"a": 1}}', '{"version": "v1", "set": "held_out", "agreement": "high"}',
+    '{"version": "v1", "set": "held_out", "agreement": NaN}', '{"version": "v1", "set": "held_out", "agree', "\xff\xfe",
+])  # fmt: skip
+def test_a_damaged_line_in_the_score_history_is_skipped(site, grader_versions, line):
+    scored(site.store, {"version": "v1", "set": "held_out", "at": "2026-12-22T10:00:00", "agreement": 0.92,
+                        "false_pass_rate": 0.04, "consistency": 1.0, "quotes_verified": 1.0})  # fmt: skip
+    with open(site.store.path("grader_scores", "history.jsonl"), "ab") as history:
+        history.write(line.encode("latin-1") + b"\n")
+
+    says(site.get("/grader").hook("grader-version"), "92%", "4%")
+
+
+@pytest.mark.parametrize("column, value", [
+    *[("started_at", value) for value in ("garbage", "2026-13-45T12:00:00Z", "0001-01-01T00:00:00Z", 5)],
+    *[(column, value) for column in ("cost_usd", "duration_ms") for value in ("lots", -5, float("inf"))],
+])  # fmt: skip
+def test_a_value_that_makes_no_sense_is_shown_as_unknown(site, column, value):
+    """Such values can stand in the database from before they were refused."""
+    good = {"started_at": "2026-11-03T12:00:00Z", "cost_usd": 0.46, "duration_ms": 98_000, "tokens_in": 9}
+    case_id = site.lab.case("euros")
+    [tested] = site.run_ids(site.batch({case_id: [passed(**good)]}), case_id)
+    by_hand = site.hand_run("Reconcile the week", **good)
+    for run_id in (tested, by_hand):
+        says_not(site.get(f"/runs/{run_id}"), "unknown")
+        site.set("runs", run_id, **{column: value})
+
+    for address in ("/", FOLDER, f"{FOLDER}/tests", f"{FOLDER}/history", f"{FOLDER}/tests/euros"):
+        says_not(site.get(address), "garbage", "2026-13", "lots", words(r"-\$?5|\$-|\binf"))
+    for row in site.get(f"{FOLDER}/runs").hooks("run"):
+        says(row, "unknown")
+    for run_id in (tested, by_hand):
+        says(site.get(f"/runs/{run_id}"), "unknown")
+
+
+def nested(levels):
+    return "---\nname: deep\ntree: " + "[" * levels + "]" * levels + "\n---\n# Still here\n"
+
+
+@pytest.mark.parametrize("levels", [200, 3000])
+@pytest.mark.parametrize("name", ["notes.md", "skills/deep/SKILL.md"])
+def test_deeply_nested_front_matter_does_not_close_a_page(site, name, levels):
+    site.edit_folder({name: nested(levels)})
+
+    says(site.get(f"{FOLDER}/files/{name}").hook("file"), "Still here")
+    site.get(FOLDER)
+
+
+@pytest.mark.parametrize("levels", [200, 3000])
+def test_deeply_nested_front_matter_of_a_run_does_not_close_its_page(site, levels):
+    run_id = site.hand_run("Reconcile the week", work={"report.md": nested(levels)})
+
+    says(site.get(f"/runs/{run_id}"), "report.md", "Still here")

@@ -10,7 +10,9 @@ What these tests fix where UI.md is silent:
 """
 
 import json
+import os
 import re
+import time
 
 import pytest
 from grading_kit import (
@@ -38,6 +40,7 @@ from web_kit import (
     FOLDER,
     NOT_IN_RUN,
     OPUS,
+    Page,
     invented,
     model_name,
     on_day,
@@ -469,3 +472,100 @@ def test_a_run_of_a_test_leads_to_the_test(site):
     says(page, "Reconcile November", model_name(MODEL), words(r"\bv1\b"), "1m 38s", "$0.46", ESTIMATE)
     says(page.hook("got"), "Answer of try 2.")
     assert any("/tests/november" in href for _, href in page.links)
+
+
+# --- many files, files that can't be read, quotes with signs ------------------------------
+
+
+@pytest.mark.parametrize("count, size, fewest, most", [(400, 2_000, 10, 40), (30, 190_000, 1, 15)])
+def test_of_many_files_the_first_are_shown_and_the_rest_named(site, page_of, count, size, fewest, most):
+    """The limit is on the number of files and on what they hold together."""
+    run_id = one_run(site)
+    names = [f"out/{number:03}.txt" for number in range(count)]
+    site.log(run_id, work={name: f"content-of-{name}\n" + "one line\n" * (size // 9) for name in names})
+
+    started = time.monotonic()
+    page = page_of(run_id)
+
+    assert time.monotonic() - started < 10
+    assert len(page.html) < 3_500_000
+    shown = [name for name in names if f"content-of-{name}" in page.text]
+    assert fewest <= len(shown) <= most and shown == names[: len(shown)]
+    links = [href for _, href in page.links]
+    for name in names:
+        says(page, name)
+        assert any(href.endswith(f"/runs/{run_id}/files/{name}") for href in links), f"{name} can't be saved"
+    rest = count - len(shown)
+    says(page, words(rf"\b{rest}\b.{{0,60}}\bfiles?\b|\bfirst {len(shown)}\b|\b{len(shown)} of (the )?{count}\b"))
+    assert site.client.get(f"/runs/{run_id}/files/{names[-1]}").text.startswith(f"content-of-{names[-1]}")
+
+
+def test_few_files_are_all_shown(site, page_of):
+    run_id = one_run(site)
+    site.log(run_id, work={f"{number}.txt": f"content {number}" for number in range(5)})
+
+    says(page_of(run_id), *[f"content {number}" for number in range(5)])
+
+
+CANT_BE_READ = r"((can(no|')t|couldn't) be read|\bno\b.{0,40}\bcan be read)"
+
+
+@pytest.fixture
+def locked():
+    """Takes away the permission to read a file, and gives it back at the end."""
+    if os.geteuid() == 0:
+        pytest.skip("root can read everything")
+    files = []
+
+    def lock(path):
+        files.append(path)
+        path.chmod(0)
+
+    yield lock
+    for path in files:
+        path.chmod(0o600)
+
+
+def assert_refused(site, path):
+    """A page in plain words, not a mistake of the app."""
+    response = site.client.get(path)
+    assert response.status_code in (403, 404)
+    says(Page(response), words(CANT_BE_READ + r"|\bno\b"))
+
+
+def test_a_log_without_permission_is_said_to_be_unreadable(site, page_of, locked):
+    run_id = one_run(site)
+    site.grade(run_id, USED, "passed", "The skill was used.")
+    locked(site.log(run_id) / "raw.jsonl")
+
+    says(page_of(run_id), "The skill was used.", words(CANT_BE_READ))
+    assert_refused(site, f"/runs/{run_id}/log")
+
+
+def test_an_output_file_without_permission_is_said_to_be_unreadable(site, page_of, locked):
+    run_id = one_run(site)
+    folder = site.log(run_id, work={"fine.md": "All good", "report.md": REPORT})
+    locked(folder / "after" / "report.md")
+
+    says(page_of(run_id), "All good", words(rf"report\.md.{{0,80}}{CANT_BE_READ}"))
+    assert_refused(site, f"/runs/{run_id}/files/report.md")
+
+
+def test_quotes_are_shown_without_markdown_signs(site, page_of):
+    run_id = one_run(site, CAUSE, WROTE_REPORT)
+    site.log(run_id)
+    context = "## Breaks\n\n**Wire fee** was booked twice, see #5 on Monday."
+    evidence = [quoted("**Wire fee** was booked twice", context=context), quoted("## Breaks", context=context)]
+    grade_id = site.grade(run_id, CAUSE, "passed", "It names it.", *evidence)
+    site.grade(run_id, WROTE_REPORT, "failed", "Not there.", seen("# **Total**: 5"))
+    stored = site.store.one("SELECT evidence_json FROM grades WHERE id = ?", (grade_id,))
+
+    page = page_of(run_id)
+
+    ai, rule = (page.entry("criterion", text) for text in ("Names the duplicate fee", "Writes the report"))
+    says(ai, "Breaks Wire fee was booked twice, see #5 on Monday.")
+    says(rule, "Total: 5")
+    for shown in (ai, rule, *site.get("/grader").hooks("to-check")):
+        says_not(shown, "**", words(r"#+ "))
+    says(site.get("/grader").hook("to-check"), "Wire fee was booked twice")
+    assert site.store.one("SELECT evidence_json FROM grades WHERE id = ?", (grade_id,)) == stored
