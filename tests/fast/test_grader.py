@@ -11,10 +11,12 @@ Real run folders and the fake `claude`; nothing of ours is mocked. What these te
 - EVALCORE_GRADER_VERSIONS names another versions directory. Which version is current is stored in there too.
 """
 
+import errno
 import hashlib
 import json
 import os
 import re
+import resource
 import shutil
 import subprocess
 import sys
@@ -22,7 +24,21 @@ from pathlib import Path
 
 import pytest
 from fake_programs import fake_claude
-from run_dirs import GL_AGENT, PLUGIN, WORK, built, call, failed, make_run, pdf, skill, subagent, unanswered, xlsx
+from run_dirs import (
+    GL_AGENT,
+    PLUGIN,
+    WORK,
+    built,
+    call,
+    failed,
+    make_run,
+    pdf,
+    pdf_with_scan,
+    skill,
+    subagent,
+    unanswered,
+    xlsx,
+)
 from run_dirs import answering as answer_of
 
 RESETS_AT = 1797934800
@@ -301,6 +317,56 @@ def test_a_short_value_with_its_name_or_row_proves_a_pass(grader, claude, load, 
     assert grader.grade(load(FIELDS, NOTE), [CAUSE])[0].verdict == "passed"
 
 
+VALUES = answer_of(
+    call(BALANCES, account="cash"),
+    '{"status": "approved", "balance": 98110.25, "day": "2026-12-21", "cause": "wire fee"}',
+)
+TABLE = "| Cause | Amount |\n|---|---|\n| duplicate wire fee | 1,250.00 |\n\nThe payment was approved."
+BARE = ["approved", '"approved"', "approved.", "98110.25", "2026-12-21", "1,250.00"]
+
+
+@pytest.mark.parametrize("quote", BARE)
+def test_a_single_word_number_or_date_does_not_prove_a_pass(grader, claude, load, quote):
+    claude.answers(says(quotes=[quote]), says(quotes=[quote]))
+
+    assert grader.grade(load(VALUES, final=TABLE), [CAUSE])[0].verdict == "failed"
+    assert len(claude.calls) == 2
+
+
+@pytest.mark.parametrize(
+    "quote", ["duplicate wire fee", "| duplicate wire fee | 1,250.00 |", '"balance": 98110.25', '"status": "approved"']
+)
+def test_a_cell_of_several_words_and_a_named_value_prove_a_pass(grader, claude, load, quote):
+    claude.answers(says(quotes=[quote]))
+
+    assert grader.grade(load(VALUES, final=TABLE), [CAUSE])[0].verdict == "passed"
+
+
+LOST_CALLS = {"a failed call": failed, "a call without a result": unanswered}
+
+
+@pytest.mark.parametrize("kind", LOST_CALLS)
+def test_a_call_that_did_not_work_does_not_prove_a_pass(grader, claude, load, kind):
+    note = "The fee was booked twice, please reverse it"
+    bundle = load(LOST_CALLS[kind](call(BALANCES, note=note)), final=FINAL)
+    [item] = grader.check_quotes([note], bundle)
+    assert item["where"] == f"step 1, input of {kind}"
+
+    for quote in (note, BALANCES):
+        claude.answers(says(quotes=[quote]), says(quotes=[quote]))
+        assert grader.grade(bundle, [CAUSE])[0].verdict == "failed", quote
+        assert len(claude.calls) == 2
+
+
+def test_the_call_that_worked_after_a_failed_one_proves_a_pass(grader, claude, load):
+    made = call(BALANCES, note="The fee was booked twice, please reverse it")
+    claude.answers(says(quotes=["The fee was booked twice"]))
+
+    [grade] = grader.grade(load(failed(made), made), [CAUSE])
+
+    assert (grade.verdict, grade.evidence[0]["where"]) == ("passed", "step 2, input")
+
+
 FOLDER_TEXT = "A wire fee that was booked twice is a duplicate"
 FOLDER_FILE = f"{PLUGIN}/gl-reconciler/skills/gl-recon/references/causes.md"
 FOLDER_READS = {
@@ -325,6 +391,45 @@ def test_the_folders_own_text_is_not_enough_for_a_pass(grader, claude, load, rea
     assert unproven.verdict == "failed"
     assert unproven.reason != "The report names the fee."
     assert proven.verdict == "passed"
+
+
+RECON = f"{PLUGIN}/gl-reconciler/skills/gl-recon"
+SCRIPT_RUNS = {
+    "after cd": f"cd {RECON} && python3 scripts/check.py",
+    "a quoted path": f'python3 "{RECON}/scripts/check.py" out/report.md',
+    "a folder file as argument": f"python3 calc.py {RECON}/references/limits.json",
+    "a folder file as option": f"python3 calc.py --limits {RECON}/references/limits.json",
+    "timeout": f"timeout 60 python3 {RECON}/scripts/check.py",
+    "uv": f"uv run --with openpyxl python {RECON}/scripts/check.py",
+    "a copied template": f"cp {RECON}/template.xlsx out/ && python3 fill.py",
+}
+FOLDER_PRINTS = {
+    "cat": f"cat {RECON}/references/causes.md",
+    "quoted cat": f'cat "{RECON}/references/causes.md"',
+    "cat after cd": f"cd {RECON} && cat references/causes.md",
+    "head": f"head -20 {RECON}/references/causes.md",
+    "python -c": f"python3 -c \"print(open('{RECON}/references/causes.md').read())\"",
+    "a heredoc": f"python3 - <<'EOF'\nprint(open('{RECON}/references/causes.md').read())\nEOF",
+}
+
+
+@pytest.mark.parametrize("command", SCRIPT_RUNS.values(), ids=SCRIPT_RUNS.keys())
+def test_what_a_script_of_the_folder_prints_is_the_agents_own_evidence(grader, claude, load, command):
+    claude.answers(says(quotes=[GOOD_QUOTE]))
+
+    [grade] = grader.grade(load(answer_of(call("Bash", command=command), GOOD_QUOTE)), [CAUSE])
+
+    assert (grade.verdict, grade.evidence[0]["where"]) == ("passed", "step 1, result")
+
+
+@pytest.mark.parametrize("command", FOLDER_PRINTS.values(), ids=FOLDER_PRINTS.keys())
+def test_printing_a_file_of_the_folder_stays_the_folders_text(grader, claude, load, command):
+    claude.answers(says(quotes=[GOOD_QUOTE]), says(quotes=[GOOD_QUOTE]))
+
+    [grade] = grader.grade(load(answer_of(call("Bash", command=command), GOOD_QUOTE)), [CAUSE])
+
+    assert grade.verdict == "failed"
+    assert re.match(r"step 1, .*folder", grade.evidence[0]["where"])
 
 
 def test_text_that_is_also_in_the_agents_work_counts_as_its_work(grader, claude, load):
@@ -630,7 +735,7 @@ def long_text(length):
 
 
 def assert_cut_in_the_middle(rendered, text):
-    """Start and end are kept, and the number of characters between them is given."""
+    """Start and end are kept, and the number of characters between them is given. Returns how many are kept."""
 
     def kept(part):
         low, high = 0, len(text)
@@ -643,6 +748,7 @@ def assert_cut_in_the_middle(rendered, text):
     assert start >= 100 and end >= 100
     assert start + end < len(text)
     assert re.search(rf"\b{len(text) - start - end}\b", without_commas(rendered))
+    return start + end
 
 
 def without_commas(text):
@@ -813,7 +919,7 @@ def tighten(versions_dir, grader, **limits):
     path.write_text(json.dumps({**json.loads(path.read_text()), "limits": {**LIMITS, **limits}}))
 
 
-@pytest.mark.parametrize("place", ["task", "final answer", "criterion", "expected result"])
+@pytest.mark.parametrize("place", ["task", "final answer", "criterion", "instructions", "expected result"])
 def test_files_that_are_named_get_room_first(grader, claude, load, versions_dir, place):
     tighten(versions_dir, grader)
     table = long_text(20_000)
@@ -823,13 +929,14 @@ def test_files_that_are_named_get_room_first(grader, claude, load, versions_dir,
         "prompt": "Put the breaks in out/m/breaks.csv." if place == "task" else CASE["prompt"],
         "expected": "breaks.csv holds two rows." if place == "expected result" else CASE["expected"],
     }
-    criterion = {**CAUSE, "text": "The table breaks.csv is complete"} if place == "criterion" else CAUSE
+    changes = {"criterion": {"text": "breaks.csv is complete"}, "instructions": {"instructions": "Open breaks.csv."}}
+    criterion = {**CAUSE, **changes.get(place, {})}
     final = "See `out/m/breaks.csv`." if place == "final answer" else FINAL
     claude.answers(says("failed", []))
 
     grader.grade(load(case=case, final=final, work={"out/m/breaks.csv": table, **others}), [criterion])
 
-    assert_cut_in_the_middle(claude.calls[0]["prompt"], table)
+    assert assert_cut_in_the_middle(claude.calls[0]["prompt"], table) > 0.9 * LIMITS["file_chars"]
 
 
 def test_a_grade_says_that_nothing_was_left_out(grader, claude, bundle):
@@ -838,18 +945,38 @@ def test_a_grade_says_that_nothing_was_left_out(grader, claude, bundle):
     assert grader.grade(bundle, [CAUSE])[0].left_out == []
 
 
+PICTURE = [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0="}}]
+
+
+def with_damaged_line(load):
+    path = load().run_dir
+    with open(path / "raw.jsonl", "a") as log:
+        log.write('{"type": "assist\n')
+    return built("evalcore.bundle").load(path, CASE)
+
+
+# What is left out, and the only note about it.
 LEFT_OUT = {
-    "a long result": (lambda load: load(answer_of(call("Bash", command="x"), long_text(9_000))), "step 1"),
-    "a long input": (lambda load: load(call("Bash", command=long_text(9_000))), "step 1"),
+    "a long result": (lambda load: load(answer_of(call("Bash", command="x"), long_text(9_000))), r"\bstep 1\b"),
+    "a long input": (lambda load: load(call("Bash", command=long_text(9_000))), r"\bstep 1\b"),
     "a long answer": (lambda load: load(final=long_text(90_000)), "final answer"),
     "a long file": (lambda load: load(work={"out/long.txt": long_text(9_000)}), "out/long.txt"),
+    "a long sheet": (
+        lambda load: load(work={"out/a.xlsx": xlsx({"S": [[long_text(90)] for _ in range(100)]})}),
+        "out/a.xlsx",
+    ),
     "a picture": (lambda load: load(work={"out/scan.png": b"\x89PNG\0\0"}), "out/scan.png"),
     "a file that wasn't kept": (lambda load: load(skipped=[{"path": "out/big.csv", "bytes": 9**9}]), "out/big.csv"),
+    "a scanned page": (lambda load: load(work={"out/memo.pdf": pdf_with_scan("Memo")}), "out/memo.pdf.*page"),
     "too many steps": (
         lambda load: load(*[answer_of(call("Bash", command="x"), "y" * 1_000) for _ in range(90)]),
-        r"\b\d+ steps|steps \d+",
+        r"\b\d+ steps\b",
     ),
-    "too many files": (lambda load: load(work={f"{i}.txt": "z" * 3_000 for i in range(90)}), r"\d+\.txt|\d+ files"),
+    "a picture in a result": (
+        lambda load: load(answer_of(call("Read", file_path=f"{WORK}/scan.png"), PICTURE)),
+        r"\bstep 1\b.*(picture|image)|(picture|image).*\bstep 1\b",
+    ),
+    "a damaged line": (with_damaged_line, r"\b(1|one)\b.*\bline"),
 }
 
 
@@ -860,9 +987,33 @@ def test_a_grade_says_what_the_grader_did_not_see(grader, claude, load, versions
 
     [grade] = grader.grade(make(load), [CAUSE])
 
-    assert grade.left_out and all(isinstance(note, str) for note in grade.left_out)
-    assert re.search(named, "\n".join(grade.left_out), re.IGNORECASE), grade.left_out
-    assert "<" not in "".join(grade.left_out)  # plain words, not the grader's marks
+    [note] = grade.left_out
+    assert re.search(named, note, re.IGNORECASE), note
+    assert "<" not in note  # plain words, not the grader's marks
+
+
+def test_a_grade_names_the_files_that_had_no_room(grader, claude, load, versions_dir):
+    tighten(versions_dir, grader)
+    work = {f"out/file{i}.txt": f"only-in-{in_letters(100 + i)}-" + "z" * 3_000 for i in range(90)}
+    claude.answers(says("failed", []))
+
+    [grade] = grader.grade(load(work=work), [CAUSE])
+
+    prompt = claude.calls[0]["prompt"]
+    dropped = [name for name, text in work.items() if text[:12] not in prompt]
+    assert dropped
+    [note] = [note for note in grade.left_out if re.search(rf"\b{len(dropped)}\b", note)]
+    assert any(name in note for name in dropped)
+    assert re.search(rf"<[^<>]*\b{len(dropped)}\b[^<>]*>", prompt)
+
+
+def test_the_prompt_says_where_something_could_not_be_shown(grader, load):
+    picture = load(answer_of(call("Read", file_path=f"{WORK}/scan.png"), PICTURE), name="picture")
+    scan = load(work={"out/memo.pdf": pdf_with_scan("Memo")}, name="scan")
+
+    assert re.search(r"<[^<>]*(picture|image)[^<>]*>", grader.render_run(picture, ROOMY))
+    assert re.search(r"<[^<>]*out/memo\.pdf[^<>]*page[^<>]*>", grader.render_run(scan, ROOMY))
+    assert re.search(r"\b1\b[^\n]*\bline", grader.render_run(with_damaged_line(load), ROOMY))
 
 
 # --- check_quotes ----------------------------------------------------------
@@ -1043,6 +1194,54 @@ def test_spaces_inside_a_json_text_do_matter(check, load):
     assert not check('"note": "rule 4, 5 is open"', bundle)["verified"]
 
 
+CHECKS = "PEP: No\nAdverse media: none\nSanctions: clear"
+NEIGHBOURS = [
+    (CHECKS, "Adverse media: none"),
+    (CHECKS, "Sanctions: clear"),
+    (CHECKS, "PEP: No"),
+    ("- PEP: No\n- Adverse media: none\n- Sanctions: clear", "Sanctions: clear"),
+    ("Determination: DENIED\nReason: the code is unknown", "Reason: the code is unknown"),
+    ("status: failed\nreason: the feed was late", "reason: the feed was late"),
+    ("All five breaks are explained.\nIf you need the workings, ask.", "All five breaks are explained."),
+    ("All five breaks are explained. If you need the workings, ask.", "All five breaks are explained."),
+    ("All five breaks are explained. If you need the workings, ask.", "All five breaks are explained"),
+    ("The first try failed. The second booking is correct.", "The second booking is correct"),
+    ("Passport: received\nPending items: certificate of incumbency", "Passport: received"),
+    ("Passport: received\nPending items: certificate of incumbency", "Pending items: certificate of incumbency"),
+    ("Approved by compliance: yes, on Monday", "Approved by compliance"),
+]
+
+
+@pytest.mark.parametrize(("text", "quote"), NEIGHBOURS)
+def test_a_line_or_sentence_beside_the_quote_does_not_matter(check, load, text, quote):
+    assert check(quote, load(final=text))["verified"]
+
+
+def test_a_part_of_a_csv_row_may_be_quoted(check, load):
+    bundle = load(work={"out/a.csv": "n,account,ledger,bank,days\n7,1200,98110,96860,5\n"}, final="It is 1,250 now")
+
+    assert check("1200,98110,96860", bundle)["verified"]
+    for quote in ("200,98110,96860", "1200,98110,9686", "1200,96860", "It is 1"):
+        assert not check(quote, bundle)["verified"], quote
+
+
+TURNED_AROUND = [
+    ("Approved by compliance: no", "Approved by compliance"),
+    ("Approved by compliance: no", "Approved by compliance:"),
+    ("**Approved by compliance:** No", "Approved by compliance"),
+    ("- Approved by compliance: pending", "Approved by compliance"),
+    ("Approved by compliance: rejected on Monday", "Approved by compliance"),
+    ('{"party": "Acme Ltd", "cleared": false}', '"cleared":'),
+    ('{"party": "Acme Ltd", "cleared": false}', '"party": "Acme Ltd", "cleared":'),
+    ('{"party":"Acme Ltd","cleared":false}', '"party": "Acme Ltd", "cleared"'),
+]
+
+
+@pytest.mark.parametrize(("text", "quote"), TURNED_AROUND)
+def test_a_quote_may_not_stop_before_the_value_that_turns_it_around(check, load, text, quote):
+    assert not check(quote, load(answer_of(call("Bash", command="x"), text)))["verified"]
+
+
 REVERSING = [
     "not", "no longer open but not", "never", "without a signature", "false", "failed", "rejected", "denied",
     "declined", "refused", "pending", "open unless", "open except when", "open only if",
@@ -1069,7 +1268,7 @@ def test_a_quote_may_not_stop_before_a_condition(check, load, rest):
     assert not check("The payment was approved by compliance", bundle)["verified"]
 
 
-@pytest.mark.parametrize("unit", [" million", " thousand", " billion", "k", "m", "bn", " bn"])
+@pytest.mark.parametrize("unit", [" million", " thousand", " billion", "k", "m", "bn", " k", " m", " bn"])
 def test_a_quote_may_not_drop_the_unit_of_a_number(check, load, unit):
     bundle = load(answer_of(call("Bash", command="x"), f"The cap is $5{unit} for Acme"))
 
@@ -1175,7 +1374,7 @@ def test_it_says_where_a_quote_was_found(check, load):
         "The posting was accepted": f"step {number['The posting was accepted, then lost']}, failed result",
         "All breaks are explained.": "final answer",
         "written in the report": "out/report.md",
-        "duplicate fee | 98110": "out/b.xlsx",
+        "duplicate fee | 98110": "out/b.xlsx, sheet S",
         "Memo to the controller": "out/memo.pdf",
     }
     for quote, place in expected.items():
@@ -1217,6 +1416,46 @@ def test_the_context_of_a_list_item_has_the_line_that_introduces_the_list(check,
     context = flat(check("Acme Limited", bundle)["context"])
     assert "These parties failed the screening:" in context and "Acme Limited, Berlin" in context
     assert not re.search("Zeta|Bye|Two are fine", context)
+
+
+def test_the_context_of_a_row_has_the_tables_header(check, load):
+    rows = [["Party", "Rejected by"], ["Zeta Limited", "nobody"], ["Acme Limited", "compliance"]]
+    ruled = [rows[0], ["---", "---"], *rows[1:]]
+    for name, body in {
+        "a.md": "Checked today.\n\n" + "\n".join(f"| {' | '.join(row)} |" for row in ruled),
+        "b.csv": "\n".join(",".join(row) for row in rows),
+        "c.xlsx": xlsx({"S": rows}),
+    }.items():
+        context = flat(check("Acme Limited", load(name=f"run-{name}", work={name: body}))["context"])
+        assert "Party Rejected by" in context and "Acme Limited compliance" in context, name
+        assert "Zeta" not in context, name
+
+
+def test_the_context_has_the_nearest_heading_above(check, load):
+    text = "# Approved parties\n\nZeta Limited is new.\n\n## Rejected parties\n\nIt took a day.\n\nAcme Limited is new."
+    context = flat(check("Acme Limited is new", load(final=text))["context"])
+
+    assert "Rejected parties" in context
+    assert "Approved parties" not in context
+
+
+@pytest.mark.parametrize("indent", [None, 1])
+@pytest.mark.parametrize("wrap", [lambda party: party, lambda party: [party]], ids=["object", "list"])
+def test_the_context_of_a_record_has_the_key_above_it(check, load, indent, wrap):
+    answer = {"approved": wrap({"party": "Zeta Ltd"}), "rejected": wrap({"party": "Acme Ltd"})}
+    bundle = load(answer_of(call(BALANCES, account="x"), json.dumps(answer, indent=indent)))
+
+    context = check('"party": "Acme Ltd"', bundle)["context"]
+    assert "rejected" in context
+    assert "approved" not in context and "Zeta" not in context
+
+
+def test_where_names_the_sheet_of_a_workbook(check, load):
+    sheets = {"Approved": [["Zeta Limited", "yes"]], "Rejected": [["Acme Limited", "yes"]]}
+    bundle = load(work={"out/x.xlsx": xlsx(sheets)})
+
+    assert check("Zeta Limited | yes", bundle)["where"] == "out/x.xlsx, sheet Approved"
+    assert check("Acme Limited | yes", bundle)["where"] == "out/x.xlsx, sheet Rejected"
 
 
 @pytest.mark.parametrize("indent", [None, 1])
@@ -1503,6 +1742,58 @@ def test_a_version_that_could_not_be_copied_leaves_nothing_behind(grader, versio
     assert [(v["id"], v["note"]) for v in grader.versions()][len(before) :] == [(made, "a whole copy")]
 
 
+def stop_writing(monkeypatch):
+    """No file can grow over 100 bytes, as on a full disk."""
+    _, most = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (100, most))
+
+
+def stop_renaming(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(os, "rename", refuse)
+    monkeypatch.setattr(os, "replace", refuse)
+
+
+@pytest.mark.parametrize("stop", [stop_writing, stop_renaming])
+def test_a_version_that_could_not_be_stored_leaves_nothing_behind(grader, versions_dir, monkeypatch, stop):
+    parent, before = grader.current(), sorted(path.name for path in versions_dir.iterdir())
+    limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+
+    with monkeypatch.context() as patch:
+        stop(patch)
+        try:
+            grader.new_version(parent, "half a version")
+        except (OSError, grader.GraderError) as error:
+            problem = error
+        else:
+            problem = None
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+
+    assert problem is not None
+    assert sorted(path.name for path in versions_dir.iterdir()) == before
+
+
+def test_a_new_version_appears_only_when_it_is_complete(grader, versions_dir, monkeypatch):
+    before, seen = [v["id"] for v in grader.versions()], []
+
+    def watched(real):
+        def rename(source, target, **kwargs):
+            seen.append([v["id"] for v in grader.versions()])
+            return real(source, target, **kwargs)
+
+        return rename
+
+    monkeypatch.setattr(os, "rename", watched(os.rename))
+    monkeypatch.setattr(os, "replace", watched(os.replace))
+    made = grader.new_version(grader.current(), "next")
+
+    assert seen and all(ids == before for ids in seen)
+    assert [v["id"] for v in grader.versions()] == [*before, made]
+
+
 def test_the_current_version_is_replaced_in_one_step(grader, versions_dir):
     old = grader.current()
     new = grader.new_version(old, "next")
@@ -1611,6 +1902,25 @@ def test_a_grade_has_the_fingerprint_of_its_version(grader, claude, bundle, vers
     assert fingerprint_of(grader, id) == first.fingerprint
 
 
+def test_hidden_files_do_not_change_the_fingerprint(grader, versions_dir):
+    id = grader.current()
+    before = fingerprint_of(grader, id)
+    (versions_dir / id / ".DS_Store").write_bytes(b"\0\xff")
+    (versions_dir / id / ".cache").mkdir()
+    (versions_dir / id / ".cache" / "note.txt").write_text("x")
+
+    assert fingerprint_of(grader, id) == before
+
+
+def test_the_shared_code_is_every_module_the_grader_uses(grader):
+    code = "import sys, evalcore.grader; print(*[m for m in sys.modules if m.startswith('evalcore.')])"
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    used = {name.split(".")[1] for name in done.stdout.split()} - {"grader"}
+
+    assert "claude_cli" in used
+    assert used <= set(grader.SHARED_CODE)
+
+
 def test_the_fingerprint_changes_with_the_grading_code(grader, tmp_path, monkeypatch):
     monkeypatch.delenv("EVALCORE_GRADER_VERSIONS", raising=False)
     package = Path(grader.__file__).parents[1]
@@ -1629,7 +1939,7 @@ def test_the_fingerprint_changes_with_the_grading_code(grader, tmp_path, monkeyp
     assert seen == {fingerprint_of(grader, grader.versions()[0]["id"])}  # the same wherever it is installed
     code = [
         *(copy / "grader").glob("*.py"),
-        *(copy / f"{name}.py" for name in ("bundle", "trace", "matching", "documents")),
+        *(copy / f"{name}.py" for name in grader.SHARED_CODE),
     ]
     for path in code:
         with open(path, "a") as file:
