@@ -125,12 +125,12 @@ env: {DBT_PROFILES_DIR: "."}
 
 ### Fake tools
 `answer` kinds, all deterministic:
-- `{table, where: {column: arg}, search: {arg: [columns]}, limit_arg, wrap}` filters rows. A missing argument doesn't filter. Matching ignores case and surrounding spaces, and list arguments match any item. `search` matches when every word is in one of the columns.
+- `{table, where: {arg: column}, search: {arg: [columns]}, limit_arg, wrap}` filters rows. A missing argument doesn't filter. Matching ignores case and surrounding spaces, and list arguments match any item. `search` matches when every word is in one of the columns.
 - `{value: ...}` a fixed answer.
 - `writes: true` records the call and answers `{"status": "recorded", "note": "Test environment: nothing was changed"}`.
 - No match gives an empty list and `"count": 0`. Never an invented answer.
 
-Each call appends `{seq, server, tool, arguments, result, writes, ts}` to `tool_calls.jsonl`. Server config arrives as a JSON file path, so no test data appears in the process arguments.
+Each call appends `{seq, server, tool, arguments, result, writes, is_error, ts}` to `tool_calls.jsonl`. `seq` counts per server; line order is the order across servers. Server config arrives as a JSON file path, so no test data appears in the process arguments.
 
 ### Rules (`rules.py`, `evaluate(rule, RunBundle) -> Verdict(passed, reason, evidence[])`)
 `skill_used{any_of|all_of}` · `tool_called{tool, args?, min?, max?}` · `tool_not_called{tool, args?}` · `args_cover{tool, arg, values}` · `step_order{first, then}` · `file_exists{path}` · `file_changed{path}` / `file_unchanged{path}` · `json_field{path, field, equals|one_of|not_equals|matches}` · `text{in, all?, any?, none?, regex?}` · `numbers{in, values, tolerance?}` · `table_rows{path, key, expected, columns, tolerance?}` · `table_sorted{path, column, by: abs, order: desc}` · `command{run, expect_exit}` · `sql{database, query, expect, tolerance?}` · `limits{max_cost_usd?, max_turns?}`.
