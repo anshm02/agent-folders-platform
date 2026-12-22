@@ -81,7 +81,7 @@ RULES = {
     "tool_called": ({"tool": "mcp__*"}, {"args": {"account": "^1"}, "min": 1, "max": 3}, {}),
     "tool_not_called": ({"tool": "mcp__*"}, {"args": {"account": "^1"}}, {}),
     "args_cover": ({"tool": "mcp__*", "arg": "name", "values": ["Ada"]}, {}, {}),
-    "step_order": ({"first": STEP, "then": STEP}, {}, {}),
+    "step_order": ({"first": STEP, "then": STEP}, {"position": "before_first"}, {}),
     "file_exists": ({"path": "out/*.csv"}, {}, {}),
     "file_changed": ({"path": "out/*.csv"}, {}, {}),
     "file_unchanged": ({"path": "out/*.csv"}, {}, {}),
@@ -91,7 +91,7 @@ RULES = {
         {"equals": "high", "one_of": ["high", "low"], "not_equals": "clear", "matches": "^h"},
     ),
     "text": ({"in": "final"}, {}, {"all": ["a"], "any": ["b"], "none": ["c"], "regex": "a+"}),
-    "numbers": ({"in": "outputs", "values": [1.5]}, {"tolerance": 0.01}, {}),
+    "numbers": ({"in": "outputs", "values": [1.5]}, {"tolerance": 0.01, "signed": True}, {}),
     "table_rows": (
         {
             "path": "out/r.csv",
@@ -99,7 +99,7 @@ RULES = {
             "expected": [{"id": "A", "delta": 1}],
             "columns": ["delta"],
         },
-        {"tolerance": 0.01},
+        {"tolerance": 0.01, "exact": True, "contains": ["delta"]},
         {},
     ),
     "table_sorted": ({"path": "out/r.csv", "column": "delta", "by": "abs", "order": "desc"}, {}, {}),
@@ -144,6 +144,12 @@ def with_criterion(**criterion):
 
 def with_rule(rule):
     return with_criterion(kind="rule", rule=rule)
+
+
+def make_rule(name, **changes):
+    """A valid rule of this type, with some fields changed."""
+    required, _, one_of = RULES[name]
+    return {"type": name, **copy.deepcopy(required), **dict(list(one_of.items())[:1]), **changes}
 
 
 def assert_problem(problems, *words):
@@ -251,6 +257,33 @@ def test_the_three_ways_to_name_a_file_are_valid(cases):
     assert cases.validate(make_doc(files=entries), CONFIG) == []
 
 
+@pytest.mark.parametrize("second", ["inputs/a.txt", "./inputs/a.txt", "inputs//a.txt", "inputs/./a.txt"])
+def test_two_files_cannot_have_one_destination(cases, second):
+    entries = [{"path": "inputs/a.txt", "from": "files/a.txt"}, {"path": second, "from": "files/b.txt"}]
+    assert_problem(cases.validate(make_doc(files=entries), CONFIG), "files", "inputs/a.txt")
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"colour": "red"},
+        {"run": {"tries": 3, "colour": "red"}},
+        {"start": {"how": "natural", "colour": "red"}},
+        {"files": [{"path": "a.txt", "from": "files/a.txt", "colour": "red"}]},
+        {"criteria": [{**DOC["criteria"][0], "colour": "red"}]},
+    ],
+    ids=lambda changes: next(iter(changes)),
+)
+def test_unknown_fields_are_problems(cases, changes):
+    """A misspelt field would otherwise be ignored in silence."""
+    assert_problem(cases.validate(make_doc(**changes), CONFIG), "colour")
+
+
+@pytest.mark.parametrize("field", ["status", "approved_by", "approved_at"])
+def test_approval_is_not_part_of_the_doc(cases, field):
+    assert_problem(cases.validate(make_doc(**{field: "approved"}), CONFIG), field)
+
+
 @pytest.mark.parametrize(
     ("tools", "unknown"),
     [
@@ -322,8 +355,7 @@ def test_rules_accept_their_own_fields(cases, name):
 
 @pytest.mark.parametrize(("name", "field"), [(name, field) for name in RULES for field in RULES[name][0]])
 def test_rules_need_their_required_fields(cases, name, field):
-    required, _, one_of = RULES[name]
-    rule = {"type": name, **required, **dict(list(one_of.items())[:1])}
+    rule = make_rule(name)
     del rule[field]
     assert_problem(cases.validate(with_rule(rule), CONFIG), "probe", field)
 
@@ -336,9 +368,7 @@ def test_a_rule_that_checks_nothing_is_a_problem(cases, name):
 
 @pytest.mark.parametrize("name", RULES)
 def test_rules_refuse_unknown_fields(cases, name):
-    required, _, one_of = RULES[name]
-    rule = {"type": name, **required, **dict(list(one_of.items())[:1]), "colour": "red"}
-    assert_problem(cases.validate(with_rule(rule), CONFIG), "probe", "colour")
+    assert_problem(cases.validate(with_rule(make_rule(name, colour="red")), CONFIG), "probe", "colour")
 
 
 @pytest.mark.parametrize("rule", [{"type": "smells_right"}, {"path": "a.txt"}])
@@ -401,6 +431,174 @@ def test_only_regex_fields_are_read_as_regexes(cases):
     assert cases.validate(with_rule({"type": "file_exists", "path": "*.csv"}), CONFIG) == []
 
 
+LISTS = [
+    ("skill_used", "any_of"),
+    ("skill_used", "all_of"),
+    ("text", "all"),
+    ("text", "any"),
+    ("text", "none"),
+    ("args_cover", "values"),
+    ("numbers", "values"),
+    ("table_rows", "columns"),
+    ("json_field", "one_of"),
+]
+WORDS = [
+    ("tool_called", "tool"),
+    ("tool_not_called", "tool"),
+    ("args_cover", "tool"),
+    ("args_cover", "arg"),
+    ("file_exists", "path"),
+    ("file_changed", "path"),
+    ("file_unchanged", "path"),
+    ("json_field", "path"),
+    ("json_field", "field"),
+    ("text", "in"),
+    ("numbers", "in"),
+    ("table_rows", "path"),
+    ("table_rows", "key"),
+    ("table_sorted", "path"),
+    ("table_sorted", "column"),
+    ("command", "run"),
+    ("sql", "database"),
+    ("sql", "query"),
+]
+AMOUNTS = [
+    ("numbers", "tolerance"),
+    ("table_rows", "tolerance"),
+    ("sql", "tolerance"),
+    ("limits", "max_cost_usd"),
+    ("limits", "max_turns"),
+    ("tool_called", "min"),
+    ("tool_called", "max"),
+]
+
+
+def assert_bad_value(cases, name, field, value):
+    problems = cases.validate(with_rule(make_rule(name, **{field: value})), CONFIG)
+    assert_problem(problems, "probe", field)
+
+
+@pytest.mark.parametrize("value", [[], "gl-recon", None], ids=repr)
+@pytest.mark.parametrize(("name", "field"), LISTS)
+def test_lists_in_rules_are_lists_with_something_in_them(cases, name, field, value):
+    """An empty list checks nothing, and a string would be read letter by letter."""
+    assert_bad_value(cases, name, field, value)
+
+
+@pytest.mark.parametrize(
+    ("name", "field", "value"),
+    [
+        ("skill_used", "any_of", [5]),
+        ("text", "all", [""]),
+        ("numbers", "values", ["1.5"]),
+        ("numbers", "values", [True]),
+        ("table_rows", "columns", [5]),
+        ("table_rows", "expected", "A"),
+        ("table_rows", "expected", ["A"]),
+        ("sql", "expect", "1"),
+    ],
+)
+def test_lists_in_rules_hold_the_right_things(cases, name, field, value):
+    assert_bad_value(cases, name, field, value)
+
+
+@pytest.mark.parametrize("value", ["", " ", 5], ids=repr)
+@pytest.mark.parametrize(("name", "field"), WORDS)
+def test_names_and_paths_in_rules_are_text(cases, name, field, value):
+    assert_bad_value(cases, name, field, value)
+
+
+@pytest.mark.parametrize("value", ["", 5, None], ids=repr)
+@pytest.mark.parametrize("field", ["tool", "file"])
+@pytest.mark.parametrize("place", ["first", "then"])
+def test_names_in_steps_are_text(cases, place, field, value):
+    rule = make_rule("step_order", **{place: {field: value}})
+    assert_problem(cases.validate(with_rule(rule), CONFIG), "probe", place, field)
+
+
+@pytest.mark.parametrize("bad", ["/etc/passwd", "../*.csv", "out/../../x.csv"])
+@pytest.mark.parametrize(
+    ("name", "field", "prefix"),
+    [(name, field, "") for name, field in WORDS if field in ("path", "database")]
+    + [("text", "in", "file:"), ("numbers", "in", "file:")],
+)
+def test_rules_stay_in_the_run_folder(cases, name, field, prefix, bad):
+    problems = cases.validate(with_rule(make_rule(name, **{field: prefix + bad})), CONFIG)
+    assert_problem(problems, "probe", field, bad)
+
+
+@pytest.mark.parametrize("name", ["text", "numbers"])
+def test_where_a_rule_looks(cases, name):
+    for good in ("final", "outputs", "file:out/*.md"):
+        assert cases.validate(with_rule(make_rule(name, **{"in": good})), CONFIG) == []
+    for bad in ("stdout", "out/a.md", "file:"):
+        assert_bad_value(cases, name, "in", bad)
+
+
+@pytest.mark.parametrize("value", [-1, True, "3"], ids=repr)
+@pytest.mark.parametrize(("name", "field"), AMOUNTS)
+def test_amounts_in_rules_are_numbers_from_zero(cases, name, field, value):
+    assert_bad_value(cases, name, field, value)
+
+
+def test_a_tolerance_can_be_zero(cases):
+    assert cases.validate(with_rule(make_rule("numbers", tolerance=0)), CONFIG) == []
+
+
+def test_min_and_max_calls_make_sense_together(cases):
+    def problems(**counts):
+        return cases.validate(with_rule(make_rule("tool_called", **counts)), CONFIG)
+
+    assert problems(min=2, max=2) == []
+    assert problems(min=0, max=2) == []
+    assert_problem(problems(min=3, max=2), "probe", "min", "max")
+    assert_problem(problems(min=0), "probe", "min")  # can never fail
+
+
+@pytest.mark.parametrize(("name", "field"), [(name, field) for name in RULES for field in RULES[name][0]])
+def test_required_rule_values_are_not_null(cases, name, field):
+    assert_bad_value(cases, name, field, None)
+
+
+@pytest.mark.parametrize(
+    ("name", "field", "good"),
+    [
+        ("table_sorted", "by", ["abs", "value"]),
+        ("table_sorted", "order", ["asc", "desc"]),
+        ("step_order", "position", ["before_first", "after_last"]),
+        ("numbers", "signed", [True, False]),
+        ("table_rows", "exact", [True, False]),
+    ],
+)
+def test_fields_with_a_fixed_choice(cases, name, field, good):
+    for value in good:
+        assert cases.validate(with_rule(make_rule(name, **{field: value})), CONFIG) == []
+    for value in ("sideways", 1):
+        assert_bad_value(cases, name, field, value)
+
+
+@pytest.mark.parametrize("missing", ["id", "delta"])
+def test_expected_rows_have_the_key_and_every_column(cases, missing):
+    rows = [{"id": "A", "delta": 1}, {"id": "B", "delta": 2}]
+    del rows[1][missing]
+    problems = cases.validate(with_rule(make_rule("table_rows", expected=rows)), CONFIG)
+    assert_problem(problems, "probe", "expected", missing)
+
+
+def test_contains_names_some_of_the_columns(cases):
+    rule = make_rule(
+        "table_rows", expected=[{"id": "A", "delta": 1, "cause": "fee"}], columns=["delta", "cause"]
+    )
+    assert cases.validate(with_rule({**rule, "contains": ["cause"]}), CONFIG) == []
+    assert_problem(cases.validate(with_rule({**rule, "contains": ["owner"]}), CONFIG), "contains", "owner")
+    assert_problem(cases.validate(with_rule({**rule, "contains": "cause"}), CONFIG), "contains")
+
+
+@pytest.mark.parametrize(("name", "field"), [("table_rows", "expected"), ("sql", "expect")])
+def test_expecting_no_rows_is_valid(cases, name, field):
+    assert cases.validate(with_rule(make_rule(name, **{field: []})), CONFIG) == []
+
+
 # --- import_dir
 
 
@@ -456,11 +654,12 @@ def test_import_stores_files_by_content(cases, store, folder, sample):
 
 def test_import_makes_drafts_whatever_the_yaml_says(cases, store, folder, sample):
     """Approval is always an explicit act."""
-    write_case(sample, "five-breaks", status="approved", approved_by="mallory")
+    write_case(sample, "five-breaks", status="approved", approved_by="mallory", approved_at="2026-12-01")
     [row] = import_all(cases, store, folder, sample)
     case = cases.get(store, row["id"])
     assert (case["source"], case["status"]) == ("hand", "draft")
     assert (case["approved_by"], case["approved_at"]) == (None, None)
+    assert not {"status", "approved_by", "approved_at"} & set(case["doc"])
 
 
 def test_import_keeps_the_workspace_name(cases, store, folder, sample):
@@ -485,15 +684,23 @@ def test_importing_again_unchanged_makes_no_version(cases, store, folder, sample
     assert by_slug(cases, store, folder)["five-breaks"]["version"] == 1
 
 
+def test_importing_again_unchanged_keeps_the_approval(cases, store, folder, sample):
+    [row] = import_all(cases, store, folder, sample)
+    cases.approve(store, row["id"], "ansh", 1)
+    before = cases.get(store, row["id"])
+    import_all(cases, store, folder, sample)
+    assert before["status"] == "approved"
+    assert cases.get(store, row["id"]) == before
+
+
 @pytest.mark.parametrize("changed", ["yaml", "file"])
 @pytest.mark.parametrize("approved", [True, False])
-def test_importing_a_change_makes_a_version_and_keeps_the_status(
-    cases, store, folder, sample, changed, approved
-):
+def test_importing_a_change_makes_a_version_to_approve(cases, store, folder, sample, changed, approved):
+    """Nobody has looked at the new text yet, so an earlier approval doesn't cover it."""
     write_case(sample, "clean-day")
     import_all(cases, store, folder, sample)
     if approved:
-        cases.approve(store, by_slug(cases, store, folder)["five-breaks"]["id"], "ansh")
+        cases.approve(store, by_slug(cases, store, folder)["five-breaks"]["id"], "ansh", 1)
     before = by_slug(cases, store, folder)["five-breaks"]
 
     if changed == "yaml":
@@ -505,8 +712,9 @@ def test_importing_a_change_makes_a_version_and_keeps_the_status(
     after = by_slug(cases, store, folder)
     assert after["five-breaks"]["id"] == before["id"]
     assert after["five-breaks"]["version"] == 2
-    assert after["five-breaks"]["status"] == before["status"]
-    assert (after["five-breaks"]["status"] == "approved") is approved
+    assert (before["status"] == "approved") is approved
+    assert after["five-breaks"]["status"] == "draft"
+    assert (after["five-breaks"]["approved_by"], after["five-breaks"]["approved_at"]) == (None, None)
     assert after["clean-day"]["version"] == 1
     # The first version still has its own text and file.
     old = cases.get(store, before["id"], 1)["doc"]
@@ -563,6 +771,46 @@ def test_import_keeps_unquoted_dates_as_text(cases, store, folder, sample):
     assert tables["balances"][0]["amount"] == "2026-11-30"
 
 
+@pytest.mark.parametrize(
+    ("old", "new", "key"),
+    [
+        ("title: Five", "title: First\ntitle: Five", "title"),
+        ("amount: 100", "amount: 100\n        amount: 200", "amount"),
+    ],
+)
+def test_import_refuses_duplicate_yaml_keys(cases, store, folder, sample, old, new, key):
+    """YAML would keep the last one and drop the other in silence."""
+    path = sample / "cases" / "five-breaks" / "case.yaml"
+    text = path.read_text("utf-8")
+    assert text.count(old) == 1
+    path.write_text(text.replace(old, new), "utf-8")
+    # Apart from the repeated key, nothing is wrong with the case.
+    assert cases.validate(yaml.safe_load(path.read_text("utf-8")), CONFIG) == []
+    with pytest.raises(cases.CaseError) as error:
+        import_all(cases, store, folder, sample)
+    assert "five-breaks" in str(error.value)
+    assert key in str(error.value)
+    assert cases.list_cases(store, folder) == []
+
+
+def test_import_reads_yaml_merges(cases, store, folder, sample):
+    """A row that merges another and overrides a field doesn't repeat a key."""
+    path = sample / "cases" / "five-breaks" / "case.yaml"
+    doc = make_doc(files=[])
+    del doc["tools"]
+    path.write_text(
+        yaml.safe_dump(doc)
+        + "tools:\n  internal-gl:\n    tables:\n      balances:\n"
+        + "      - &cash {account: '1000', amount: 100}\n"
+        + "      - {<<: *cash, amount: 5}\n"
+    )
+    [row] = import_all(cases, store, folder, sample)
+    assert cases.get(store, row["id"])["doc"]["tools"]["internal-gl"]["tables"]["balances"] == [
+        {"account": "1000", "amount": 100},
+        {"account": "1000", "amount": 5},
+    ]
+
+
 # --- save, get, list, approve, delete
 
 
@@ -594,8 +842,10 @@ def test_a_saved_case_is_a_draft_at_version_1(cases, store, folder):
     assert store.one("SELECT source_ref FROM cases WHERE id = ?", (case_id,)) == {"source_ref": "run-7"}
 
 
-def test_save_can_set_the_status(cases, store, folder):
-    assert cases.get(store, save(cases, store, folder, status="approved"))["status"] == "approved"
+def test_save_cannot_approve(cases, store, folder):
+    with pytest.raises(TypeError, match="status"):
+        save(cases, store, folder, status="approved")
+    assert cases.list_cases(store, folder) == []
 
 
 def test_saving_an_invalid_doc_stores_nothing(cases, store, folder):
@@ -629,11 +879,11 @@ def test_get_of_an_unknown_case_is_none(cases, store, folder):
 
 def test_editing_an_approved_case_keeps_it_approved(cases, store, folder):
     case_id = save(cases, store, folder)
-    cases.approve(store, case_id, "ansh")
+    cases.approve(store, case_id, "ansh", 1)
     assert save(cases, store, folder, make_doc(title="Second"), case_id=case_id) == case_id
 
     case = cases.get(store, case_id)
-    assert (case["version"], case["status"], case["approved_by"]) == (2, "approved", "ansh")
+    assert (case["version"], case["status"], case["approved_by"]) == (2, "approved", "ansh", 1)
     assert case["doc"]["title"] == "Second"
     old = cases.get(store, case_id, 1)
     assert (old["version"], old["doc"]) == (1, DOC)
@@ -656,10 +906,38 @@ def test_going_back_to_an_older_doc_is_a_new_version(cases, store, folder):
 
 def test_approve_records_who_and_when(cases, store, folder):
     case_id = save(cases, store, folder)
-    cases.approve(store, case_id, "ansh")
+    cases.approve(store, case_id, "ansh", 1)
     case = cases.get(store, case_id)
     assert (case["status"], case["approved_by"], case["version"]) == ("approved", "ansh", 1)
     assert case["approved_at"]
+
+
+@pytest.mark.parametrize("version", [1, 3])
+def test_only_the_current_version_can_be_approved(cases, store, folder, version):
+    """The page may show an older version than the one now stored."""
+    case_id = save(cases, store, folder)
+    save(cases, store, folder, make_doc(title="Second"), case_id=case_id)
+    with pytest.raises(cases.CaseError):
+        cases.approve(store, case_id, "ansh", version)
+    assert cases.get(store, case_id)["status"] == "draft"
+    cases.approve(store, case_id, "ansh", 2)
+    assert cases.get(store, case_id)["status"] == "approved"
+
+
+def test_save_refuses_a_file_that_was_never_stored(cases, store, folder):
+    entry = {"path": "a.txt", "sha256": "0" * 64, "name": "scan.pdf"}
+    with pytest.raises(cases.CaseError, match="scan.pdf"):
+        save(cases, store, folder, make_doc(files=[entry]))
+    assert cases.list_cases(store, folder) == []
+
+
+def test_approve_refuses_a_file_that_is_gone(cases, store, folder):
+    stored = cases.add_file(store, "scan.pdf", b"scan")
+    case_id = save(cases, store, folder, make_doc(files=[{"path": "a.txt", **stored}]))
+    store.path("case_files", stored["sha256"]).unlink()
+    with pytest.raises(cases.CaseError, match="scan.pdf"):
+        cases.approve(store, case_id, "ansh", 1)
+    assert cases.get(store, case_id)["status"] == "draft"
 
 
 def test_approving_a_case_that_no_longer_fits_its_folder(cases, store, folder):
@@ -668,7 +946,7 @@ def test_approving_a_case_that_no_longer_fits_its_folder(cases, store, folder):
     path = folders.get(store, folder)["path"]
     folders.register(store, path, config={**CONFIG, "stages": []})
     with pytest.raises(cases.CaseError, match="trace"):
-        cases.approve(store, case_id, "ansh")
+        cases.approve(store, case_id, "ansh", 1)
     case = cases.get(store, case_id)
     assert (case["status"], case["approved_by"], case["approved_at"]) == ("draft", None, None)
 
@@ -677,7 +955,7 @@ def test_list_is_per_folder_and_filters_by_status(cases, store, folder, tmp_path
     other = register(store, tmp_path / "other")
     draft = save(cases, store, folder, make_doc(id="draft-one"))
     approved = save(cases, store, folder, make_doc(id="approved-one"))
-    cases.approve(store, approved, "ansh")
+    cases.approve(store, approved, "ansh", 1)
     elsewhere = save(cases, store, other, make_doc(id="draft-one"))  # the same slug is fine here
 
     def ids(folder_id, status=None):
@@ -701,7 +979,7 @@ def test_deleting_a_draft_removes_it(cases, store, folder):
 
 def test_deleting_an_approved_case_without_runs_removes_it(cases, store, folder):
     case_id = save(cases, store, folder)
-    cases.approve(store, case_id, "ansh")
+    cases.approve(store, case_id, "ansh", 1)
     cases.delete(store, case_id)
     assert cases.get(store, case_id) is None
     assert cases.list_cases(store, folder) == []
@@ -709,7 +987,7 @@ def test_deleting_an_approved_case_without_runs_removes_it(cases, store, folder)
 
 def test_deleting_an_approved_case_with_runs_retires_it(cases, store, folder):
     case_id = save(cases, store, folder)
-    cases.approve(store, case_id, "ansh")
+    cases.approve(store, case_id, "ansh", 1)
     add_run(store, folder, case_id)
     cases.delete(store, case_id)
 
@@ -751,6 +1029,30 @@ def test_resolve_files_finds_stored_and_folder_files(cases, store, tmp_path):
         "inputs/a.txt": b"stored",
         "packet/01.txt": b"from this version",
     }
+
+
+def damage(store, stored):
+    path = store.path("case_files", stored["sha256"])
+    path.chmod(0o644)
+    path.write_bytes(b"damaged")
+    return path
+
+
+def test_resolve_files_refuses_a_damaged_file(cases, store, tmp_path):
+    stored = cases.add_file(store, "scan.pdf", b"scan")
+    doc = make_doc(files=[{"path": "inputs/a.pdf", **stored}])
+    damage(store, stored)
+    with pytest.raises(cases.CaseError, match="scan.pdf"):
+        cases.resolve_files(store, doc, tmp_path)
+
+
+def test_adding_a_file_again_repairs_it(cases, store, tmp_path):
+    stored = cases.add_file(store, "scan.pdf", b"scan")
+    path = damage(store, stored)
+    assert cases.add_file(store, "scan.pdf", b"scan") == stored
+    assert path.read_bytes() == b"scan"
+    doc = make_doc(files=[{"path": "inputs/a.pdf", **stored}])
+    assert cases.resolve_files(store, doc, tmp_path)["inputs/a.pdf"].read_bytes() == b"scan"
 
 
 def test_resolve_files_without_files(cases, store, tmp_path):
