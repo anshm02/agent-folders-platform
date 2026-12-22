@@ -4,11 +4,11 @@
 |---|---|
 | store-folders | merged |
 | faketools | merged |
-| trace | review round 1 findings: tests being added |
-| claude-cli (with workspace) | being implemented |
-| cases | being implemented |
-| rules (with bundle) | tests being written; its branch contains `slice/trace` |
-| everything after | see `PLAN.md` |
+| trace | merged |
+| claude-cli (with workspace) | built, live isolation test passed once; two gaps being closed, then review |
+| cases | review round 1 findings being fixed |
+| rules (with bundle) | tests ready (34aedbc); implementer starts when claude-cli is done |
+| everything after | see `PLAN.md` and `SLICES.md` |
 
 **How the lead works**
 - Start the implementer only after the test writer hands back, not when its commit appears.

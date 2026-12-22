@@ -108,7 +108,9 @@ criteria:
   - {id: causes, text: ..., kind: ai, stage: trace, instructions: ...}
 run: {tries: 3, timeout_s: 900}
 ```
-Validation: unique criterion ids, known rule types with the right fields, `instructions` on AI criteria, at least one `skill_used` rule, known stages.
+Validation: unique criterion ids, known rule types with the right fields, `instructions` on AI criteria, at least one `skill_used` rule, known stages. Unknown fields and duplicate YAML keys are refused.
+
+**Approval.** New and imported tests are drafts. `approve(store, case_id, by, version)` is the only way to approve, and it names the version that was reviewed. Re-importing changed content returns a test to draft; a direct edit keeps the approval.
 
 ### Folder setup (`samples/<id>/folder.yaml`)
 ```yaml
@@ -126,17 +128,22 @@ env: {DBT_PROFILES_DIR: "."}
 
 ### Fake tools
 `answer` kinds, all deterministic:
-- `{table, where: {arg: column}, search: {arg: [columns]}, limit_arg, wrap}` filters rows. A missing argument doesn't filter. Matching ignores case and surrounding spaces, and list arguments match any item. `search` matches when every word is in one of the columns.
+- `{table, where: {arg: column}, search: {arg: [columns]}, limit_arg, wrap}` filters rows. An optional argument left out doesn't filter; a missing required argument or an undeclared one gets a logged error. Matching ignores case and surrounding spaces, and list arguments match any item. `search` matches when every word is in one of the columns.
 - `{value: ...}` a fixed answer.
 - `writes: true` records the call and answers `{"status": "recorded", "note": "Test environment: nothing was changed"}`.
-- No match gives an empty list and `"count": 0`. Never an invented answer.
+- No match gives an empty list and `"count": 0`. Never an invented answer. `total` is added when a limit cut the rows.
+- The catalogue and a test's data are checked when the server config is built: unknown keys, columns or tables stop the run.
 
 Each call appends `{seq, server, tool, arguments, result, writes, is_error, ts}` to `tool_calls.jsonl`. `seq` counts per server; line order is the order across servers. Server config arrives as a JSON file path, so no test data appears in the process arguments.
 
 ### Rules (`rules.py`, `evaluate(rule, RunBundle) -> Verdict(passed, reason, evidence[])`)
-`skill_used{any_of|all_of}` · `tool_called{tool, args?, min?, max?}` · `tool_not_called{tool, args?}` · `args_cover{tool, arg, values}` · `step_order{first, then}` · `file_exists{path}` · `file_changed{path}` / `file_unchanged{path}` · `json_field{path, field, equals|one_of|not_equals|matches}` · `text{in, all?, any?, none?, regex?}` · `numbers{in, values, tolerance?}` · `table_rows{path, key, expected, columns, tolerance?}` · `table_sorted{path, column, by: abs, order: desc}` · `command{run, expect_exit}` · `sql{database, query, expect, tolerance?}` · `limits{max_cost_usd?, max_turns?}`.
+`skill_used{any_of|all_of}` · `tool_called{tool, args?, min?, max?}` · `tool_not_called{tool, args?}` · `args_cover{tool, arg, values}` · `step_order{first, then, position?}` · `file_exists{path}` · `file_changed{path}` / `file_unchanged{path}` · `json_field{path, field, equals|one_of|not_equals|matches}` · `text{in, all?, any?, none?, regex?}` · `numbers{in, values, tolerance?, signed?}` · `table_rows{path, key, expected, columns, tolerance?, exact?, contains?}` · `table_sorted{path, column, by: abs, order: desc}` · `command{run, expect_exit}` · `sql{database, query, expect, tolerance?}` · `limits{max_cost_usd?, max_turns?}`.
 
-- `tool` and `path` are globs. `args` maps an argument to a regex.
+- `tool`, `file` and `path` are globs. In file globs `*` stays inside one folder and `**` crosses folders. (Stage matching in `folder.yaml` is looser: there `*` crosses folders.) `args` maps an argument to a regex.
+- `first` and `then` are `{tool?, file?, args?}` with at least one of `tool` and `file`. `position` is `before_first` (default) or `after_last`.
+- A denied call never satisfies `tool_called`, but it breaks `tool_not_called`: trying is the violation.
+- A rule that would check nothing (an empty list, no limit, a mistyped field) is refused when the test is saved.
+- `table_rows.expected: []` with `exact: true` and `sql.expect: []` mean "exactly no rows".
 - `in` is `final`, `file:<glob>` or `outputs` (final text plus every created or changed text or spreadsheet file).
 - `command` and `sql` run on a fresh copy of the stored workspace, inside `sandbox-exec` with no network and writes only in that copy, because they execute files an agent wrote.
 
@@ -147,7 +154,8 @@ Each call appends `{seq, server, tool, arguments, result, writes, is_error, ts}`
 Each run gets `<tmp>/agent-evals/<run_id>/` with `work/` (cwd), `plugin/<name>/` (read-only copy of the folder version), `tmp/`, `zdot/`, `settings.json` and `mcp.json`.
 - Environment built from nothing: `HOME USER LOGNAME SHELL LANG PATH TMPDIR ZDOTDIR` plus the `CLAUDE_CODE_DISABLE_*` switches. `HOME` stays, because the login lives in the keychain.
 - Built-in tools: `Bash Read Write Edit Glob Grep Skill Agent`. No web tools.
-- Sandbox: reads denied for home, the runs root and other sessions' temp folders; writes only in `work/` and temp; empty network allowlist; no unsandboxed escape; fail closed.
+- Sandbox: reads denied for home, the runs root and other sessions' temp folders; writes only in `work/` and temp; empty network allowlist; no unsandboxed escape; fail closed. The plugin copy and what other sessions already had in `/tmp/claude-<uid>` can't be written. Entries created there after a run starts aren't covered: that folder is shared by Claude Code itself.
+- The tested folder's own hooks are off (`disableAllHooks`), because hooks run outside the sandbox.
 - The folder's own `.mcp.json` is never loaded: `--strict-mcp-config`, and the file is left out of the plugin copy.
 
 ## Logging real use
