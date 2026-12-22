@@ -50,3 +50,6 @@
 | 46 | When it isn't certain which folder version a hand run used, it gets none | For example when the skill was edited in the same turn it was used. "Unknown" is better than crediting old output to the new version. |
 | 47 | handrun had no approval after two review rounds. Safer option taken: all remaining points are fixed with tests first, and the lead checks them before merging | Same rule as 24 and 40. |
 | 48 | grader had no approval after two review rounds. Safer option taken: all nine points are fixed before any tuning, and the lead checks them before merging | Changing what the grader sees after tuning would make the earlier scores worthless. |
+| 49 | A hand run is graded with "Check run": against a test of the same folder, or against checks drafted from the run itself | The spec grades real use only on demand, and a hand run has no acceptance criteria of its own. Your own request stays the task the grader reads. |
+| 50 | "Failed only" goes by each test's own latest result, as the results page does | Otherwise, after rerunning one of two failed tests, the other would silently drop out of "Failed only". |
+| 51 | A try counts only when every criterion has a grade. If the grader can't answer one, nothing of that grading is stored and the try shows as "not graded" | Half a set of grades could look like a pass. |

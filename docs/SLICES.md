@@ -24,7 +24,7 @@ Shared: work in the slice's worktree; tests first; fast tests use `tests/fixture
 - An agent that times out keeps its partial log and files, and is graded as failed, with the timeout as the reason.
 - Rate limit: the run goes back to the queue, everything waits (until `resets_at` when known, else 60 s doubling to 15 min), concurrency drops to 1 for the rest of the batch; the batch shows `waiting` with the time.
 - `cancel(batch_id)` stops queued runs and kills running ones. On start, runs left `running` by a dead process go back to the queue.
-- "Failed only" = tests that didn't pass all tries in the latest batch for that version and model.
+- "Failed only" = approved tests that failed or were flaky in their own latest batch for that version and model, or whose tries there didn't all get a verdict. It counts exactly as the results page does.
 
 ## grader (`evalcore/grader/`)
 - `grade(bundle, criteria, version=None)`, `summarise_failure(bundle, grades, version=None) -> {context, task, action, result}`, `RateLimited`, `versions()`, `current()`, `new_version(parent, note)`; version directories as in DESIGN.
@@ -46,6 +46,8 @@ Shared: work in the slice's worktree; tests first; fast tests use `tests/fixture
 - Tests whose workspace template differs between the two runs (hash in `meta.json`) are `not_comparable` too.
 - Grading the same run twice, for example after a crash between storing grades and marking the run graded, leaves one current set of grades.
 - A refused account, unavailable grader model or missing login while grading is an infrastructure problem: the run is kept and marked "not graded" with the reason, and it can be regraded. It is never a failed test.
+- `check_run(store, run_id, case_id)` grades a hand run against the criteria of a test of the same folder, with the hand run's own prompt as the task. Hand runs never count in test results.
+- `test_result` says when the tries ran an older version of the test (`outdated`).
 - `results.grader_stats(store)`: checked, agreed, by version; `results.to_check(store, n)`: unverified or random ungraded AI grades, stable order until answered; `results.corrections(store)`.
 
 ## samples (`samples/<id>/`)
