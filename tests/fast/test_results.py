@@ -815,3 +815,14 @@ def test_a_comparison_says_which_side_ran_an_older_test(lab, results):
 
     outdated = {entry["slug"]: (entry["base"]["outdated"], entry["new"]["outdated"]) for entry in entries}
     assert outdated == {"changed": (True, True), "same": (False, False)}
+
+
+@pytest.mark.parametrize("tries, shown_as", [
+    ([passed(), tried(graded_at=None), QUEUED], "unfinished"), ([passed(), tried(graded_at=None)], "unfinished"),
+    ([passed(), not_graded()], "not_graded"),
+])  # fmt: skip
+def test_a_grade_that_is_still_to_come_is_not_a_missing_one(lab, result_of, tries, shown_as):
+    case = lab.case("november")
+    lab.batch({case: tries})
+
+    assert result_of(case)["shown_as"] == shown_as

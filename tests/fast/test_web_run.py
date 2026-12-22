@@ -569,3 +569,28 @@ def test_quotes_are_shown_without_markdown_signs(site, page_of):
         says_not(shown, "**", words(r"#+ "))
     says(site.get("/grader").hook("to-check"), "Wire fee was booked twice")
     assert site.store.one("SELECT evidence_json FROM grades WHERE id = ?", (grade_id,)) == stored
+
+
+@pytest.mark.parametrize("where, text", [
+    ("report.md", "The limit is 2**31 rows"), ("report.md", "It calls f(**kwargs) twice"),
+    ("report.md", "All of src/**/x was read"), ("fix.py", "low = 2**31 and high = 2**32"),
+    ("fix.py", "def f(**options): return g(**options)"), ("fix.py", "# Drop the duplicate"),
+    ("logs/run.log", "# comment of 3 rows"), ("step 1, result", "# comment of 3 rows"),
+])  # fmt: skip
+def test_signs_that_are_not_markdown_stay_in_a_quote(site, page_of, where, text):
+    run_id = one_run(site, CAUSE)
+    site.log(run_id)
+    site.grade(run_id, CAUSE, "passed", "It is there.", quoted(text, where, context=f"First.\n{text}\nLast."))
+
+    says(page_of(run_id).entry("criterion", "Names the duplicate fee"), text)
+    says(site.get("/grader").hook("to-check"), text)
+
+
+def test_bold_signs_around_a_quote_are_taken_off_too(site, page_of):
+    """The two signs of a pair can stand on both sides of the quote."""
+    run_id = one_run(site, CAUSE)
+    site.log(run_id)
+    context = "The **Wire fee** was booked for 2**31 accounts."
+    site.grade(run_id, CAUSE, "passed", "It is there.", quoted("Wire fee", context=context))
+
+    says(page_of(run_id).entry("criterion", "Names the duplicate fee"), "The Wire fee was booked for 2**31 accounts.")

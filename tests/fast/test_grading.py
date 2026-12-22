@@ -22,7 +22,9 @@ beyond SLICES.md:
 
 import importlib.util
 import json
+import os
 import shutil
+import signal
 import threading
 import time
 from pathlib import Path
@@ -47,7 +49,7 @@ from grading_kit import (
     says,
 )
 from run_dirs import make_run, skill
-from sample_folder import MODEL, load
+from sample_folder import MODEL, load, wait_for
 
 from evalcore import cases, grader, jobs
 from evalcore.runner import ClaudeCodeRunner
@@ -887,3 +889,65 @@ def test_a_grader_that_claude_refuses_never_fails_a_test(grading, lab, ai, resul
     assert jobs.progress(lab.store, batch)["errors"] == [], "the old problem is gone"
     assert jobs.failed_cases(lab.store, lab.version, MODEL) == []
     assert len(lab.sample.calls()) == 1
+
+
+# --- a worker that is stopped while a grade is being made ---------------------------------
+
+
+class NoAgent:
+    """These runs have finished. A worker may ask to clean up after them, but not run them again."""
+
+    def __init__(self):
+        self.requests = []
+
+    def run(self, request):
+        self.requests.append(request.run_id)
+        raise AssertionError("the agent was run again")
+
+    def discard(self, run_id):
+        pass
+
+
+def is_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def test_stopping_a_worker_stops_its_graders_and_the_next_one_grades(grading, lab, ai):
+    """More often than a grading may be lost: a stop that somebody asked for isn't a loss."""
+    run_ids = [lab.finished_run(THREE, slug=slug) for slug in ("november", "december")]
+    agent = NoAgent()
+
+    def rows():
+        return lab.store.all("SELECT status, owner, graded_at, gradings_lost, error FROM runs")
+
+    for _ in range(4):
+        ai.answers(says("polite", "passed", sleep_s=60), says("cause", "passed"), EXPLAINS)
+        worker = jobs.Worker(lab.store, agent, grading.grade_run)
+        worker.start()
+        stopping = threading.Thread(target=worker.stop, daemon=True)
+        try:
+            wait_for(lambda: sum('"polite"' in call["prompt"] for call in ai.calls) == 2, "two graders are at work")
+            before = ai.calls
+            stopping.start()
+            stopping.join(8)
+            assert not stopping.is_alive(), "it waits for the grader"
+            assert not [call["pid"] for call in before if is_alive(call["pid"])]
+        finally:
+            for call in ai.calls:  # so that a worker that waits comes to its end
+                if stopping.is_alive() and is_alive(call["pid"]):
+                    os.kill(call["pid"], signal.SIGKILL)
+        assert len(ai.calls) == len(before), "the grader was asked again"
+        assert [lab.rows(run_id) for run_id in run_ids] == [[], []]
+        assert rows() == [{"status": "done", "owner": None, "graded_at": None, "gradings_lost": 0, "error": None}] * 2
+
+    ai.answers(says("polite", "passed"), says("cause", "passed"), EXPLAINS)
+    jobs.Worker(lab.store, agent, grading.grade_run).run_until_idle()
+
+    for run_id in run_ids:
+        assert lab.grades(run_id) == {"used": "passed", "cause": "passed", "polite": "passed"}
+    assert all(row["graded_at"] and row["error"] is None for row in rows())
+    assert agent.requests == []
