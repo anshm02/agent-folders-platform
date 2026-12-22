@@ -1,4 +1,5 @@
 import pytest
+from sample_folder import sample  # noqa: F401 (a fixture)
 
 
 @pytest.fixture
