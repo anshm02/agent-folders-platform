@@ -49,7 +49,7 @@ Give each test one point. Don't repeat a test that the folder already has, in ot
   - `"errors": {"tool": "message"}` makes a tool fail every time, and `"answers": {"tool": value}` gives it one fixed answer. Use them only if the test is about that;
   - a tool with `writes: true` only records the call. It needs no data.
   An empty mapping if the folder has no fake tools or the test needs none.
-- `expected`: the right result in 2 to 4 plain sentences for a business reader who hasn't seen the data. Say what is special about the case, what the right outcome is, with its names and amounts, and what the agent must not do. No field names, no words about rules.
+- `expected`: the right result in 2 to 4 plain sentences for a business reader who hasn't seen the data. Say what is special about the case, what the right outcome is, with its names and amounts, and what the agent must not do. No field names, no words about rules. Everything that it demands or forbids has a criterion.
 - `criteria`: 3 to 6 checks, see below.
 
 Leave out `start` (how the skill is called) and `run` (tries and time limit). The owner sets them.

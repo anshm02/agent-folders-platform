@@ -25,6 +25,7 @@ def draft_tests(store: Store, folder_id: str, n: int, model: str | None = None) 
     known = existing_titles(store, folder_id)
     question = Question("tests", tests_system(), tests_prompt(folder, known, n), model or MODEL)
     written, cost = ask(question)
+    written.sort(key=lambda draft: bool(problems_with(draft, folder)))  # of two with one title, the good one stays
     new, repeated = without_repeats(written, known)
     items, repair_cost = check_and_repair(question, new, lambda draft: problems_with(draft, folder), enough=n)
 

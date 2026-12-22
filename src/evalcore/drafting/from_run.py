@@ -27,7 +27,7 @@ LIMITS = {"step_chars": 10_000, "file_chars": 30_000, "total_chars": 150_000}  #
 NOTHING_TYPED = "Please go ahead."
 FROM_A_RUN = f"{cases.TO_BE_CHECKED}: this test was made from a run."
 LEFT_OUT = "Left out, because they couldn't be used:"
-NOT_SHOWN = "(The answer of a real system. It is not shown.)"
+NOT_SHOWN = "Not shown: it may hold real data."
 NOT_ON_A_SESSION = ("command", "sql", "file_unchanged", "limits")  # a session keeps no workspace and has no budget
 ONLY_CHECKS = (
     f"{cases.TO_BE_CHECKED}: these checks were drafted from the folder's files, to check one session. "
@@ -145,8 +145,10 @@ def real_calls(material: RunBundle) -> list[Step]:
 
 
 def hide_real_answers(material: RunBundle) -> None:
-    for step in real_calls(material):
-        step.output = NOT_SHOWN
+    """Of every tool that isn't fake: a large answer is saved to a file, and comes back through Read or Bash."""
+    for step in material.trace.steps:
+        if step.kind == "tool" and not step.fake and step.output is not None:
+            step.output = NOT_SHOWN
 
 
 def logged_tables(calls: list[dict], catalogue: dict) -> tuple[dict, list[str]]:
