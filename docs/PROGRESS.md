@@ -9,7 +9,7 @@
 | runner-jobs | round-1 fixes done (62905ea), 1405 tests pass; review round 2 running |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
-| grader | built (b3acce4), 1386 tests pass; review round 1 running |
+| grader | review round 1: ten findings, all accepted; tests for the fixes being written |
 | everything after | see `PLAN.md` and `SLICES.md` |
 
 **How the lead works**
