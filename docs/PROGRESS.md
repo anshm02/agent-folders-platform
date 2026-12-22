@@ -13,7 +13,7 @@
 | drafting | **merged** (200e6cf) after two review rounds; whole fast suite: 3070 passed |
 | samples-fix | **merged** (44e1b40) after one review round and two sentences checked by the lead; whole fast suite: 3082 passed |
 | answer key | base runs under way; the builder is preparing broken folder copies |
-| web-read | built (92ca2fe), 3306 tests pass; first review running |
+| web-read | review round 1: two serious and four medium points, all accepted; tests being written |
 | live | tests being written |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
