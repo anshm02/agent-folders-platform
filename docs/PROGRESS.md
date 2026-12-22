@@ -14,7 +14,8 @@
 | samples-fix | **merged** (44e1b40) after one review round and two sentences checked by the lead; whole fast suite: 3082 passed |
 | answer key | 15 broken folder copies ready; base runs under way |
 | web-read | review round 1: tests committed (93271c4), fixes being written |
-| live | written and approved; small improvements before its first real run |
+| live | written and approved (779b558); its first real run is queued |
+| web-write | tests being written |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
 | grader | merged after two review rounds; the last nine points fixed and checked by the lead. Tuning waits for the answer key |

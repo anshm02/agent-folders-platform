@@ -18,9 +18,11 @@ Costs in the UI are what the same tokens would cost through the API. On a subscr
 | Suite | Command | Uses your subscription |
 |---|---|---|
 | Fast | `uv run pytest -n auto` | no |
-| Live | `uv run pytest tests/live -m live` | yes, a few cents' worth |
+| Live | `uv run pytest tests/live -m live -rs` | yes: 11 Haiku runs and 8 to 14 short Sonnet calls |
 | Grader | `uv run python scripts/score_grader.py --version <version> --set held_out --repeats 3 --check` | yes |
 | UI | `uv run pytest tests/e2e -m e2e` | no |
+
+Run the live suite without `-n`. A skipped live test proves nothing: `-rs` shows why it was skipped, and for a usage limit when it resets. It leaves two short transcripts under `~/.claude/projects/`, in a folder whose name contains `evalcore-live-handrun`.
 
 ## Log your own sessions
 ```
@@ -28,7 +30,7 @@ uv run evalcore handrun install      # adds three hooks to ~/.claude/settings.js
 uv run evalcore handrun status
 uv run evalcore handrun uninstall    # takes out exactly those hooks
 ```
-After that, work in Claude Code as usual. A session is logged only if it used a skill or agent from a folder you registered; it then shows under **Runs → By hand**. Logs stay in `data/` on your laptop. They include what you typed and the files the session wrote.
+After that, work in Claude Code as usual. A session is logged only if it used a skill or agent from a folder you registered; it then shows under **Runs → Your own**. Logs stay in `data/` on your laptop. They include what you typed and the files the session wrote.
 
 To try it without touching your settings:
 ```
