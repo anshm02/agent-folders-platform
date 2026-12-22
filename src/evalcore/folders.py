@@ -184,7 +184,7 @@ def register(
 
     A path that is already registered keeps its id; a new title or config replaces the old one.
     """
-    source = Path(os.path.abspath(Path(path).expanduser()))
+    source = absolute(path)
     if not source.is_dir():
         raise ValueError(f"Not a folder: {source}")
     if folder_id is not None and not SAFE_ID.fullmatch(folder_id):
@@ -192,7 +192,7 @@ def register(
 
     config_json = None if config is None else json.dumps(config)
     with store.transaction():
-        existing = store.one("SELECT id FROM folders WHERE path = ?", (str(source),))
+        existing = find(store, source)
         if existing:
             folder_id = existing["id"]
             store.execute(
@@ -222,6 +222,11 @@ def register(
         return get(store, folder_id)
 
 
+def absolute(path: str | Path) -> Path:
+    """The path under which a folder is registered."""
+    return Path(os.path.abspath(Path(path).expanduser()))
+
+
 def _free_id(store: Store, name: str) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "folder"
     candidate, n = base, 2
@@ -232,6 +237,12 @@ def _free_id(store: Store, name: str) -> str:
 
 def get(store: Store, folder_id: str) -> dict | None:
     row = store.one("SELECT * FROM folders WHERE id = ?", (folder_id,))
+    return _with_config(row) if row else None
+
+
+def find(store: Store, path: str | Path) -> dict | None:
+    """The folder that is registered from this path."""
+    row = store.one("SELECT * FROM folders WHERE path = ?", (str(absolute(path)),))
     return _with_config(row) if row else None
 
 

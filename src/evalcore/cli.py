@@ -4,12 +4,14 @@ import argparse
 import contextlib
 import errno
 import os
+import shlex
 import signal
 import socket
 import sys
 import webbrowser
 from pathlib import Path
 
+from evalcore import adding, cases, folders
 from evalcore.handrun import install, registry
 from evalcore.store import Store
 
@@ -38,9 +40,10 @@ def _parser() -> argparse.ArgumentParser:
     areas = parser.add_subparsers(required=True)
     serve = areas.add_parser("serve", help="open the web pages and run what is queued")
     serve.add_argument("--port", type=int, default=PORT)
-    serve.add_argument("--data", type=Path, help="the data folder, instead of the usual one")
+    _add_data(serve)
     serve.add_argument("--no-open", action="store_true", help="don't open a browser")
     serve.set_defaults(run=_serve)
+    _add_folder_commands(areas)
     handrun = areas.add_parser("handrun", help="log your own Claude Code sessions")
     commands = handrun.add_subparsers(required=True)
     for name, run, about in [
@@ -55,6 +58,55 @@ def _parser() -> argparse.ArgumentParser:
     command.add_argument("--out", type=Path, required=True)
     command.set_defaults(run=_write_settings)
     return parser
+
+
+def _add_folder_commands(areas) -> None:
+    commands = areas.add_parser("folder", help="the folders that are tested").add_subparsers(required=True)
+    add = commands.add_parser("add", help="add a folder with a skill or an agent, or record its new version")
+    add.add_argument("path", type=Path)
+    add.add_argument("--title", help="what the pages call it")
+    add.add_argument("--setup", type=Path, help="a YAML file with its stages, fake tools and variables")
+    add.set_defaults(run=_add_folder)
+    listing = commands.add_parser("list", help="show the folders that were added")
+    listing.set_defaults(run=_list_folders)
+    samples = areas.add_parser("samples", help="add the sample folders with their tests")
+    samples.set_defaults(run=_add_samples)
+    for command in (add, listing, samples):
+        _add_data(command)
+
+
+def _add_data(command: argparse.ArgumentParser) -> None:
+    command.add_argument("--data", type=Path, help="the data folder, instead of the usual one")
+
+
+def _add_folder(args: argparse.Namespace) -> None:
+    store = Store(args.data or data_dir())
+    known = folders.find(store, args.path)
+    folder = adding.add_folder(store, args.path, args.title, args.setup)
+    version = folders.current_version(store, folder["id"])["number"]
+    done = "was already added. Its live version is" if known else "was added as"
+    print(f"{folder['name']} ({folder['id']}) {done} v{version}.\nSee it with: {_serve_command(args)}")
+
+
+def _list_folders(args: argparse.Namespace) -> None:
+    store = Store(args.data or data_dir())
+    found = folders.list_all(store)
+    if not found:
+        print("There are no folders yet. Add one with: evalcore folder add <path>")
+    for folder in found:
+        version = folders.current_version(store, folder["id"])["number"]
+        tests = adding.count_tests(cases.count(store, folder["id"]))
+        print(f"{folder['id']} · {folder['name']} · v{version} · {tests} · {folder['path']}")
+
+
+def _add_samples(args: argparse.Namespace) -> None:
+    for line in adding.add_samples(Store(args.data or data_dir())):
+        print(line)
+    print(f"Read and approve the drafts with: {_serve_command(args)}")
+
+
+def _serve_command(args: argparse.Namespace) -> str:
+    return f"evalcore serve --data {shlex.quote(str(args.data))}" if args.data else "evalcore serve"
 
 
 def _serve(args: argparse.Namespace) -> None:

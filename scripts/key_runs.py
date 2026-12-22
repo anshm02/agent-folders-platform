@@ -13,7 +13,7 @@ import json
 import pathlib
 import shutil
 
-from evalcore import cases, folders, jobs
+from evalcore import adding, cases, folders, jobs
 from evalcore.runner import ClaudeCodeRunner
 from evalcore.store import Store
 
@@ -24,9 +24,7 @@ def run(args):
     store, folder_id = Store(args.out / "store"), args.sample.name
     if folders.get(store, folder_id):
         raise SystemExit(f"{args.out} has runs already")
-    source = args.folder or args.sample / "folder"
-    folders.register(store, source, folder_id=folder_id, config=folders.load_config(args.sample))
-    cases.import_dir(store, folder_id, args.sample / "cases", args.sample)
+    adding.add_sample(store, args.sample, args.folder or args.sample / "folder")
     chosen = [c for c in cases.list_cases(store, folder_id) if not args.tests or c["slug"] in args.tests.split(",")]
     for case in chosen:
         if case["status"] != "approved":

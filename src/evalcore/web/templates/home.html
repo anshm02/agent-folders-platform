@@ -4,7 +4,14 @@
 {% block content %}
 <h1>Folders</h1>
 {% if not folders %}
-<p>There is no folder here yet.</p>
+<p>There is no folder here yet. Add one in a terminal, then reload this page.</p>
+<h2>Your own folder</h2>
+<p>Any folder with a skill or an agent in it. It is only read, never changed.</p>
+<pre>uv run evalcore folder add path/to/folder</pre>
+<h2>The samples</h2>
+<p>Example folders with tests, which you approve before they count.</p>
+<pre>uv run evalcore samples</pre>
+<p class="quiet">If you started evalcore with <code>--data</code>, add the same to these commands.</p>
 {% endif %}
 <ul class="cards">
 {% for folder in folders %}
