@@ -32,7 +32,7 @@ def ask(
                 extra_env={"EVALCORE_RUN": "1"},
             )  # fmt: skip
         except OSError as trouble:
-            raise error(f"claude could not be started: {trouble}") from trouble
+            raise error(f"{who} could not start claude: {trouble}") from trouble
         if answer.rate_limit:
             raise claude_cli.RateLimited(answer.rate_limit.resets_at)
         cost += answer.cost_usd

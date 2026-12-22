@@ -1,0 +1,1 @@
+The checks will be used in a test of the same request with other, invented data. So write only checks that hold for any data. Never put a value from a real system into a check: no names, ids, amounts or dates of the records that the agent looked up, also not when they stand in its answer or files. Answers of real systems are left out of the run.

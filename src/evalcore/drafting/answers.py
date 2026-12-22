@@ -89,8 +89,11 @@ def without_broken_characters(value):
 
 def check_and_repair(
     question: Question, written: list, problems_with: Callable[[object], list[str]], enough: int | None = None
-) -> tuple[list[Item], float]:
-    """Every item, with what is still wrong after one repair request. `enough` good ones need no repair."""
+) -> tuple[list[Item], float | None]:
+    """Every item, with what is still wrong after one repair request. `enough` good ones need no repair.
+
+    The cost is None if it isn't known, because the request got no usable answer.
+    """
     items = [Item(one, problems_with(one)) for one in written]
     broken = [item for item in items if item.problems]
     if not broken or (enough is not None and len(items) - len(broken) >= enough):
@@ -98,9 +101,10 @@ def check_and_repair(
     try:
         repaired, cost = ask(repair_of(question, broken))
     except DraftingError:  # the good ones still count
-        return items, 0.0
-    for item, new in zip(broken, repaired, strict=False):
-        item.written, item.problems = new, problems_with(new)
+        return items, None
+    if len(repaired) == len(broken):  # otherwise nobody can tell which is which
+        for item, new in zip(broken, repaired, strict=True):
+            item.written, item.problems = new, problems_with(new)
     return items, cost
 
 

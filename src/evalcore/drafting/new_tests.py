@@ -14,21 +14,24 @@ from evalcore.store import Store
 REPEATED = "The folder already has a test with this title"
 TOO_MANY = "More tests than asked for"
 SLUG_LENGTH = 60
+MOST_TESTS = 10  # in one answer
 
 
 def draft_tests(store: Store, folder_id: str, n: int, model: str | None = None) -> dict:
     """{cases, dropped: [{title, reason}], cost_usd, duration_ms}. Stores up to `n` drafts, or raises."""
+    check_number(n)
     started = time.monotonic()
     folder = read_folder(store, folder_id)
-    known = cases.list_cases(store, folder_id)
+    known = existing_titles(store, folder_id)
     question = Question("tests", tests_system(), tests_prompt(folder, known, n), model or MODEL)
     written, cost = ask(question)
-    new, repeated = without_repeats(written, [case["doc"]["title"] for case in known])
+    new, repeated = without_repeats(written, known)
     items, repair_cost = check_and_repair(question, new, lambda draft: problems_with(draft, folder), enough=n)
 
-    good = [item.written for item in items if not item.problems]
+    # Again, because a repaired draft may have another title.
+    good, repeated_later = without_repeats([item.written for item in items if not item.problems], known)
     dropped = [
-        *(dropped_draft(draft, REPEATED) for draft in repeated),
+        *(dropped_draft(draft, REPEATED) for draft in [*repeated, *repeated_later]),
         *(dropped_draft(item.written, "; ".join(item.problems)) for item in items if item.problems),
         *(dropped_draft(draft, TOO_MANY) for draft in good[n:]),
     ]
@@ -40,17 +43,31 @@ def draft_tests(store: Store, folder_id: str, n: int, model: str | None = None) 
     return {
         "cases": stored,
         "dropped": dropped,
-        "cost_usd": cost + repair_cost,
+        "cost_usd": None if repair_cost is None else cost + repair_cost,
         "duration_ms": round((time.monotonic() - started) * 1000),
     }
+
+
+def check_number(n: int) -> None:
+    if not 1 <= n <= MOST_TESTS:
+        raise ValueError(f"Ask for 1 to {MOST_TESTS} tests, not {n}")
+
+
+def existing_titles(store: Store, folder_id: str) -> list[str]:
+    """Of the tests that count: not the retired ones, and not the checks for a single session."""
+    return [
+        case["doc"]["title"]
+        for case in cases.list_cases(store, folder_id)
+        if case["status"] != "retired" and case["source"] != cases.RUN_CHECKS
+    ]
 
 
 def tests_system() -> str:
     return fill("tests_system", criteria=fill("criteria"), example=fill("example"))
 
 
-def tests_prompt(folder: Folder, known: list[dict], n: int) -> str:
-    existing = "\n".join(f"- {label(case['doc']['title'])}" for case in known) or "None."
+def tests_prompt(folder: Folder, known: list[str], n: int) -> str:
+    existing = "\n".join(f"- {label(title)}" for title in known) or "None."
     return fill(
         "tests", files=show_files(folder.root), stages=show_stages(folder), tools=show_tools(folder),
         existing=existing, n=str(n),
@@ -104,8 +121,18 @@ def problems_with(draft, folder: Folder) -> list[str]:
     return [
         *text_problems(files),
         *cases.validate(doc, folder.config),
+        *skill_problems(draft.get("criteria"), folder),
         *data_problems(draft.get("tools"), folder.catalogue),
     ]
+
+
+def skill_problems(criteria, folder: Folder) -> Iterator[str]:
+    """A misspelt skill would never be found."""
+    for criterion in filter(is_skill_rule, criteria if isinstance(criteria, list) else []):
+        for field in ("any_of", "all_of"):
+            asked = criterion["rule"].get(field)
+            for name in folder.unknown(asked) if isinstance(asked, list) else []:
+                yield f"criterion {criterion.get('id')!r}: the folder has no skill or agent {name!r}"
 
 
 def text_problems(files) -> Iterator[str]:

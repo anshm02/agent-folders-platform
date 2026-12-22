@@ -6,7 +6,7 @@ import uuid
 
 from evalcore.claude_cli import RateLimited
 from evalcore.drafting.answers import DraftingError
-from evalcore.drafting.new_tests import draft_tests
+from evalcore.drafting.new_tests import check_number, draft_tests
 from evalcore.store import Store
 
 DRAFTING, DONE, FAILED = "drafting", "done", "failed"
@@ -25,6 +25,7 @@ class DraftJobs:
 
     def start(self, folder_id: str, n: int, model: str | None) -> str:
         """The new job's id, or that of the one that is drafting for this folder already."""
+        check_number(n)
         with self._lock:
             if folder_id in self._running:
                 return self._running[folder_id]
@@ -34,14 +35,14 @@ class DraftJobs:
             return job_id
 
     def state(self, job_id: str) -> dict:
-        """{state: drafting | done | failed, reason, cases, dropped}"""
+        """{state: drafting | done | failed, reason, cases, dropped, cost_usd}"""
         with self._lock:
             return self._states.get(job_id) or state_of(FAILED, reason=STOPPED)
 
     def _draft(self, job_id: str, folder_id: str, n: int, model: str | None) -> None:
         try:
             found = draft_tests(self._store, folder_id, n, model)
-            state = state_of(DONE, cases=found["cases"], dropped=found["dropped"])
+            state = state_of(DONE, **{name: found[name] for name in ("cases", "dropped", "cost_usd")})
         except (DraftingError, RateLimited) as error:
             state = state_of(FAILED, reason=str(error))
         except Exception as error:
@@ -52,5 +53,5 @@ class DraftJobs:
             del self._running[folder_id]
 
 
-def state_of(state: str, *, reason: str | None = None, cases=(), dropped=()) -> dict:
-    return {"state": state, "reason": reason, "cases": list(cases), "dropped": list(dropped)}
+def state_of(state: str, *, reason: str | None = None, cases=(), dropped=(), cost_usd=None) -> dict:
+    return {"state": state, "reason": reason, "cases": list(cases), "dropped": list(dropped), "cost_usd": cost_usd}

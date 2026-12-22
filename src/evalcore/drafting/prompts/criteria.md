@@ -14,7 +14,7 @@ Each criterion checks one thing.
 
 A rule needs a fixed place to look: a column, a field, a tool's argument, an exact term. If the output is free text and the request doesn't fix its form, no rule can tell which rating belongs to which clause. Don't build a long regex for that; use `ai`. A regex describes one short value, not words that stand near each other.
 
-**Use `ai` only for causes, explanations and judgment**, and for facts in free text, usually once or twice in a test. The AI grader sees the request, the run and your criterion, but not your thoughts. Write its `instructions` like this:
+**Use `ai` only for causes, explanations and judgment**, and for facts in free text, usually once or twice in a test. The AI grader sees the request, the expected result, the run and your criterion, but not your thoughts. Write its `instructions` like this:
 - one or two sentences with the facts of this case that it needs, with names and amounts;
 - `Pass if ...`: what must be there, and where (the final answer, or a named file);
 - `Fail if ...`: the wrong result;
