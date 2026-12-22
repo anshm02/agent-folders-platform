@@ -18,6 +18,10 @@ Shared: work in the slice's worktree; tests first; fast tests use `tests/fixture
 - One try: prepare workspace (template from the folder's `workspaces/<name>`, built on demand by an optional `build.py` there and cached by content), fake tools, run, collect, `meta.json`, clean up, even when something fails. Status `done`, `error` (the agent failed or timed out), or `infra_error` (rate limit, no start, sandbox missing). Infrastructure errors are retried once and never count as failed tests.
 - `jobs.estimate(store, folder_id, version_id, case_ids, models, tries) -> {runs, minutes, tokens, cost_usd, basis}`: from past runs of the same case and model, then the same folder and model, then defaults per model; basis says which.
 - `jobs.start_batch(store, folder_id, version_id, case_ids, models, tries, selection) -> batch_id`: queues runs; only approved tests (ValueError otherwise). `Worker(store, runner, grade=callable, concurrency=2)`: runs the queue in threads, grades each finished run, survives one run crashing.
+- `run_id` is new for every attempt, retries included; `meta.json` stores the prompt, argv, model, versions, timing, exit code and `left_out`.
+- The prompt starts with the skill's name only when the test says `start: {how: named}`; otherwise it is the plain request.
+- Child processes carry `EVALCORE_RUN=1`, so the hand-run hook ignores them.
+- An agent that times out keeps its partial log and files, and is graded as failed, with the timeout as the reason.
 - Rate limit: the run goes back to the queue, everything waits (until `resets_at` when known, else 60 s doubling to 15 min), concurrency drops to 1 for the rest of the batch; the batch shows `waiting` with the time.
 - `cancel(batch_id)` stops queued runs and kills running ones. On start, runs left `running` by a dead process go back to the queue.
 - "Failed only" = tests that didn't pass all tries in the latest batch for that version and model.
