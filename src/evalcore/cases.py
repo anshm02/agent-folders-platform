@@ -521,16 +521,22 @@ def export_yaml(doc: dict) -> str:
 # --- Import from disk
 
 
-def import_dir(store: Store, folder_id: str, cases_dir: str | Path, sample_dir: str | Path) -> list[dict]:
+def import_dir(
+    store: Store, folder_id: str, cases_dir: str | Path, sample_dir: str | Path, *, only_new: bool = False
+) -> list[dict]:
     """Import every <cases_dir>/<slug>/case.yaml, or nothing if one of them is wrong.
 
     New cases are drafts, whatever the YAML says. A changed case gets a new version and has to be
-    approved again; a retired one stays retired. `sample_dir` isn't read: workspaces are made on demand,
+    approved again; a retired one stays retired. With `only_new`, a case whose name the folder has already
+    is left as it is. `sample_dir` isn't read: workspaces are made on demand,
     so a missing one is no error.
     """
     config = _folder_config(store, folder_id)
+    kept = {case["slug"] for case in list_cases(store, folder_id)} if only_new else set()
     docs, contents, problems = [], {}, []
     for path in sorted(Path(cases_dir).glob("*/case.yaml")):
+        if path.parent.name in kept:
+            continue
         try:
             doc, inputs = _read_case(store, path, config)
         except CaseError as error:
@@ -710,6 +716,13 @@ def list_cases(store: Store, folder_id: str, status: str | None = None) -> list[
         (folder_id, status),
     )
     return [_with_doc(row) for row in rows]
+
+
+def in_use(store: Store, folder_id: str) -> list[dict]:
+    """Drafts and approved tests. Checks for one session never become a test."""
+    return [
+        case for case in list_cases(store, folder_id) if case["status"] != "retired" and case["source"] != RUN_CHECKS
+    ]
 
 
 def docs_of_runs(store: Store, run_ids: list[str]) -> dict[str, dict | None]:

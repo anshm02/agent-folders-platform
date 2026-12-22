@@ -42,8 +42,9 @@ def build_configs(folder: dict, case_tools: dict, out_dir: Path, log_path: Path,
 
 def check_server(server: str, tools: dict, data: dict) -> None:
     """Raise ValueError for a mistake that would otherwise silently give wrong answers."""
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", server):
-        raise ValueError(f"server name {server!r}: use only letters, digits, - and _")
+    for kind, name in (("server", server), *(("tool", name) for name in tools)):
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+            raise ValueError(f"{kind} name {name!r} in {server!r}: use only letters, digits, - and _")
 
     tables = data.get("tables", {})
     for name, tool in tools.items():

@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol
 
-from evalcore import claude_cli, faketools, folders, templates, trace, workspace
+from evalcore import claude_cli, faketools, folders, templates, trace, variables, workspace
 from evalcore.claude_cli import RateLimit, RunResult
 from evalcore.store import now
 
@@ -184,6 +184,7 @@ class ClaudeCodeRunner:
 
     def _prepare(self, request: RunRequest, meta: dict) -> workspace.Workspace:
         doc, config = request.case_doc, request.folder.get("config") or {}
+        variables.check(config.get("env") or {})
         env = {name: str(value) for name, value in (config.get("env") or {}).items()}
         ws = workspace.prepare(
             request.run_id,

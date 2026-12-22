@@ -17,6 +17,7 @@ import yaml
 
 from evalcore.store import Store, now
 
+SHARED_BY_CLAUDE = {"skills", "agents", "plugins"}  # the parts of ~/.claude that a person may want to test
 JUNK = {".git", ".DS_Store", "__pycache__"}
 SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 SKILL_PATH = re.compile(r"(\.claude/)?skills/[^/]+/SKILL\.md")
@@ -163,6 +164,49 @@ def split_front_matter(text: str) -> tuple[dict, str]:
     return meta, text[match.end() :] if meta else text
 
 
+# --- Places that are never copied
+
+
+class PrivatePlace(ValueError):
+    """The message says what is in the folder."""
+
+
+def check_place(source: Path, data: Path) -> None:
+    """Raise PrivatePlace if the folder must not be copied. Every version is a full copy.
+
+    Each copy needs this check, because a link may lead somewhere else by now. `data` is evalcore's own folder.
+    """
+    real = source.resolve()
+    for inside, what in ((Path.home(), "your whole home folder"), (data, "evalcore's own data")):
+        if is_inside(inside.resolve(), real):
+            raise PrivatePlace(f"{source} contains {what}. Name only the folder of the skill or agent.")
+    if _is_private_to_claude(real):
+        raise PrivatePlace(
+            f"{source} has files of Claude Code itself, such as your login or your sessions. "
+            "From its folder, add only a single skill, agent folder or plugin."
+        )
+
+
+def _is_private_to_claude(real: Path) -> bool:
+    """Whether this real path is ~/.claude, contains it, or is in it but not in its skills, agents or plugins."""
+    claude = (Path.home() / ".claude").resolve()
+    if is_inside(claude, real):
+        return True
+    if not is_inside(real, claude):
+        return False
+    parts = next(real.relative_to(parent).parts for parent in real.parents if parent.samefile(claude))
+    return len(parts) < 2 or parts[0].casefold() not in SHARED_BY_CLAUDE
+
+
+def is_inside(path: Path, root: Path) -> bool:
+    """By identity and not by name, because most Macs ignore letter case. `path` has its links resolved."""
+    return any(_is_same(parent, root) for parent in (path, *path.parents))
+
+
+def _is_same(path: Path, other: Path) -> bool:
+    return path.exists() and other.exists() and path.samefile(other)
+
+
 # --- Registered folders
 
 
@@ -184,7 +228,7 @@ def register(
 
     A path that is already registered keeps its id; a new title or config replaces the old one.
     """
-    source = Path(os.path.abspath(Path(path).expanduser()))
+    source = absolute(path)
     if not source.is_dir():
         raise ValueError(f"Not a folder: {source}")
     if folder_id is not None and not SAFE_ID.fullmatch(folder_id):
@@ -192,7 +236,7 @@ def register(
 
     config_json = None if config is None else json.dumps(config)
     with store.transaction():
-        existing = store.one("SELECT id FROM folders WHERE path = ?", (str(source),))
+        existing = find(store, source)
         if existing:
             folder_id = existing["id"]
             store.execute(
@@ -222,6 +266,11 @@ def register(
         return get(store, folder_id)
 
 
+def absolute(path: str | Path) -> Path:
+    """The path under which a folder is registered."""
+    return Path(os.path.abspath(Path(path).expanduser()))
+
+
 def _free_id(store: Store, name: str) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "folder"
     candidate, n = base, 2
@@ -235,6 +284,14 @@ def get(store: Store, folder_id: str) -> dict | None:
     return _with_config(row) if row else None
 
 
+def find(store: Store, path: str | Path) -> dict | None:
+    """The folder that is registered from this path, also if it is typed in another letter case or through a link."""
+    source, known = absolute(path), list_all(store)
+    same = [folder for folder in known if folder["path"] == str(source)]
+    same += [folder for folder in known if _is_same(Path(folder["path"]), source)]
+    return next(iter(same), None)
+
+
 def list_all(store: Store) -> list[dict]:
     return [_with_config(row) for row in store.all("SELECT * FROM folders ORDER BY name, id")]
 
@@ -245,13 +302,14 @@ def _with_config(row: dict) -> dict:
 
 
 def scan(store: Store, folder_id: str) -> dict | None:
-    """Record a new version if the folder changed. Returns it, or None."""
+    """Record a new version if the folder changed. Returns it, or None. Raises PrivatePlace."""
     folder = get(store, folder_id)
     if folder is None:
         raise ValueError(f"No folder with the id {folder_id!r}")
     source = Path(folder["path"])
     if not source.is_dir():
         return None  # moved or deleted: the versions we have still work
+    check_place(source, store.dir)
 
     with store.transaction():
         current = current_version(store, folder_id)
@@ -291,9 +349,13 @@ def version_id(store: Store, folder_id: str, digest: str) -> int | None:
 
 
 def add_copy(store: Store, folder_id: str, path: str | Path, digest: str) -> int | None:
-    """Record the copy of the folder at `path` as a version. None if its contents aren't `digest` any more."""
+    """Record the copy of the folder at `path` as a version.
+
+    None if its contents aren't `digest` any more, or if they must not be copied.
+    """
     source = Path(path)
     try:
+        check_place(source, store.dir)
         if not source.is_dir() or hash_folder(source) != digest:
             return None
         if source == Path(get(store, folder_id)["path"]).resolve():  # no copy: the folder itself was edited
@@ -303,7 +365,7 @@ def add_copy(store: Store, folder_id: str, path: str | Path, digest: str) -> int
             if _snapshot(store, source) != digest:
                 return None
             return _add_version(store, folder_id, digest, from_copy=True)["id"]
-    except PermissionError:
+    except (PermissionError, PrivatePlace):
         return None
 
 

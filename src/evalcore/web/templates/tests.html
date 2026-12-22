@@ -41,9 +41,9 @@
 <p>People checked {{ count(checked.checked, "AI grade") }} and agreed with {{ checked.agreed }}, in all folders together. <a href="/grader">How the AI grader is doing</a></p>
 {% endif %}
 
-{% if not approved %}
+{% if not approved and not drafts %}
 <p>This folder has no tests yet.</p>
-{% elif not models %}
+{% elif approved and not models %}
 <p>This version has not been tested yet. These are its tests:</p>
 <ul class="rows">
 {% for case in approved %}

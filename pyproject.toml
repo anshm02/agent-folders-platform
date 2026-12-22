@@ -20,6 +20,7 @@ packages = ["src/evalcore"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests/fast"]
+addopts = "--output=test-results/playwright"  # pytest-playwright empties this folder at every start
 markers = [
   "live: uses the Claude subscription (tests/live)",
   "e2e: drives the web UI in a browser (tests/e2e)",
