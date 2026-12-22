@@ -15,25 +15,28 @@ import math
 import os
 import posixpath
 import re
-import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
 import unicodedata
+from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from decimal import Decimal
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
-from evalcore import cases
-from evalcore.bundle import WORKBOOKS, RunBundle, cell_text
-from evalcore.trace import AGENT_TOOLS, DENIED, ENDED_EARLY, Step
+from evalcore import cases, claude_cli
+from evalcore.bundle import RunBundle
+from evalcore.documents import WORKBOOKS, cell_text, sheet_line
+from evalcore.trace import AGENT_TOOLS, DENIED, ENDED_EARLY, LOST_CALL, Step
 
 log = logging.getLogger(__name__)
 
 COMMAND_TIMEOUT_S = 120
 REGEX_TIMEOUT_S = 10
+MAX_WORKSPACE_BYTES = 10**9
 MAX_OUTPUT_BYTES = 5_000_000
 MAX_FILE_BLOCKS = 4_194_304  # of 512 bytes: 2 GB for each file that a command writes
 MAX_SQL_ROWS = 1000
@@ -156,16 +159,17 @@ def call_count(rule, calls) -> str:
 
 
 def args_cover(rule, bundle):
-    calls = [step for step in find_calls(bundle, rule) if not was_denied(step, bundle)]
+    calls = find_calls(bundle, rule)
     asked = [(step, f" {loose(text)} ") for step in calls for text in texts_of(step.input.get(rule["arg"]))]
     missing, used = [], {}
     for value in rule["values"]:
         wanted = loose(cell_text(value))
-        step = next((step for step, text in asked if wanted and f" {wanted} " in text), None)
-        if step:
-            used[step.i] = step
+        steps = [step for step, text in asked if wanted and f" {wanted} " in text]
+        answered = next((step for step in steps if step.output is not None and not step.is_error), None)
+        if answered:
+            used[answered.i] = answered
         else:
-            missing.append(cell_text(value))
+            missing.append(cell_text(value) + (" (only in calls that failed or got no answer)" if steps else ""))
     what = f"{rule['arg']} of {rule['tool']}"
     if missing:
         return Verdict(False, f"Never given as {what}: {', '.join(missing)}.", cite_calls(calls))
@@ -260,6 +264,10 @@ def require_whole_log(bundle):
         raise CannotCheck("The run's log has no steps, so this can't be checked.")
     if bundle.trace.skipped_lines:
         raise CannotCheck(f"The run's log has unreadable lines ({bundle.trace.skipped_lines}), which may hide a call.")
+    seen = Counter(step.name for step in bundle.trace.steps if step.kind == "tool")
+    answered = Counter(f"mcp__{call['server']}__{call['tool']}" for call in bundle.tool_calls)
+    if LOST_CALL in seen or answered - seen:
+        raise CannotCheck("The run's log has gaps: at least one tool call is missing from it.")
 
 
 def texts_of(value) -> list[str]:
@@ -327,21 +335,33 @@ def files_before(bundle) -> dict[str, str] | None:
 
 def files_after(bundle) -> dict[str, str] | None:
     """Path to SHA-256 in the final workspace, or None if it isn't stored. Links aren't followed."""
-    archive = bundle.run_dir / "workspace.tar"
-    if not archive.is_file():
+    if not archive_of(bundle).is_file():
         return None
     files = {}
-    try:
-        with tarfile.open(archive) as tar:
-            for member in tar:
-                name = posixpath.normpath(member.name)
-                if member.isreg() or member.islnk():  # islnk: a second name of a file in the archive
-                    files[name] = hashlib.file_digest(tar.extractfile(member), "sha256").hexdigest()
-                elif not member.isdir():
-                    files[name] = LINK
-    except (tarfile.TarError, OSError, KeyError) as error:
-        raise CannotCheck("The stored workspace is damaged.") from error
+    with open_archive(bundle) as tar:
+        for member in tar:
+            name = posixpath.normpath(member.name)
+            if member.isreg() or member.islnk():  # islnk: a second name of a file in the archive
+                files[name] = hashlib.file_digest(tar.extractfile(member), "sha256").hexdigest()
+            elif not member.isdir():
+                files[name] = LINK
     return files
+
+
+def archive_of(bundle) -> Path:
+    return bundle.run_dir / "workspace.tar"
+
+
+@contextmanager
+def open_archive(bundle):
+    """The stored workspace. Whatever goes wrong with it, there or in the caller's block, can't be checked."""
+    try:
+        with tarfile.open(archive_of(bundle)) as tar:
+            if sum(member.size for member in tar) > MAX_WORKSPACE_BYTES:
+                raise CannotCheck(f"The stored workspace is bigger than {MAX_WORKSPACE_BYTES:,} bytes.")
+            yield tar
+    except (tarfile.TarError, OSError, KeyError) as error:
+        raise CannotCheck(f"The stored workspace can't be read safely: {error}") from error
 
 
 def existing_files(bundle) -> set[str]:
@@ -357,6 +377,10 @@ def changed_files(bundle) -> set[str]:
     if before is None or after is None:
         return set(bundle.files)
     return {name for name, digest in after.items() if digest not in (LINK, before.get(name))}
+
+
+def linked_files(bundle) -> set[str]:
+    return {name for name, digest in (files_after(bundle) or {}).items() if digest == LINK}
 
 
 def matching(glob: str, names) -> list[str]:
@@ -409,15 +433,13 @@ def json_field(rule, bundle):
     name, text = only_text(rule["path"], bundle)
     data = parse_json(name, text)
     values = values_at(data, rule["field"])
-    if not values:
-        raise CannotCheck(f"{rule['field']}: the list in {name} is empty, so there is nothing to check.")
     problems, evidence = [], []
     for label, value in values:
         problem = "is missing" if value is MISSING else json_problem(rule, value)
         if problem:
             problems.append(f"{label} {problem}")
         if value is not MISSING:
-            evidence += cite(text, json_text(value), name)
+            evidence += quote_of(text, field_forms(label, value), name)
     if problems:
         return Verdict(False, f"{name}: {listed(problems, '; ')}.", evidence)
     shown = listed([f"{label} is {json_text(value)}" for label, value in values])
@@ -456,6 +478,8 @@ def children(label: str, value, part: str) -> list[tuple[str, object]]:
         return [(label, value.get(part, MISSING) if isinstance(value, dict) else MISSING)]
     if not isinstance(value, list):
         return [(label + part, MISSING)]
+    if part == "[*]" and not value:
+        raise CannotCheck(f"{label or 'The list'} is empty, so there is nothing to check.")
     if part == "[*]":
         return [(f"{label}[{i}]", item) for i, item in enumerate(value)]
     i = int(part[1:-1])
@@ -482,6 +506,13 @@ def json_problem(rule, value) -> str | None:
         if not search_all([(rule["matches"], *texts_of(value))])[0]:
             return f"is {shown}, which does not match {rule['matches']!r}"
     return None
+
+
+def field_forms(label: str, value) -> list[str]:
+    """How the field may be written in its file: with its key if it has one."""
+    values = [json_text(value), json.dumps(value)]
+    key = re.search(r"[^.\[\]]+$", label)
+    return [f'"{key[0]}":{space}{v}' for v in values for space in (" ", "")] if key else values
 
 
 def json_text(value) -> str:
@@ -523,13 +554,14 @@ def is_blank(value) -> bool:
 
 
 # Dates, times and names with digits (SEC-1, 10k) are recognised so that their digits don't count as numbers.
-CURRENCY = r"(?:(?<!\w)(?:USD|EUR|GBP|CHF|CAD|AUD|JPY|US)\s?)?(?:[$€£¥]\s?)?"
-MINUS = r"(?<![\w)])[-−]"
+CODES = "(?:USD|EUR|GBP|CHF|CAD|AUD|JPY|US)"
+CURRENCY = rf"(?:(?<!\w){CODES}\s?[$€£¥]?|[$€£¥])\s?"
+SIGN = r"(?<![\w)])[-−+]"
 NUMBER = (
-    rf"(?P<open>\()?(?P<minus>{MINUS})?{CURRENCY}(?P<minus2>{MINUS})?"
+    rf"(?P<open>\()?(?:(?P<sign>{SIGN})(?:{CURRENCY})?|{CURRENCY}(?P<sign2>{SIGN})?)?"
     r"(?P<digits>(?:\d{1,3}(?:[,\u00a0\u202f\u2009]\d{3})++(?!\d)|\d++)(?:\.\d++)?+(?:[eE][+-]?\d++)?+"
     r"|(?<![\w.])\.\d++)"
-    r"(?!\w|[.,]\d)(?P<close>\))?"
+    rf"(?!\w|[.,]\d)(?:\s?(?:{CODES}(?!\w)|€))?(?P<close>\))?"
 )
 TOKEN = re.compile(
     r"\d{4}-\d\d?-\d\d?(?:[T ]\d\d?:\d\d[\d:.]*Z?)?(?!\w)"
@@ -541,9 +573,9 @@ TOKEN = re.compile(
 )
 
 
-def numbers_in(text: str) -> list[tuple[float, str]]:
-    """The numbers in a text, as (value, how it is written). (5) is -5."""
-    return [(value_of(m), m["number"]) for m in TOKEN.finditer(text) if m["number"]]
+def numbers_in(text: str) -> list[tuple[float, re.Match]]:
+    """The numbers in a text, each with its place. (5) is -5."""
+    return [(value_of(m), m) for m in TOKEN.finditer(text) if m["number"]]
 
 
 def as_number(value) -> float | None:
@@ -558,7 +590,8 @@ def as_number(value) -> float | None:
 
 def value_of(match) -> float:
     value = float(re.sub(r"[,\s]", "", match["digits"]))
-    negative = match["minus"] or match["minus2"] or (match["open"] and match["close"])
+    sign = match["sign"] or match["sign2"]
+    negative = sign in ("-", "−") or (match["open"] and match["close"])
     return -value if negative else value
 
 
@@ -569,8 +602,8 @@ def text(rule, bundle):
     documents, unreadable = read_place(rule["in"], bundle)
     problems, evidence = [], []
 
-    def first_match(phrase):
-        regex = phrase_regex(phrase)
+    def first_match(phrase, whole=True):
+        regex = phrase_regex(phrase, whole)
         for name, body in documents:
             if found := regex.search(body):
                 return snippet(body, *found.span(), name)
@@ -587,11 +620,11 @@ def text(rule, bundle):
         if not found:
             problems.append(f"none of these is there: {', '.join(map(repr, rule['any']))}")
     for phrase in rule.get("none", []):
-        if found := first_match(phrase):
+        if found := first_match(phrase, whole=False):
             evidence += found
             problems.append(f"must not be there: {phrase!r}")
     if "none" in rule and unreadable:
-        problems.append(f"can't be read, so it may hold anything: {listed(unreadable)}")
+        problems.append(f"can't be read in full, so it may hold anything: {listed(unreadable)}")
     if "regex" in rule:
         spans = search_all([(rule["regex"], body) for _, body in documents])
         found = [(name, body, span) for (name, body), span in zip(documents, spans, strict=True) if span]
@@ -604,31 +637,41 @@ def text(rule, bundle):
     return Verdict(True, f"The text of {rule['in']} is as expected.", evidence)
 
 
-def phrase_regex(phrase: str) -> re.Pattern:
-    """The phrase in any case, spacing and style of quote marks, also with Markdown emphasis between its words."""
+def phrase_regex(phrase: str, whole: bool) -> re.Pattern:
+    """The phrase in any case, spacing and style of quote marks, also with Markdown emphasis between its words.
+
+    `whole`: not as part of a longer word or number.
+    """
     words = unicodedata.normalize("NFC", phrase).translate(PLAIN).split()
     patterns = ("".join(f"[{re.escape(STYLES[c])}]" if c in STYLES else re.escape(c) for c in word) for word in words)
-    return re.compile(r"[\s*_`\u200b]+".join(patterns), re.IGNORECASE)
+    regex = r"[\s*_`\u200b]+".join(patterns)
+    if whole and phrase.strip()[0].isalnum():
+        regex = r"(?<![^\W_])(?<!\d[.,])" + regex
+    if whole and phrase.strip()[-1].isalnum():
+        regex += r"(?![^\W_]|[.,]\d)"
+    return re.compile(regex, re.IGNORECASE)
 
 
 def read_place(place: str, bundle) -> tuple[list[tuple[str, str]], list[str]]:
-    """The non-empty texts that `in` names, as (where, text), and the files that should be readable but aren't."""
+    """The non-empty texts that `in` names, as (where, text), and the files that may hold text that can't be read."""
+    links = set() if place == "final" else linked_files(bundle)
+    files = set() if place == "final" else changed_files(bundle) | bundle.files.keys() | links
     answer = [("final answer", bundle.trace.final_text)]
     if place == "final":
         texts, names = answer, []
     elif place == "outputs":
-        texts, names = answer, sorted(changed_files(bundle) | bundle.files.keys())
+        texts, names = answer, sorted(files)
     else:
         glob = place.removeprefix("file:")
-        texts, names = [], matching(glob, changed_files(bundle) | bundle.files.keys())
+        texts, names = [], matching(glob, files)
         if not names:
             raise CannotCheck(f"No file that matches {glob} was created or changed.")
     unreadable = []
     for name in names:
-        body = bundle.file_text(name)
-        if body is not None:
-            texts.append((name, body))
-        elif not name.lower().endswith(NOT_TEXT):
+        document = bundle.document(name)
+        if document:
+            texts.append((name, document.text))
+        if name in links or not (document.complete if document else name.lower().endswith(NOT_TEXT)):
             unreadable.append(name)
     texts = [(name, unicodedata.normalize("NFC", body)) for name, body in texts if body.strip()]
     if not texts:
@@ -639,22 +682,29 @@ def read_place(place: str, bundle) -> tuple[list[tuple[str, str]], list[str]]:
 def numbers(rule, bundle):
     documents, _ = read_place(rule["in"], bundle)
     found = [
-        (value, written, name, body)
+        (value, match, name, body)
         for name, body in documents
-        for value, written in numbers_in(separate_cells(name, body))
+        for value, match in numbers_in(separate_cells(name, body))
     ]
     size = float if rule.get("signed") else abs
     missing, evidence = [], []
     for wanted in rule["values"]:
-        for value, written, name, body in found:
+        for value, match, name, body in found:
             if is_near(size(value), size(wanted), rule.get("tolerance")):
-                evidence += cite(body, written, name)
+                evidence += quote_number(match, name, body)
                 break
         else:
             missing.append(cell_text(wanted))
     if missing:
         return Verdict(False, f"Not found in {rule['in']}: {', '.join(missing)}.", evidence)
     return Verdict(True, f"All {len(rule['values'])} numbers are in {rule['in']}.", evidence)
+
+
+def quote_number(match, name: str, body: str) -> list[dict]:
+    if match.string == body:
+        return snippet(body, *match.span(), name)
+    cell = match.string[match.string.rfind("\n", 0, match.start()) + 1 :].split("\n", 1)[0]
+    return quote_of(body, [cell, match["number"]], name)
 
 
 def separate_cells(name: str, body: str) -> str:
@@ -724,7 +774,8 @@ def table_rows(rule, bundle):
         else:
             problems.append(f"no row for {cell_text(expected[key])}")
         if candidates:
-            evidence += cite(body, cell_text(candidates[0][key]), name)
+            row = right or candidates[0]
+            evidence += quote_of(body, [row[WRITTEN], cell_text(row[key])], name)
     if exact and left and not problems:
         problems.append(f"unexpected rows: {listed([cell_text(row[key]) or 'one without a key' for row in left])}")
     for expected in [] if problems else rule["expected"]:
@@ -749,7 +800,8 @@ def cell_contains(actual, expected, tolerance) -> bool:
         return same_cell(actual, expected, tolerance)
     if isinstance(expected, (int, float)):
         return any(is_near(value, expected, tolerance) for value, _ in numbers_in(cell_text(actual)))
-    return plain(cell_text(expected)) in plain(cell_text(actual))
+    text = unicodedata.normalize("NFC", cell_text(actual))
+    return phrase_regex(cell_text(expected), whole=True).search(text) is not None
 
 
 def table_sorted(rule, bundle):
@@ -769,6 +821,9 @@ def table_sorted(rule, bundle):
             shown = f"{cell_text(before)} comes before {cell_text(after)}"
             return Verdict(False, f"{name}: {column} is not sorted {order}: {shown}.")
     return Verdict(True, f"{name}: {column} is sorted {order} ({len(values)} rows).")
+
+
+WRITTEN = object()  # the key under which a row keeps its own line in the file
 
 
 def read_table(glob: str, wanted: list[str], bundle) -> tuple[str, str, list[dict]]:
@@ -793,8 +848,21 @@ def read_table(glob: str, wanted: list[str], bundle) -> tuple[str, str, list[dic
     for number, cells in enumerate(sheet[1:], 1):
         if not all(is_blank(cell) for cell in cells[len(header) :]):
             raise CannotCheck(f"{name}: row {number} has more cells than the header, so its columns are unclear.")
-        rows.append({column: cells[i] if i < len(cells) else None for column, i in places.items()})
+        row = {column: cells[i] if i < len(cells) else None for column, i in places.items()}
+        rows.append({**row, WRITTEN: written_row(name, sheet[0], cells)})
     return name, body, rows
+
+
+def written_row(name: str, header: list, cells: list) -> str:
+    """The row as its file has it, unless the file uses another layout."""
+    suffix = PurePosixPath(name).suffix.lower()
+    if suffix in WORKBOOKS:
+        return sheet_line(cells)
+    if suffix == ".json":
+        return json_text(dict(zip(header, cells, strict=True)))
+    line = io.StringIO()
+    csv.writer(line, delimiter=DELIMITERS[suffix], lineterminator="").writerow(cells)
+    return line.getvalue()
 
 
 def read_sheets(name: str, body: str, bundle) -> list[list[list]]:
@@ -812,7 +880,7 @@ def read_sheets(name: str, body: str, bundle) -> list[list[list]]:
         except csv.Error as error:
             raise CannotCheck(f"{name} is not a valid table: {error}.") from error
     elif suffix in WORKBOOKS:
-        sheets = list((bundle.sheets(name) or {}).values())
+        sheets = bundle.document(name).sheets
     else:
         raise CannotCheck(f"{name} is not a table: use CSV, TSV, JSON or XLSX.")
     return [[row for row in sheet if not all(is_blank(cell) for cell in row)] for sheet in sheets]
@@ -917,21 +985,18 @@ def sql(rule, bundle):
 
 def run_in_copy(bundle, make_argv) -> tuple[int, str]:
     """Run a program in a fresh copy of the final workspace. Returns its exit code and the end of its output."""
-    archive = bundle.run_dir / "workspace.tar"
-    if not archive.is_file():
+    if not archive_of(bundle).is_file():
         raise CannotCheck("The run has no stored workspace, so nothing can be run in it.")
     with (
         tempfile.TemporaryDirectory(prefix="evalcore-check-", ignore_cleanup_errors=True) as root,
         tempfile.TemporaryFile() as output,
     ):
-        copy, temp = Path(root).resolve() / "work", Path(root).resolve() / "tmp"  # the sandbox compares real paths
+        folder = Path(root).resolve()  # the sandbox compares real paths
+        copy, temp = folder / "work", folder / "tmp"
         copy.mkdir()
         temp.mkdir()
-        try:
-            with tarfile.open(archive) as tar:
-                tar.extractall(copy, filter="data")  # refuses everything that would land or point outside
-        except (tarfile.TarError, OSError, KeyError) as error:
-            raise CannotCheck(f"The stored workspace can't be unpacked safely: {error}") from error
+        with open_archive(bundle) as tar:
+            tar.extractall(copy, filter="data")  # refuses everything that would land or point outside
         params, env = sandbox_setup(copy, temp)
         limited = ["/bin/sh", "-c", f'ulimit -f {MAX_FILE_BLOCKS}; exec "$@"', "sh"]
         process = subprocess.Popen(
@@ -940,14 +1005,14 @@ def run_in_copy(bundle, make_argv) -> tuple[int, str]:
             start_new_session=True,
         )  # fmt: skip
         try:
-            exit_code = process.wait(COMMAND_TIMEOUT_S)
-        except subprocess.TimeoutExpired as error:
-            raise CannotCheck(f"Stopped, because it took longer than {COMMAND_TIMEOUT_S} seconds.") from error
+            finished = claude_cli.wait_and_stop(process, COMMAND_TIMEOUT_S)
         finally:
-            stop_group(process)
+            claude_cli.kill_processes_in(folder)
+        if not finished:
+            raise CannotCheck(f"Stopped, because it took longer than {COMMAND_TIMEOUT_S} seconds.")
         output.seek(max(0, output.seek(0, os.SEEK_END) - MAX_OUTPUT_BYTES))
         shown = output.read().decode(errors="replace").replace("\0", "")
-    return exit_code, re.sub(r"\x1b\[[\d;]*[A-Za-z]", "", shown)  # without colours
+    return process.returncode, re.sub(r"\x1b\[[\d;]*[A-Za-z]", "", shown)  # without colours
 
 
 def sandbox_setup(copy: Path, temp: Path) -> tuple[list[str], dict[str, str]]:
@@ -964,21 +1029,13 @@ def sandbox_setup(copy: Path, temp: Path) -> tuple[list[str], dict[str, str]]:
     env = {
         "HOME": str(temp),
         "TMPDIR": str(temp),
+        "TMPPREFIX": f"{temp}/zsh",  # zsh writes here-documents there, and not in TMPDIR
         "PATH": f"{tools}/bin:/usr/bin:/bin:/usr/sbin:/sbin",
         "SHELL": "/bin/zsh",
         "LANG": "en_US.UTF-8",
         "DBT_SEND_ANONYMOUS_USAGE_STATS": "false",
     }
     return [part for name, path in folders.items() for part in ("-D", f"{name}={path}")], env
-
-
-def stop_group(process: subprocess.Popen) -> None:
-    """Kill the program with everything it started, also what it left behind in the background."""
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):  # macOS answers "not permitted" when only a zombie is left
-        pass
-    process.wait()
 
 
 # --- Limits
@@ -1015,10 +1072,10 @@ def cite_files(names) -> list[dict]:
     return [{"quote": name, "where": "workspace"} for name in names[:10]]
 
 
-def cite(body: str, wanted: str, name: str) -> list[dict]:
-    """The place where `wanted` is written, or nothing if it is written differently."""
-    start = body.find(wanted) if wanted.strip() else -1
-    return snippet(body, start, start + len(wanted), name) if start >= 0 else []
+def quote_of(body: str, forms: list[str], name: str) -> list[dict]:
+    """The first of these forms that the file really has, or nothing if it is written differently."""
+    found = next((form for form in (clip(form, 300, "").strip() for form in forms) if form and form in body), None)
+    return [{"quote": found, "where": name}] if found else []
 
 
 def snippet(body: str, start: int, end: int, name: str) -> list[dict]:

@@ -14,6 +14,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 MAIN = "main"
+LOST_CALL = "unknown"  # the name of a call whose own line is missing from the log
 AGENT_TOOLS = ("Agent", "Task")  # Task is the older name
 SKILL_BODY = "Base directory for this skill:"
 LOCAL_COMMAND = "<local-command-"
@@ -87,8 +88,9 @@ def parse_stream(run_dir, rows, skipped, stages):
     if prompt:
         builder.add_prompt(prompt)
         command = re.match(r"/(\S+)", prompt)
-        if command and command[1] in init.get("skills", []):
-            builder.add_skill(command[1])
+        skill = command and skill_of_command(command[1], init.get("skills", []))
+        if skill:
+            builder.add_skill(skill)
     for row in rows:
         builder.read(row, row.get("parent_tool_use_id"), row.get("subagent_type"))
 
@@ -127,6 +129,14 @@ def parse_stream(run_dir, rows, skipped, stages):
         error=error,
         skipped_lines=skipped,
     )
+
+
+def skill_of_command(command, skills):
+    """The skill a slash command runs. It may leave out the plugin's name if only one skill fits."""
+    if command in skills:
+        return command
+    short = [skill for skill in skills if skill.split(":")[-1] == command]
+    return short[0] if len(short) == 1 else None
 
 
 def parse_transcript(run_dir, rows, skipped, stages):
@@ -255,7 +265,7 @@ class StepBuilder:
     def add_result(self, block, row, parent):
         id = block.get("tool_use_id")
         if id not in self.calls:  # the line with the call is lost
-            self.add_call({"id": id, "name": "unknown"}, parent)
+            self.add_call({"id": id, "name": LOST_CALL}, parent)
         step = self.calls[id]
         step.output = flatten(block.get("content"))
         step.is_error = bool(block.get("is_error"))
