@@ -69,3 +69,5 @@ Shared: work in the slice's worktree; tests first; fast tests use `tests/fixture
 - The isolation test, extended: a tested folder with a `hooks/hooks.json` that writes a marker file; the marker must not exist after the run.
 - One real run per sample folder on Haiku, one try, graded by its rules; a rate limit is a skip with its reason, never a pass.
 - The simulated hand run uses its own settings file, never an eval run's (`disableAllHooks` would switch the logging hook off).
+
+The pages in full: `UI.md`. The web part is two slices, **web-read** and **web-write**.
