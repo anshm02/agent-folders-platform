@@ -65,7 +65,10 @@ def fails(rule, bundle, *said):
     return verdict
 
 
-def evaluate(rule, bundle):
+def evaluate(rule, bundle, valid=True):
+    """Every rule graded here must also be one that a test may hold, so rules.py and cases.py can't drift apart."""
+    if valid:
+        assert problems_with(rule) == []
     verdict = built("evalcore.rules").evaluate(rule, bundle)
     assert isinstance(verdict.reason, str) and verdict.reason.strip()
     if rule.get("type") not in ("command", "sql"):  # their reasons and evidence can show program output
@@ -74,6 +77,13 @@ def evaluate(rule, bundle):
             assert squash(item["quote"]) and squash(item["quote"]) in everything_in(bundle), item
             assert item["where"].strip()
     return verdict
+
+
+def problems_with(rule):
+    uses_skill = {"type": "skill_used", "any_of": ["gl-recon"]}
+    criteria = [{"id": id, "text": "x", "kind": "rule", "rule": r} for id, r in (("used", uses_skill), ("probe", rule))]
+    doc = {"id": "probe", "title": "Probe", "prompt": "Go.", "expected": "Done.", "criteria": criteria}
+    return built("evalcore.cases").validate(doc, {})
 
 
 def decide(rule, bundle, ok):
@@ -252,6 +262,26 @@ def test_every_argument_pattern_must_match_the_same_call(run, args, ok):
 
     decide({"type": "tool_called", "tool": "Bash", "args": args}, bundle, ok)
     decide({"type": "tool_not_called", "tool": "Bash", "args": args}, bundle, not ok)
+
+
+@pytest.mark.parametrize(
+    ("limits", "never", "once"),
+    [
+        ({}, False, True),
+        ({"max": 0}, True, False),
+        ({"max": 1}, False, True),
+        ({"max": 3}, False, True),
+        ({"min": 0, "max": 3}, True, True),
+    ],
+    ids=["neither", "max-0", "max-1", "max-3", "min-0"],
+)
+def test_min_is_1_unless_max_is_0(run, tmp_path, limits, never, once):
+    rule = {"type": "tool_called", "tool": "post_*", **limits}
+    other = call(BALANCES, date="2026-05-05")
+    without = built("evalcore.bundle").load(make_run(tmp_path / "never", other), {"id": "probe", "criteria": []})
+
+    decide(rule, without, never)
+    decide(rule, run(other, call(POST, account="1010")), once)
 
 
 def test_patterns_also_search_list_arguments(run):
@@ -713,8 +743,23 @@ def test_exact_counts_a_repeated_row_as_extra(run):
     [("security_id,delta\n", True), ("", True), ("security_id,delta\nSEC-1,5\n", False)],
     ids=["header-only", "empty", "one-row"],
 )
-def test_no_expected_rows_means_an_empty_table(run, text, ok):
-    decide(table([], ["delta"], exact=True), run(work={"out/r.csv": text}), ok)
+@pytest.mark.parametrize("exact", [{}, {"exact": False}, {"exact": True}], ids=["default", "not-exact", "exact"])
+def test_no_expected_rows_means_an_empty_table(run, text, ok, exact):
+    decide(table([], ["delta"], **exact), run(work={"out/r.csv": text}), ok)
+
+
+@pytest.mark.parametrize("exact", [{}, {"exact": True}], ids=["default", "exact"])
+def test_a_missing_table_is_not_an_empty_one(run, exact):
+    fails(table([], ["delta"], **exact), run(), "out/r.csv")
+
+
+@pytest.mark.parametrize(("rows", "ok"), [([], True), ([["SEC-1", 5]], False)], ids=["empty", "one-row"])
+@pytest.mark.parametrize("kind", ["json", "xlsx"])
+def test_an_empty_table_in_other_formats(run, kind, rows, ok):
+    rows = [["security_id", "delta"], *rows]
+    body = as_json(rows) if kind == "json" else xlsx({"S": rows})
+
+    decide(table([], ["delta"], path=f"out/r.{kind}"), run(work={f"out/r.{kind}": body}), ok)
 
 
 def test_contains_columns_need_only_part_of_the_text(run):
@@ -742,7 +787,7 @@ def test_an_unusable_table_fails_with_the_cause(run, work, said):
 def test_a_json_file_that_is_not_a_list_is_not_a_table(run):
     bundle = run(work={"out/r.json": '{"security_id": "SEC-1"}'})
 
-    fails(table([{"security_id": "SEC-1"}], [], path="out/r.json"), bundle, "out/r.json")
+    fails(table([{"security_id": "SEC-1", "delta": 5}], ["delta"], path="out/r.json"), bundle, "out/r.json")
 
 
 @pytest.mark.parametrize(
@@ -955,8 +1000,22 @@ def sql(query, expect, **options):
         ("select sum(amount) from payments", [[22.3]], {"tolerance": 0.1}, True),
         ("select sum(amount) from payments", [[22.3]], {"tolerance": 0.01}, False),
         ("select id from payments where id > 9", [], {}, True),
+        ("select id from payments", [], {}, False),
+        ("select id from payments where id > 9", [[1]], {}, False),
     ],
-    ids=["rows", "extra-row", "quotes", "decimal-date-null", "other-date", "null-is-not-0", "near", "not-near", "none"],
+    ids=[
+        "rows",
+        "extra-row",
+        "quotes",
+        "decimal-date-null",
+        "other-date",
+        "null-is-not-0",
+        "near",
+        "not-near",
+        "none",
+        "not-none",
+        "none-found",
+    ],
 )
 def test_sql(run, shop, query, expect, options, ok):
     decide(sql(query, expect, **options), run(work={"shop.duckdb": shop}), ok)
@@ -996,6 +1055,10 @@ def test_a_query_that_cannot_run_fails_with_the_cause(run, shop, work, query, sa
     fails(sql(query, [[1]]), run(work={"shop.duckdb": shop} if work is None else work), said)
 
 
+def test_a_missing_database_is_not_an_empty_answer(run):
+    fails(sql("select id from payments", []), run(work=NOTES), "shop.duckdb")
+
+
 # --- limits ----------------------------------------------------------------
 
 
@@ -1022,7 +1085,7 @@ def test_an_unknown_cost_is_not_within_the_limit(run):
 # --- broken rules ----------------------------------------------------------
 
 
-@pytest.mark.parametrize(
+BROKEN = pytest.mark.parametrize(
     ("rule", "said"),
     [
         ({}, "type"),
@@ -1052,10 +1115,20 @@ def test_an_unknown_cost_is_not_within_the_limit(run):
     ],
     ids=lambda value: json.dumps(value) if isinstance(value, dict) else "",
 )
+
+
+@BROKEN
+def test_a_broken_rule_is_refused_before_it_can_be_run(rule, said):
+    assert problems_with(rule) != []
+
+
+@BROKEN
 def test_a_broken_rule_fails_with_a_reason_and_never_raises(run, rule, said):
     bundle = run(call("Bash", command="ls"), work={"out/r.json": '{"risk": "high"}', "out/r.csv": "id,delta\nA,1\n"})
 
-    fails(rule, bundle, said)
+    verdict = evaluate(rule, bundle, valid=False)
+    assert verdict.passed is False
+    assert said.lower() in verdict.reason.lower()
 
 
 def test_a_run_with_an_unreadable_output_file_is_still_graded(run):
