@@ -32,6 +32,9 @@ Shared: work in the slice's worktree; tests first; fast tests use `tests/fixture
 - Each AI criterion is graded in isolation from the others' results. The schema puts reasoning before the verdict.
 - `check_quotes`: exact match after normalising whitespace, quote marks, dashes and markdown emphasis, against steps, final text and output files; returns where it was found; fragments joined with `...` must each match, in order; quotes under 8 characters don't count unless they are the whole value of a field or cell.
 - One repair request for unverifiable quotes; after that a pass with no verified quote becomes a fail whose reason says so. A fail for something missing may have no quote, but must say what was looked for.
+- The prompt never says how a rule graded, which version of the folder or which model ran, or whether other tries passed: each could sway the grader.
+- When the run is too long for one prompt, what was cut is visible to the grader and to you, and the grader is told that a cut part isn't evidence of absence.
+- Every grade records the grader version, its model, cost and time.
 - A malformed answer is retried once, then raises `GraderError`; never a silent pass.
 
 ## grading-results (`grading.py`, `results.py`)
