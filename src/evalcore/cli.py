@@ -16,6 +16,7 @@ from evalcore.handrun import install, registry
 from evalcore.store import Store
 
 HOST, PORT = "127.0.0.1", 8300
+PROGRAM = "uv run evalcore"  # `evalcore` alone isn't on the PATH
 REPOSITORY = Path(__file__).parents[2]
 TOOL_ENV = REPOSITORY / ".eval-env"  # programs that agents may use, such as dbt; scripts/setup.sh makes it
 
@@ -80,9 +81,12 @@ def _add_data(command: argparse.ArgumentParser) -> None:
 
 
 def _add_folder(args: argparse.Namespace) -> None:
-    store = Store(args.data or data_dir())
-    known = folders.find(store, args.path)
-    folder = adding.add_folder(store, args.path, args.title, args.setup)
+    source, data = folders.absolute(args.path), args.data or data_dir()
+    adding.check_folder(source, data)  # before the store is opened, because that makes the data folder
+    setup = adding.read_setup(args.setup) if args.setup else None
+    store = Store(data)
+    known = folders.find(store, source)
+    folder = adding.add_folder(store, source, args.title, setup)
     version = folders.current_version(store, folder["id"])["number"]
     done = "was already added. Its live version is" if known else "was added as"
     print(f"{folder['name']} ({folder['id']}) {done} v{version}.\nSee it with: {_serve_command(args)}")
@@ -92,10 +96,10 @@ def _list_folders(args: argparse.Namespace) -> None:
     store = Store(args.data or data_dir())
     found = folders.list_all(store)
     if not found:
-        print("There are no folders yet. Add one with: evalcore folder add <path>")
+        print(f"There are no folders yet. Add one with: {PROGRAM} folder add <path>")
     for folder in found:
         version = folders.current_version(store, folder["id"])["number"]
-        tests = adding.count_tests(cases.count(store, folder["id"]))
+        tests = adding.count_tests(len(cases.in_use(store, folder["id"])))
         print(f"{folder['id']} · {folder['name']} · v{version} · {tests} · {folder['path']}")
 
 
@@ -106,7 +110,7 @@ def _add_samples(args: argparse.Namespace) -> None:
 
 
 def _serve_command(args: argparse.Namespace) -> str:
-    return f"evalcore serve --data {shlex.quote(str(args.data))}" if args.data else "evalcore serve"
+    return f"{PROGRAM} serve" + (f" --data {shlex.quote(str(args.data))}" if args.data else "")
 
 
 def _serve(args: argparse.Namespace) -> None:

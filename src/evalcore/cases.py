@@ -718,9 +718,11 @@ def list_cases(store: Store, folder_id: str, status: str | None = None) -> list[
     return [_with_doc(row) for row in rows]
 
 
-def count(store: Store, folder_id: str) -> int:
+def in_use(store: Store, folder_id: str) -> list[dict]:
     """Drafts and approved tests. Checks for one session never become a test."""
-    return sum(case["status"] != "retired" and case["source"] != RUN_CHECKS for case in list_cases(store, folder_id))
+    return [
+        case for case in list_cases(store, folder_id) if case["status"] != "retired" and case["source"] != RUN_CHECKS
+    ]
 
 
 def docs_of_runs(store: Store, run_ids: list[str]) -> dict[str, dict | None]:

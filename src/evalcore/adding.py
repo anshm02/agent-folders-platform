@@ -4,10 +4,12 @@ import json
 from collections.abc import Iterator
 from pathlib import Path
 
-from evalcore import cases, claude_cli, faketools, folders, templates
+from evalcore import cases, faketools, folders, templates, variables
+from evalcore.drafting import data_problems
 from evalcore.store import Store
 
 FETCH = "scripts/fetch_samples.sh"
+SHARED_BY_CLAUDE = {"skills", "agents", "plugins"}  # the parts of ~/.claude that a person may want to test
 
 # The parts of a setup and what each must be. Any other part would silently do nothing, so it is refused.
 SETUP = {"id": str, "title": str, "stages": list, "tools": dict, "env": dict}
@@ -18,23 +20,52 @@ ANSWER = {"table": str, "value": object, "where": dict, "search": dict, "limit_a
 IN_WORDS = {str: "text", list: "a list", dict: "a mapping", bool: "true or false"}
 
 
-def add_folder(store: Store, path: str | Path, title: str | None, setup_file: Path | None) -> dict:
-    """Add a person's folder, or look at it again. Nothing is stored if the folder or its setup can't be used."""
-    source = folders.absolute(path)
-    _check_folder(store, source)
-    setup = read_setup(setup_file) if setup_file else None
+def add_folder(store: Store, source: Path, title: str | None, setup: dict | None) -> dict:
+    """Add a person's folder, or look at it again. `check_folder` comes first, before the store is opened."""
+    known = folders.find(store, source)
+    if known and setup is not None:
+        _check_tests_fit(store, known["id"], setup)
     return folders.register(store, source, title=title or (setup or {}).get("title"), config=setup)
 
 
-def _check_folder(store: Store, source: Path) -> None:
+def check_folder(source: Path, data: Path) -> None:
+    """Raise ValueError if this can't be tested, or must not be copied: every version is a full copy."""
     if not source.is_dir():
         raise ValueError(f"Not a folder: {source}")
-    for inside, what in ((Path.home(), "your whole home folder"), (store.dir, "evalcore's own data")):
-        if inside.resolve().is_relative_to(source.resolve()):  # every version is a full copy
+    real = source.resolve()
+    for inside, what in ((Path.home(), "your whole home folder"), (data, "evalcore's own data")):
+        if folders.is_inside(inside.resolve(), real):
             raise ValueError(f"{source} contains {what}. Name only the folder of the skill or agent.")
+    if _is_private_to_claude(real):
+        raise ValueError(
+            f"{source} has files of Claude Code itself, such as your login or your sessions. "
+            "From its folder, add only a single skill, agent folder or plugin."
+        )
     about = folders.describe(source)
     if not about["skills"] and not about["agents"]:
         raise ValueError(f"No skill or agent found in {source}. Name the folder that has the SKILL.md.")
+
+
+def _is_private_to_claude(real: Path) -> bool:
+    """Whether this real path is ~/.claude, contains it, or is in it but not in its skills, agents or plugins."""
+    claude = (Path.home() / ".claude").resolve()
+    if folders.is_inside(claude, real):
+        return True
+    if not folders.is_inside(real, claude):
+        return False
+    parts = next(real.relative_to(parent).parts for parent in real.parents if parent.samefile(claude))
+    return len(parts) < 2 or parts[0].casefold() not in SHARED_BY_CLAUDE
+
+
+def _check_tests_fit(store: Store, folder_id: str, setup: dict) -> None:
+    misfits = []
+    for test in cases.in_use(store, folder_id):
+        doc = test["doc"]
+        if problems := [*cases.validate(doc, setup), *data_problems(doc.get("tools"), setup.get("tools", {}))]:
+            misfits.append(f"{test['slug']} ({problems[0]})")
+    if misfits:
+        found = _one_line("; ".join(misfits))
+        raise ValueError(f"The new setup doesn't go with these tests. Change or delete them first: {found}")
 
 
 # --- The samples
@@ -83,6 +114,8 @@ def read_setup(path: Path) -> dict:
         setup = cases.parse_yaml(path.read_text("utf-8"))
         setup = {} if setup is None else setup
         _check_setup(setup)
+    except UnicodeDecodeError as error:
+        raise ValueError(f"The setup {path} can't be used. It is not a text file.") from error
     except OSError as error:
         raise ValueError(f"Can't read the setup {path}: {error.strerror}") from error
     except ValueError as error:
@@ -90,7 +123,7 @@ def read_setup(path: Path) -> dict:
     return setup
 
 
-def _one_line(error: Exception) -> str:
+def _one_line(error: Exception | str) -> str:
     return " ".join(str(error).split())
 
 
@@ -101,11 +134,16 @@ def _check_setup(setup) -> None:
     _check_parts("'tools'", servers, dict.fromkeys(servers, dict))
     for server, tools in servers.items():
         _check_server(server, tools)
-    _check_env(setup.get("env", {}))
+    _check_server_names(list(servers))
+    variables.check(setup.get("env", {}))
+    _check_can_be_stored("The setup", setup)
+
+
+def _check_can_be_stored(where: str, value) -> None:
     try:
-        json.dumps(setup)
+        json.dumps(value, allow_nan=False)
     except (TypeError, ValueError) as error:
-        raise ValueError(f"It has a value that can't be stored: {error}") from error
+        raise ValueError(f"{where} has a value that can't be stored: {error}") from error
 
 
 def _check_parts(where: str, given, parts: dict[str, type]) -> None:
@@ -134,6 +172,15 @@ def _check_stages(stages: list) -> None:
             _check_texts(f"{where}, {name!r}", patterns)
 
 
+def _check_server_names(names: list[str]) -> None:
+    """Each server has a file of its own in a run, and most Macs ignore letter case."""
+    seen = {}
+    for name in names:
+        if other := seen.get(name.casefold()):
+            raise ValueError(f"Tools: the servers {other!r} and {name!r} differ only in letter case.")
+        seen[name.casefold()] = name
+
+
 def _check_server(server, tools: dict) -> None:
     for name in (server, *tools):
         if not isinstance(name, str):
@@ -146,10 +193,10 @@ def _check_server(server, tools: dict) -> None:
 def _check_tool(where: str, tool) -> None:
     """Only the kinds of values. `faketools.check_server` checks the rest and relies on them."""
     _check_parts(where, tool, TOOL)
-    schema, answer = tool.get("input", {}), tool.get("answer", {})
-    if not isinstance(schema.get("properties", {}), dict):
-        raise ValueError(f"{where}: 'properties' must be a mapping.")
-    _check_texts(f"{where}, 'required'", schema.get("required", []))
+    _check_can_be_stored(where, tool)
+    if "input" in tool:
+        _check_input(f"{where}, 'input'", tool["input"])
+    answer = tool.get("answer", {})
     _check_parts(f"{where}, 'answer'", answer, ANSWER)
     columns, searched = answer.get("where", {}), answer.get("search", {})
     _check_parts(f"{where}, 'where'", columns, dict.fromkeys(columns, str))
@@ -157,14 +204,14 @@ def _check_tool(where: str, tool) -> None:
         _check_texts(f"{where}, 'search', {argument!r}", names)
 
 
+def _check_input(where: str, schema: dict) -> None:
+    if schema.get("type") != "object":
+        raise ValueError(f"{where}: 'type' must be object.")
+    properties = schema.get("properties", {})
+    _check_parts(f"{where}, 'properties'", properties, dict.fromkeys(properties, dict))
+    _check_texts(f"{where}, 'required'", schema.get("required", []))
+
+
 def _check_texts(where: str, values) -> None:
     if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
         raise ValueError(f"{where} must be a list of texts.")
-
-
-def _check_env(env: dict) -> None:
-    for name, value in env.items():
-        if not isinstance(name, str) or type(value) not in (str, int, float):
-            raise ValueError(f"'env': {name!r} must be text or a number. Put true and false in quotes.")
-        if claude_cli.CREDENTIAL.fullmatch(name):
-            raise ValueError(f"'env' can't have {name!r}: runs use the subscription login only.")

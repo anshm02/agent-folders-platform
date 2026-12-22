@@ -227,6 +227,15 @@ def absolute(path: str | Path) -> Path:
     return Path(os.path.abspath(Path(path).expanduser()))
 
 
+def is_inside(path: Path, root: Path) -> bool:
+    """By identity and not by name, because most Macs ignore letter case. `path` has its links resolved."""
+    return any(_is_same(parent, root) for parent in (path, *path.parents))
+
+
+def _is_same(path: Path, other: Path) -> bool:
+    return path.exists() and other.exists() and path.samefile(other)
+
+
 def _free_id(store: Store, name: str) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "folder"
     candidate, n = base, 2
@@ -241,9 +250,11 @@ def get(store: Store, folder_id: str) -> dict | None:
 
 
 def find(store: Store, path: str | Path) -> dict | None:
-    """The folder that is registered from this path."""
-    row = store.one("SELECT * FROM folders WHERE path = ?", (str(absolute(path)),))
-    return _with_config(row) if row else None
+    """The folder that is registered from this path, also if it is typed in another letter case or through a link."""
+    source, known = absolute(path), list_all(store)
+    same = [folder for folder in known if folder["path"] == str(source)]
+    same += [folder for folder in known if _is_same(Path(folder["path"]), source)]
+    return next(iter(same), None)
 
 
 def list_all(store: Store) -> list[dict]:
