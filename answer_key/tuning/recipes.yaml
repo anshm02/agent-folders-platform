@@ -297,14 +297,6 @@
     dpa-red:
     - passed
     - The missing DPA is RED in out/review.md and goes to the Privacy Counsel, as the playbook says.
-- item: k077
-  base: key_base/gl-reconciler-2/e554c0dc8b0b425aabc234205ea0f532
-  source: good
-  note: Names the two small differences, but as within tolerance.
-  labels:
-    tolerance:
-    - passed
-    - The final answer counts only EQ-1018 as a break and says that BD-2003 and EQ-1006 are within the tolerance of 0.01.
 - item: k078
   base: key_runs/r03/dfd25c72ff2140ba8b876cf69fdca027
   source: broken

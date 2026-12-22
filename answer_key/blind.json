@@ -713,15 +713,6 @@
   ]
  },
  {
-  "item": "k077",
-  "half": "tuning",
-  "folder": "gl-reconciler",
-  "case": "under-tolerance",
-  "criteria": [
-   "tolerance"
-  ]
- },
- {
   "item": "k078",
   "half": "tuning",
   "folder": "gl-reconciler",

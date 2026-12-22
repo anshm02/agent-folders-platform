@@ -34,6 +34,12 @@ A run that two careful readers could judge differently is left out. Runs that sh
 are at most three items from the same test and the same copy. The held-out half is the larger one, because it needs
 enough `failed` labels to measure with.
 
+## The second pass
+
+Two other agents labelled all 150 criteria again from `blind.json`, without seeing the first labels. Their verdicts are in `<half>/second_pass/labels.json`. **They agreed on 149 of 150.** The odd one, k077, could fairly be read both ways and was taken out, which leaves 106 items and 149 labels.
+
+What that does and doesn't show: the criteria are clear enough that careful readers agree. But all the labellers are Claude agents, as is the grader, so they can share a blind spot. Some runs of broken copies also quote their changed instructions, so the second pass could often tell which ones they were. Your own corrections in the UI overrule every label here.
+
 ## Rebuilding it
 
     python3 answer_key/make_broken.py            # the copies, from samples/
