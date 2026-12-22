@@ -6,4 +6,5 @@ cd "$(dirname "$0")/.."
 git merge -q --no-ff "slice/$1" -m "merge: $1
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>"
-uv run pytest -n auto -q 2>&1 | tail -5
+mkdir -p data/suite_logs   # full output, so a rare failure can be named later
+uv run pytest -n auto -q -ra 2>&1 | tee "data/suite_logs/$(date +%Y%m%dT%H%M%S)-$1.log" | tail -5
