@@ -47,6 +47,10 @@ class RunBundle:
         return "\n\n".join(parts)
 
 
+class CannotCheck(Exception):
+    """A rule can't be decided on this run. The message is the reason."""
+
+
 def load(run_dir, case: dict, stages: list[dict] | None = None) -> RunBundle:
     run_dir = Path(run_dir)
     after = run_dir / "after"
