@@ -9,7 +9,7 @@
 | runner-jobs | review round 1: six findings, tests for the fixes being written |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
-| grader | tests being written and checked against a throwaway reference |
+| grader | 144 tests committed (ea14359; 41 deliberate breaks all caught); being built |
 | everything after | see `PLAN.md` and `SLICES.md` |
 
 **How the lead works**
