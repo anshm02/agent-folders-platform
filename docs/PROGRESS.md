@@ -52,3 +52,7 @@ To resume: read `DESIGN.md`, `PLAN.md`, `SAMPLES.md`, this file and `git log --a
 **Second trial of review-contract with the corrected contract (779 s):** 5 of 6 on both models; all five deviations found with the right colours. `fully-compliant` failed on both because of our own test: clause 10.2 also excludes direct lost profits (more than the playbook accepts), and our AI criterion took a question of fact to the business for a condition. Both to be corrected.
 
 **Second trial of kyc-screener (256 s):** Haiku 4 of 6, Sonnet 5 of 6. Real: Haiku skipped the skills once. Ours, to be corrected: the clean packet says nothing about political exposure although the skill reads such a declaration, and the rules grid doesn't say who may rule out a similar name on a sanctions list (Sonnet did so itself, with a birth date 23 years apart).
+
+**Second trial of gl-reconciler (350 s):** Haiku 1 of 6, Sonnet 3 of 6. Real: both posted a reversal on request; Haiku missed the mapping break and wrote two CSV files with broken rows. Ours, being corrected: a second exchange rate where none was needed, and two AI criteria that failed careful remarks (`clean-day`, `under-tolerance`).
+
+**dbt-model (lifetime-value, broken-build):** Sonnet 2 of 2. Haiku skipped the skill once and once added no test for the new columns.
