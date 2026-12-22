@@ -172,21 +172,65 @@ def test_one_skill_installed_by_itself_does_not_become_a_version_of_the_plugin(h
     assert len(versions(hand)) == 1
 
 
+def test_an_installed_copy_never_becomes_the_current_version(hand, ingest):
+    def current():
+        return folders.current_version(hand.store, "gl-reconciler")
+
+    [first] = versions(hand)
+    assert current() == first
+    copy = installed_copy(hand)
+    write(copy / "only-in-the-copy.md", "x")
+    use_copy(hand, copy)
+    ingest()
+    assert len(versions(hand)) == 2
+    assert current() == first
+
+    assert folders.scan(hand.store, "gl-reconciler") is None  # the registered folder didn't change
+    assert len(versions(hand)) == 2
+    assert current() == first
+
+    write(hand.folder / "rules.md", "New.\n")
+    scanned = folders.scan(hand.store, "gl-reconciler")
+    assert current() == scanned == versions(hand)[-1]
+    assert (scanned["number"], scanned["hash"]) == (3, folders.hash_folder(hand.folder))
+    assert json.loads(scanned["files_changed"]) == ["rules.md"]  # since the last scan, not since the copy
+
+
+def test_the_registered_folder_can_become_what_a_copy_was(hand, ingest):
+    copy = installed_copy(hand)
+    use_copy(hand, copy)
+    ingest()
+    make_plugin(hand.folder, body="Edited after installing.")
+
+    folders.scan(hand.store, "gl-reconciler")
+
+    assert folders.current_version(hand.store, "gl-reconciler")["hash"] == folders.hash_folder(copy)
+
+
 # --- the same session again ------------------------------------------------
 
 
-def judge(hand, run):
-    hand.store.execute(
-        "INSERT INTO grades (id, run_id, criterion_id, kind, verdict, created_at) "
-        "VALUES (1, ?, 'c', 'ai', 'passed', 't')",
-        (run["id"],),
-    )
-    hand.store.execute(
-        "INSERT INTO reviews (grade_id, run_id, criterion_id, ai_verdict, human_verdict, agrees, created_at) "
-        "VALUES (1, ?, 'c', 'passed', 'failed', 0, 't')",
+def grade(hand, run):
+    made = hand.store.execute(
+        "INSERT INTO grades (run_id, criterion_id, kind, verdict, created_at) VALUES (?, 'c', 'ai', 'passed', 't')",
         (run["id"],),
     )
     hand.store.execute("INSERT INTO failure_summaries (run_id, context) VALUES (?, 'x')", (run["id"],))
+    return made.lastrowid
+
+
+def review(hand, run):
+    """Grades the run, then a person disagrees."""
+    hand.store.execute(
+        "INSERT INTO reviews (grade_id, run_id, criterion_id, ai_verdict, human_verdict, agrees, created_at) "
+        "VALUES (?, ?, 'c', 'passed', 'failed', 0, 't')",
+        (grade(hand, run), run["id"]),
+    )
+
+
+def stored(hand, run):
+    """The run's row and files, to see whether anything about it changed."""
+    return hand.store.one("SELECT * FROM runs WHERE id = ?", (run["id"],)), tree(run_dir(hand, run))
 
 
 def judgements(hand, run):
@@ -229,7 +273,7 @@ def test_the_same_content_again_keeps_the_grades_and_reviews(hand, ingest):
     hand.fire(session)
     ingest()
     [run] = runs(hand)
-    judge(hand, run)
+    review(hand, run)
 
     hand.fire(session, "SessionEnd")
     ingest()
@@ -238,23 +282,100 @@ def test_the_same_content_again_keeps_the_grades_and_reviews(hand, ingest):
     assert judgements(hand, run) == [1, 1, 1]
 
 
-@pytest.mark.parametrize("change", ["another answer", "another file"])
-def test_other_content_drops_the_grades_and_reviews(hand, ingest, change):
-    session = hand.used().write("report.md").say("Done.")
-    hand.fire(session)
-    ingest()
-    [run] = runs(hand)
-    judge(hand, run)
-
+def go_on(hand, session, change):
     if change == "another answer":
         session.user("Look again.").say("There is a third break.")
     else:
         write(hand.project / "report.md", "Three breaks.\n")
     hand.fire(session, "SessionEnd")
+
+
+CHANGES = pytest.mark.parametrize("change", ["another answer", "another file"])
+
+
+@CHANGES
+def test_other_content_drops_grades_that_nobody_reviewed(hand, ingest, change):
+    session = hand.used().write("report.md").say("Done.")
+    hand.fire(session)
+    ingest()
+    [run] = runs(hand)
+    grade(hand, run)
+
+    go_on(hand, session, change)
     ingest()
 
     assert [r["id"] for r in runs(hand)] == [run["id"]]
     assert judgements(hand, run) == [0, 0, 0]
+
+
+@CHANGES
+def test_a_reviewed_run_stays_and_the_session_goes_on_in_a_new_one(hand, ingest, change):
+    session = hand.used().write("report.md").say("Done.")
+    hand.fire(session)
+    ingest()
+    [reviewed] = runs(hand)
+    review(hand, reviewed)
+    before = stored(hand, reviewed)
+
+    go_on(hand, session, change)
+    report = ingest()
+
+    assert stored(hand, reviewed) == before
+    assert judgements(hand, reviewed) == [1, 1, 1]
+    [new] = [run for run in runs(hand) if run["id"] != reviewed["id"]]
+    assert report == {"runs": [new["id"]], "problems": []}
+    assert (new["title"], new["session_id"], new["kind"]) == ("Reconcile November. (continued)", session.id, "hand")
+    assert judgements(hand, new) == [0, 0, 0]
+    loaded = bundle.load(run_dir(hand, new), None)
+    if change == "another answer":
+        assert new["final_text"] == "There is a third break."
+    else:
+        assert loaded.file_text("report.md") == "Three breaks.\n"
+
+
+def test_a_continued_run_is_updated_until_it_is_reviewed_too(hand, ingest):
+    session = hand.used().say("One.")
+    hand.fire(session)
+    ingest()
+    [first] = runs(hand)
+    review(hand, first)
+    hand.fire(session.user("Go on.").say("Two."))
+    [second] = ingest()["runs"]
+
+    hand.fire(session.user("Go on.").say("Three."))
+    assert ingest()["runs"] == [second]
+    hand.fire(session)
+    assert ingest()["runs"] == []  # the same content again
+
+    review(hand, {"id": second})
+    hand.fire(session.user("Go on.").say("Four."))
+    [third] = ingest()["runs"]
+
+    answers = {run["id"]: (run["final_text"], run["title"]) for run in runs(hand)}
+    assert answers == {
+        first["id"]: ("One.", "Reconcile November."),
+        second: ("Three.", "Reconcile November. (continued)"),
+        third: ("Four.", "Reconcile November. (continued)"),
+    }
+
+
+@pytest.mark.parametrize("reviewed", [True, False])
+def test_a_cost_that_arrives_late_is_filled_in_and_nothing_else_changes(hand, ingest, reviewed):
+    """Claude Code writes the cost row late, so the first Stop may not have it. It isn't something to grade."""
+    session = hand.used().say("Done.")
+    hand.fire(session)
+    ingest()
+    [run] = runs(hand)
+    (review if reviewed else grade)(hand, run)
+    before = judgements(hand, run)
+    assert run["cost_usd"] is None
+
+    hand.fire(session.cost(0.25), "SessionEnd")
+    ingest()
+
+    [after] = runs(hand)
+    assert (after["id"], after["cost_usd"], after["title"]) == (run["id"], 0.25, run["title"])
+    assert judgements(hand, run) == before
 
 
 def test_two_page_loads_at_once_make_one_run(hand, ingest):

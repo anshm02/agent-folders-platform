@@ -65,26 +65,83 @@ def test_an_event_it_does_not_know_is_ignored(hand):
     assert not hand.inbox.exists() and hand.errors() == []
 
 
-ACCOUNT_ROWS = [
-    {"type": "session-owner", "sessionId": "s", "owner": "kim@corp.example"},
-    {"type": "credential_org", "sessionId": "s", "value": "Corp Example Ltd"},
-    {"type": "some-later-row", "sessionId": "s", "emailAddress": "kim@corp.example"},
-    {"type": "some-later-row", "sessionId": "s", "account": {"organizationName": "Corp Example Ltd"}},
+KEPT = [
+    {"type": "system", "subtype": "stop_hook_summary", "hookCount": 1},
+    {"type": "agent-setting", "agentSetting": "gl-reconciler:gl-reconciler"},
+    {"type": "cost-state", "totalCostUSD": 0.25},
+    {"type": "summary", "summary": "Reconciled November"},
+    {"type": "ai-title", "aiTitle": "November"},
+    {"type": "custom-title", "customTitle": "Close"},
+    {"type": "attachment", "attachment": {"type": "queued_command", "prompt": "And December"}},
+    {"type": "attachment", "attachment": {"type": "file", "filename": "ledger.csv", "content": "1000,4321.17"}},
 ]
 
+PRIVATE = "kim@corp.example"  # made up
+DROPPED = [
+    ("session-owner", {"accountUuid": PRIVATE, "organizationUuid": PRIVATE}),
+    ("api-request-blob", {"message": {"role": "user", "content": f"# userEmail\nThe address is {PRIVATE}."}}),
+    ("api-request-shape", {"shape": PRIVATE}),
+    ("api-request", {"body": PRIVATE}),
+    ("api-request-route", {"route": PRIVATE}),
+    ("derived-from", {"from": PRIVATE}),
+    ("data-flow-records", {"records": [PRIVATE]}),
+    ("atis-latch", {"value": PRIVATE}),
+    ("queue-operation", {"content": PRIVATE}),
+    ("last-prompt", {"lastPrompt": PRIVATE}),
+    ("a-type-from-a-later-version", {"message": {"role": "user", "content": PRIVATE}}),
+]
+DROPPED_ATTACHMENTS = [
+    "session_context", "credential_org", "prompt_snapshot", "environment", "skill_listing", "agent_listing_delta",
+    "model", "date", "a_kind_from_a_later_version",
+]  # fmt: skip
+DROPPED_ROWS = {
+    **{type: {"type": type, **fields} for type, fields in DROPPED},
+    **{f"attachment:{t}": {"type": "attachment", "attachment": {"type": t, "content": PRIVATE}}
+       for t in DROPPED_ATTACHMENTS},
+    "attachment:unknown": {"type": "attachment", "attachment": PRIVATE},
+    "unknown": {"content": PRIVATE},
+}  # fmt: skip
 
-@pytest.mark.parametrize("row", ACCOUNT_ROWS)
-def test_account_rows_are_dropped(hand, row):
+
+@pytest.mark.parametrize("row", KEPT, ids=lambda row: row.get("attachment", row)["type"])
+def test_rows_that_grading_needs_are_kept_as_they_are(hand, row):
     session = hand.used().agent("Explore")
     session.rows.insert(1, row)
     session.agents["a1"][1].insert(0, row)
 
     entry = hand.fire(session)
 
-    stored = b"".join(content or b"" for kind, content in tree(entry).values() if kind == "file")
-    assert b"kim@corp.example" not in stored and b"Corp Example" not in stored
-    assert len(rows_of(entry / "raw.jsonl")) == len(session.rows) - 1
-    assert len(rows_of(entry / "subagents" / "agent-a1.jsonl")) == len(session.agents["a1"][1]) - 1
+    assert rows_of(entry / "raw.jsonl") == session.rows
+    assert rows_of(entry / "subagents" / "agent-a1.jsonl") == session.agents["a1"][1]
+    assert hand.meta(entry)["dropped_rows"] == {}
+
+
+@pytest.mark.parametrize("name", DROPPED_ROWS)
+def test_every_other_row_is_dropped_and_counted(hand, name):
+    """Real transcripts hold copies of whole requests, with the user's address, memory and CLAUDE.md."""
+    session = hand.used().agent("Explore")
+    kept, kept_inside = list(session.rows), list(session.agents["a1"][1])
+    session.rows.insert(1, DROPPED_ROWS[name])
+    session.rows.append(DROPPED_ROWS[name])
+    session.agents["a1"][1].insert(0, DROPPED_ROWS[name])
+
+    entry = hand.fire(session)
+
+    assert rows_of(entry / "raw.jsonl") == kept
+    assert rows_of(entry / "subagents" / "agent-a1.jsonl") == kept_inside
+    assert PRIVATE.encode() not in b"".join(content or b"" for _, content in tree(entry).values())
+    assert hand.meta(entry)["dropped_rows"] == {name: 3}
+
+
+def test_a_kept_attachment_loses_its_rendered_copy(hand):
+    row = {"type": "attachment", "attachment": {"type": "queued_command", "prompt": "And December"}}
+    session = hand.used()
+    session.rows.append({**row, "rendered": [{"content": PRIVATE}]})
+
+    entry = hand.fire(session)
+
+    assert rows_of(entry / "raw.jsonl")[-1] == row
+    assert PRIVATE not in (entry / "raw.jsonl").read_text()
 
 
 def test_an_email_address_in_the_conversation_stays(hand):
@@ -396,19 +453,17 @@ def test_a_full_disk_keeps_the_entry_from_before(hand):
     assert [p.name for p in hand.inbox.iterdir()] == [entry.name]  # and no half-written one
 
 
-def test_a_damaged_line_does_not_stop_a_session_from_being_stored(hand):
+def test_a_damaged_line_is_dropped_and_the_rest_stored(hand):
     session = hand.used().save()
     with open(session.transcript, "a") as transcript:
-        transcript.write('{"type": "user", "mess')  # still being written
+        transcript.write(f'{{"type": "api-request-blob", "message": "{PRIVATE}')  # still being written
 
     hand.run_hook(hand.event_of(session))
 
-    assert rows_of_whole_lines(hand.inbox / session.id / "raw.jsonl") == session.rows
+    entry = hand.inbox / session.id
+    assert rows_of(entry / "raw.jsonl") == session.rows
+    assert hand.meta(entry)["dropped_rows"] == {"unreadable": 1}
     assert hand.errors() == []
-
-
-def rows_of_whole_lines(path):
-    return [json.loads(line) for line in path.read_text().splitlines() if line.endswith("}")]
 
 
 # --- runs started by the platform itself -----------------------------------

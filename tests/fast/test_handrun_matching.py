@@ -58,6 +58,11 @@ def by_a_copy_of_an_older_version(hand, session):
     session.skill("gl-recon", copy)
 
 
+def by_starting_as_the_agent(hand, session):
+    session.rows.insert(0, {"type": "agent-setting", "agentSetting": GL_AGENT})
+    session.say("Which date?").started_as(GL_AGENT).user("November.")
+
+
 def by_a_subagent_only(hand, session):
     session.agent("general-purpose", lambda sub: sub.skill(GL_SKILL, hand.skill_dir))
 
@@ -67,7 +72,7 @@ def by_a_subagent_only(hand, session):
     [
         by_plugin_skill, by_plugin_agent, by_slash_command, by_short_slash_command, by_the_registered_path,
         by_a_link_to_it, by_a_copy_in_the_home_folder, by_a_renamed_copy_in_the_project, by_a_copy_of_an_older_version,
-        by_a_subagent_only,
+        by_starting_as_the_agent, by_a_subagent_only,
     ],
 )  # fmt: skip
 def test_a_session_that_used_the_folder_is_stored_under_it(hand, use):
@@ -135,6 +140,15 @@ def own_agent_with_the_same_name(hand, session):
     session.agent("gl-reconciler")
 
 
+def started_as_another_agent(hand, session):
+    session.started_as("gl-reconciler").started_as("acme:gl-reconciler")
+
+
+def named_in_a_copy_of_the_request(hand, session):
+    text = f"Skills: {GL_SKILL}. Base directory for this skill: {hand.skill_dir}"
+    session.row("api-request-blob", message={"role": "user", "content": text})
+
+
 def own_skill_that_cannot_be_read(hand, session):
     base = make_skill(hand.home / ".claude" / "skills" / "gl-recon", body="My own.")
     (base / "SKILL.md").chmod(0)
@@ -155,7 +169,8 @@ def nothing_at_all(hand, session):
     [
         named_by_the_user, slash_command_quoted, instructions_pasted, named_by_the_agent, skill_file_read,
         transcript_read, skill_listed, skill_refused, similar_name, same_skill_name_in_another_plugin,
-        own_skill_with_the_same_name, own_agent_with_the_same_name, own_skill_that_cannot_be_read,
+        own_skill_with_the_same_name, own_agent_with_the_same_name, started_as_another_agent,
+        named_in_a_copy_of_the_request, own_skill_that_cannot_be_read,
         own_skill_that_is_gone, nothing_at_all,
     ],
 )  # fmt: skip

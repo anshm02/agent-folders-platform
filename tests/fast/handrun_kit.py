@@ -155,6 +155,7 @@ class Session:
         self.hand, self.id, self.cwd = hand, id, Path(cwd)
         self.rows, self.agents = [], {}
         self.count = 0
+        self.attribution = {}  # after a slash command, the agent's rows name the skill
         self.transcript = hand.home / ".claude" / "projects" / "-project" / f"{re.sub('[^a-z0-9-]', '_', id)}_.jsonl"
 
     def row(self, type, /, **fields):
@@ -179,7 +180,7 @@ class Session:
             "id": f"msg_{self.count}", "role": "assistant", "model": "claude-haiku-5-5", "content": [block],
             "usage": usage,
         }  # fmt: skip
-        return self.row("assistant", message=message)
+        return self.row("assistant", message=message, **self.attribution)
 
     def call(self, tool, /, output="ok", is_error=False, **given):
         id = f"toolu_{self.count}"
@@ -190,7 +191,7 @@ class Session:
     def loaded(self, base, body="Match first.", **fields):
         """The row with a skill's instructions, which follows the call or the slash command."""
         text = f"Base directory for this skill: {base}\n\n{body}"
-        return self.user([{"type": "text", "text": text}], isMeta=True, **fields)
+        return self.user([{"type": "text", "text": text}], isMeta=True, turnCompanion=True, **fields)
 
     def skill(self, name, base):
         self.call("Skill", output=f"Launching skill: {name}", skill=name)
@@ -201,7 +202,14 @@ class Session:
             f"<command-message>{name}</command-message>\n<command-name>/{name}</command-name>\n"
             f"<command-args>{args}</command-args>"
         )
+        plugin, _, skill = name.rpartition(":")
+        self.attribution = {"attributionSkill": skill, **({"attributionPlugin": plugin} if plugin else {})}
         return self.loaded(base)
+
+    def started_as(self, agent):
+        """`claude --agent <agent>`."""
+        self.rows.append({"type": "agent-setting", "agentSetting": agent})
+        return self
 
     def agent(self, type, inside=None, id="a1"):
         """`inside` adds the subagent's own rows to the session it is given."""
