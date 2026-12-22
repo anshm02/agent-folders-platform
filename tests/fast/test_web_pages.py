@@ -905,6 +905,19 @@ def test_tries_that_ran_without_a_verdict_are_not_graded(site):
         says_not(shown, words(r"\bnot run\b"))
 
 
+@pytest.mark.parametrize("tries", [
+    [passed(), tried(graded_at=None), QUEUED], [passed(), tried(graded_at=None), RUNNING], [tried(graded_at=None)] * 2,
+])  # fmt: skip
+def test_a_try_that_waits_for_its_grade_is_unfinished(site, tries):
+    site.batch({site.lab.case("euros", title="Invoice in euros"): tries})
+
+    listed = site.get(f"{FOLDER}/tests").hook("model")
+
+    says(listed, "Invoice in euros", "No result yet")
+    says_not(listed, words(r"\bnot graded\b(?! yet)"))  # "Not graded yet" is right for the one try
+    says(site.get(f"{FOLDER}/tests/euros?model={MODEL}&version=1"), "No result yet")
+
+
 def test_the_criteria_under_a_failed_test_are_said_to_be_not_met(site):
     site.batch({site.lab.case("euros", title="Euros"): [failed()], site.lab.case("closed", title="Closed"): [passed()]})
 
@@ -969,7 +982,9 @@ def test_a_comparison_marks_results_of_an_older_test(compared):
 @pytest.mark.parametrize("line", [
     "not json", '["v1"]', '{"set": "held_out", "agreement": 0.1}', '{"version": ["v1"], "set": "held_out"}',
     '{"version": "v1", "set": {"a": 1}}', '{"version": "v1", "set": "held_out", "agreement": "high"}',
-    '{"version": "v1", "set": "held_out", "agreement": NaN}', '{"version": "v1", "set": "held_out", "agree', "\xff\xfe",
+    '{"version": "v1", "set": "held_out", "agreement": NaN}',
+    '{"version": "v1", "set": "held_out", "agreement": 1' + "0" * 400 + "}",
+    '{"version": "v1", "set": "held_out", "agree', "\xff\xfe",
 ])  # fmt: skip
 def test_a_damaged_line_in_the_score_history_is_skipped(site, grader_versions, line):
     scored(site.store, {"version": "v1", "set": "held_out", "at": "2026-12-22T10:00:00", "agreement": 0.92,

@@ -165,7 +165,8 @@ class Worker:
         self._loop(until_idle=True)
 
     def stop(self) -> None:
-        """Stop the agents that are running and put their runs back in the queue. Waits for all threads."""
+        """Stop the agents and graders that are at work. Their runs wait for the next worker, to be run or only graded.
+        Waits for all threads."""
         self._stopping.set()
         with self._looping:
             pass  # the loop has ended, and its jobs before it
@@ -283,7 +284,10 @@ class Worker:
 
     def _grade_run(self, run: dict) -> None:
         try:
-            self._grade(self._store, run["id"])
+            with claude_cli.stopped_by(self._stopping):
+                self._grade(self._store, run["id"])
+        except claude_cli.Stopped:
+            self._insist(lambda: self._queue.grading_stopped(run))
         except claude_cli.RateLimited as limit:
             resets_at = limit.resets_at
             self._insist(lambda: self._queue.grading_limited(run, resets_at))

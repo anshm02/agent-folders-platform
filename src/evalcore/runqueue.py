@@ -165,6 +165,10 @@ class Queue:
             )
             _finish_batch(self._store, run["batch_id"])
 
+    def grading_stopped(self, run: dict) -> None:
+        """This worker is ending. The next one grades the run."""
+        self._store.execute("UPDATE runs SET owner = NULL WHERE id = ?", (run["id"],))
+
     def grading_limited(self, run: dict, resets_at: float | None) -> None:
         """Only the grading is done again, not the run."""
         with self._store.transaction():

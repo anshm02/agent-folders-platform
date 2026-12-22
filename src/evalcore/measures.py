@@ -12,7 +12,7 @@ def moment(value) -> datetime | None:
     try:
         at = datetime.fromisoformat(value)
         return at.astimezone() if at.year in LIKELY_YEARS else None
-    except (TypeError, ValueError):
+    except (OverflowError, TypeError, ValueError):
         return None
 
 
@@ -23,8 +23,12 @@ def time(value) -> str | None:
 
 def amount(value) -> float | None:
     """The value as it is, if it can be a cost, a duration or a share."""
-    is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
-    return value if is_number and math.isfinite(value) and value >= 0 else None
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    try:
+        return value if math.isfinite(value) and value >= 0 else None
+    except OverflowError:  # a whole number with hundreds of digits
+        return None
 
 
 def usable(run: dict) -> dict:

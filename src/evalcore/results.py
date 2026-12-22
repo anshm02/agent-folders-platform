@@ -279,10 +279,10 @@ def _result_of_test(runs: list[dict], tries: list[dict], current_version: int | 
 
 def _shown_as(result: str, tries: list[dict]) -> str:
     """`not_run` covers three things that people want to tell apart."""
-    found = {one["result"] for one in tries}
-    if result != "not_run" or found <= {"not_run"}:
+    if result != "not_run" or all(one["result"] == "not_run" for one in tries):
         return result
-    return "not_graded" if "not_graded" in found else "unfinished"
+    is_ungraded = any(one["result"] == "not_graded" and not one["pending"] for one in tries)
+    return "not_graded" if is_ungraded else "unfinished"
 
 
 def _averages(tries: list[dict]) -> dict:

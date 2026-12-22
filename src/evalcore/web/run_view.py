@@ -19,7 +19,9 @@ from evalcore.web import content, markdown, words
 MAX_STEP_TEXT = 20_000  # of one input or answer; the full log has all
 MAX_FILES, MAX_FILES_TEXT = 20, 1_000_000  # what is shown of the files that a run made
 STEP_NUMBER = re.compile(r"step (\d{1,6})\b")
-MARKS = re.compile(r"(?<!/)\*\*(?!/)|`|^#+ ", re.MULTILINE)  # of Markdown; the ** of a path isn't one
+MARKS = re.compile(r"\*\*|`|^#+ ")  # of Markdown
+BOLD = re.compile(r"(?<![\w/*])\*\*(?![\s/*])(.+?)(?<![\s/*])\*\*(?![\w/*])")  # not 2**31, f(**options) or src/**/x
+HEADING = re.compile(r"^#{1,6} +", re.MULTILINE)
 DONE_WITH = {  # the built-in tools, in words
     "Bash": "Ran a command",
     "Edit": "Changed a file",
@@ -220,12 +222,22 @@ def step_of(where: str) -> int | None:
 
 
 def around(evidence: dict) -> tuple[str, str, str]:
-    """The quote, with what stands before and after it in the run, all without the signs of Markdown. Two empty texts if
-    nothing more is known."""
+    """The quote, with what stands before and after it in the run, without the signs of bold text and headings. Two
+    empty texts if nothing more is known."""
     quote, context = str(evidence.get("quote") or ""), str(evidence.get("context") or "")
     before, found, after = context.partition(quote) if quote else ("", "", "")
-    before, quote, after = (MARKS.sub("", text) for text in (before, quote, after))
-    return (before, quote, after) if found else ("", quote, "")
+    parts = (before, quote, after) if found else ("", quote, "")
+    return _without_signs(parts, content.is_markdown(str(evidence.get("where") or "")))
+
+
+def _without_signs(parts: tuple[str, str, str], is_markdown: bool) -> tuple[str, str, str]:
+    """The two signs of a pair can stand in different parts, so they are looked for in the whole."""
+    start, end = len(parts[0]), len(parts[0]) + len(parts[1])
+    marked = BOLD.sub(r"\0\0\1\0\0", "".join(parts))  # as long as it was, so that it can be divided again
+    if is_markdown:
+        marked = HEADING.sub(lambda sign: "\0" * len(sign[0]), marked)
+    before, quote, after = (part.replace("\0", "") for part in (marked[:start], marked[start:end], marked[end:]))
+    return before, quote, after
 
 
 def _in_words(step: Step) -> str:

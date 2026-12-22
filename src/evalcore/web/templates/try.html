@@ -67,13 +67,14 @@
 {% if criteria %}
 <section>
 <h2>Acceptance criteria</h2>
+{% set missing = "not_graded_yet" if view and view.result.pending else "not_graded" %}
 {% for title, grades in criteria|by_stage %}
 {% if title or not loop.first %}<h3>{{ title or "In general" }}</h3>{% endif %}
 {% for grade in grades %}
 <article class="criterion" data-test="criterion">
 <header>
 <h4>{{ grade.text }}</h4>
-<span class="result {{ grade.verdict or 'not_graded' }}" data-test="verdict">{{ RESULTS[grade.verdict or "not_graded"] }}</span>
+<span class="result {{ grade.verdict or missing }}" data-test="verdict">{{ RESULTS[grade.verdict or missing] }}</span>
 </header>
 <p class="quiet">Graded by {% if grade.kind == "ai" %}the AI grader{% if grade.grader_version %} {{ grade.grader_version }}{% endif %}{% else %}a rule{% endif %}</p>
 {% if grade.reason %}<p>{{ short(grade.reason)|tool_names }}</p>{% endif %}

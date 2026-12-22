@@ -23,7 +23,7 @@
 {% if result.tries|length > 1 %}
 <nav class="tabs" aria-label="Tries">
 {% for one in result.tries %}
-<a href="{{ to.test(folder.id, case.slug, model, version.number, one.try_no) }}"{% if one.run_id == view.run.id %} aria-current="page"{% endif %}>Try {{ one.try_no }} {{ parts.result(one.result) }}</a>
+<a href="{{ to.test(folder.id, case.slug, model, version.number, one.try_no) }}"{% if one.run_id == view.run.id %} aria-current="page"{% endif %}>Try {{ one.try_no }} {{ parts.result(one|result_of) }}</a>
 {% endfor %}
 </nav>
 {% endif %}

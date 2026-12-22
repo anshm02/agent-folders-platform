@@ -4,6 +4,7 @@ Every child gets an environment built from nothing, so it uses the subscription 
 API key, and none of your own Claude Code settings.
 """
 
+import contextlib
 import json
 import os
 import pwd
@@ -12,8 +13,10 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Iterator
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -46,6 +49,31 @@ class RateLimited(Exception):
     def __init__(self, resets_at: int | None = None):
         super().__init__("The usage limit was reached")
         self.resets_at = resets_at
+
+
+class Stopped(Exception):
+    """Whoever wanted the answer is ending. It says nothing about the question."""
+
+    def __init__(self):
+        super().__init__("Stopped before Claude had answered")
+
+
+_stop: ContextVar[threading.Event | None] = ContextVar("stop", default=None)
+
+
+@contextlib.contextmanager
+def stopped_by(stop: threading.Event) -> Iterator[None]:
+    """Once `stop` is set, what this thread asks of `claude` in here ends, or doesn't start, with Stopped."""
+    token = _stop.set(stop)
+    try:
+        yield
+    finally:
+        _stop.reset(token)
+
+
+def _check_wanted(stop: threading.Event | None) -> None:
+    if stop and stop.is_set():
+        raise Stopped
 
 
 @dataclass(frozen=True)
@@ -111,6 +139,8 @@ def run(
 ) -> RunResult:
     """Run `claude -p` to its end or the timeout. The raw stream goes straight to `stdout_path`."""
     _refuse_credentials(env)
+    stop = _stop.get()
+    _check_wanted(stop)
     binary = _find_claude(claude_bin)
     command = [
         binary, "-p", "--model", model, "--output-format", "stream-json", "--verbose",
@@ -126,7 +156,7 @@ def run(
             command, cwd=cwd, env=_with_node(env, binary), stdin=stdin, stdout=stdout, stderr=stderr,
             start_new_session=True,
         )  # fmt: skip
-        timed_out = not wait_and_stop(process, timeout_s)
+        timed_out = not wait_and_stop(process, timeout_s, stop)
         duration_ms = round((time.monotonic() - started) * 1000)
         stderr.seek(max(0, stderr.seek(0, os.SEEK_END) - STDERR_TAIL_BYTES))
         stderr_tail = stderr.read().decode(errors="replace")
@@ -151,21 +181,23 @@ def _with_node(env: dict[str, str], binary: str) -> dict[str, str]:
     return env
 
 
-def wait_and_stop(process: subprocess.Popen, timeout_s: float) -> bool:
+def wait_and_stop(process: subprocess.Popen, timeout_s: float, stop: threading.Event | None = None) -> bool:
     """Wait for the end, then stop everything the process started. False if the time ran out.
 
-    The process must lead its own session.
+    The process must lead its own session. Raises Stopped when `stop` is set before the end.
     """
     descendants: dict[int, str] = {}
     try:
-        return _wait(process, time.monotonic() + timeout_s, descendants)
+        return _wait(process, time.monotonic() + timeout_s, descendants, stop)
     finally:
         _stop_group(process)
         _record_descendants(process, descendants)
         kill_processes(descendants)
 
 
-def _wait(process: subprocess.Popen, deadline: float, descendants: dict[int, str]) -> bool:
+def _wait(
+    process: subprocess.Popen, deadline: float, descendants: dict[int, str], stop: threading.Event | None
+) -> bool:
     """Wait for the end, noting what it starts meanwhile. False when the deadline comes first."""
     while True:
         _record_descendants(process, descendants)
@@ -176,7 +208,7 @@ def _wait(process: subprocess.Popen, deadline: float, descendants: dict[int, str
             process.wait(min(POLL_S, remaining))
             return True
         except subprocess.TimeoutExpired:
-            pass
+            _check_wanted(stop)
 
 
 def _record_descendants(process: subprocess.Popen, descendants: dict[int, str]) -> None:

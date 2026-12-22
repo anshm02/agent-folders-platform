@@ -120,7 +120,7 @@ def parse_stream(run_dir, rows, skipped, stages):
         final_text=final_text,
         model=init.get("model") or first_model(rows),
         cli_version=init.get("claude_code_version"),
-        cost_usd=last.get("total_cost_usd"),  # cumulative
+        cost_usd=measures.amount(last.get("total_cost_usd")),  # cumulative
         tokens_in=tokens_in,
         tokens_out=tokens_out,
         duration_ms=sum(r.get("duration_ms") or 0 for r in results) if results else None,

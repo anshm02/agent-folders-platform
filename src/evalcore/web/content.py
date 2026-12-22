@@ -36,12 +36,16 @@ def show(name: str, path: Path, link_to: Callable[[str], str | None] = markdown.
         return Content(name, "unreadable")
     if text is None:
         return Content(name, "binary")
-    if not name.lower().endswith((".md", ".markdown")):
+    if not is_markdown(name):
         return Content(name, "text", text, is_cut=is_cut)
     about, body = folders.split_front_matter(text)
     rows = [(str(key), _value(value)) for key, value in about.items()]
     html = markdown.to_html(body, link_to)
     return Content(name, "markdown", html=html, front_matter=rows, is_cut=is_cut)
+
+
+def is_markdown(name: str) -> bool:
+    return name.lower().endswith((".md", ".markdown"))
 
 
 def _read(path: Path) -> tuple[str | None, bool]:

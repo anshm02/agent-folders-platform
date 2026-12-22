@@ -89,7 +89,7 @@ def _waiting(tries: int) -> str:
     """They use the subscription, so nobody should be surprised by them."""
     if not tries:
         return ""
-    return "1 try is waiting and starts now.\n" if tries == 1 else f"{tries} tries are waiting and start now.\n"
+    return "1 try is waiting and will be run.\n" if tries == 1 else f"{tries} tries are waiting and will be run.\n"
 
 
 def _listen(port: int) -> socket.socket:

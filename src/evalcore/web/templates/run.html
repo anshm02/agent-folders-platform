@@ -7,7 +7,7 @@
 <p class="way"><a href="/">Folders</a> / <a href="{{ to.folder(folder.id) }}">{{ folder.name }}</a> / <a href="{{ to.runs(folder.id) }}">Runs</a></p>
 <div class="headline">
 <h1>{{ title }}</h1>
-{{ parts.result(view.result.result) }}
+{{ parts.result(view.result|result_of) }}
 </div>
 <p>
 {% if view.is_hand_run %}Your own session{% else %}Try {{ run.try_no }} of a test{% endif %}

@@ -988,7 +988,9 @@ def test_an_unusable_start_is_stored_as_unknown(hand, ingest, started_at):
     assert (run["started_at"], run["cost_usd"], run["duration_ms"]) == (None, 0.25, 9000)
 
 
-@pytest.mark.parametrize("value", ["lots", -5, float("nan"), float("inf"), [5]])
+@pytest.mark.parametrize(
+    "value", ["lots", -5, float("nan"), float("inf"), [5], 10**400], ids=lambda value: str(value)[:9]
+)
 @pytest.mark.parametrize("field, column", [("totalCostUSD", "cost_usd"), ("totalDuration", "duration_ms")])
 def test_an_unusable_cost_or_duration_is_stored_as_unknown(hand, ingest, field, column, value):
     session = hand.used().say("Done.").cost(0.25)
