@@ -79,9 +79,10 @@ registry.json               what the hook looks for: folders, skills, agents, co
 handrun_errors.log          one line per hook failure, without naming the session
 ```
 
-For hand runs, `meta.json` also has `progress` (transcript size and time, so an older event never
-replaces a newer one), `version_at_use`, `versions_used`, `dropped_rows` and `left_out` (files over 5 MB,
-over 50 MB in all, links, and files that look like credentials).
+For hand runs, `meta.json` also has `progress` (when the hook started reading, then the
+transcript's size, so an older event never replaces a newer one), `version_at_use` (per use, null when unknown),
+`versions_used`, `dropped_rows` and `left_out` (files over 5 MB, over 50 MB in all, links, and
+files that look like credentials). The hook waits at most 2 seconds for another one.
 
 ### Tables
 `folders(id, name, path, description, layout, created_at)` ·

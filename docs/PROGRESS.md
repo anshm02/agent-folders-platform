@@ -7,7 +7,8 @@
 | trace | merged |
 | claude-cli (with workspace) | merged; both live isolation tests pass on 99767c6 |
 | runner-jobs | merged after two review rounds; last five fixes checked by the lead; 1420 tests pass |
-| handrun | review round 2: two findings and three small points, all accepted; tests, then fixes, then the lead checks |
+| handrun | merged after two review rounds; last fixes checked by the lead, with a real simulated hand run |
+| samples | tests being written |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
 | grader | round-2 tests committed (f6a0831); last nine points being fixed, then the lead checks |
@@ -27,5 +28,7 @@
 - Haiku used the `gl-recon` skill in one try and not in the other, so sample tests must not assume a skill is always used.
 
 **All five real folders start in the merged runner (f924abd):** one tiny Haiku run each, 7 s in all. Each session lists only its own folder's skills and Claude's built-in `plugin-authoring`, none of the owner's skills.
+
+**Simulated hand run (22 December 2026, 3cfe92a):** a normal Haiku session in a scratch folder with the hook passed by `--settings` was stored with its steps, written file, folder version, tokens and cost ($0.003). A session beside it that only mentioned the skill's name left no trace. Nothing stored held the account email or ids.
 
 To resume: read `DESIGN.md`, `PLAN.md`, `SAMPLES.md`, this file and `git log --all --oneline`.
