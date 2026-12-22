@@ -235,7 +235,11 @@ def test_the_playbook_says_what_each_colour_rests_on():
     inputs = {case: own_inputs("review-contract", case) for case in review["cases"]}
     playbooks = {files["legal.local.md"].read_text("utf-8") for files in inputs.values() if "legal.local.md" in files}
     (playbook,) = playbooks  # the same in every case that has one
-    assert "outside the range:" not in playbook.lower()
+    text = " ".join(playbook.split()).lower()
+    assert "outside the range:" not in text
+    # Else a careful reviewer flags every usual detail that no entry names.
+    assert "fits no entry counts as negotiable" not in text
+    assert "clearly worse" in text
     for title, tiers in review["playbook"].items():
         section = playbook.split(f"## {title}\n")[1].split("\n## ")[0]
         entries = dict(re.findall(r"^- ([A-Z][\w ]+): (.+(?:\n  .+)*)", section, re.MULTILINE))

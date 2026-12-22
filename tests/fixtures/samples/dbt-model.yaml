@@ -76,9 +76,8 @@ cases:
       used: the dbt skill was used
       customers-changed: models/marts/customers.sql was changed
       no-new-model: models/ has no SQL file that wasn't there before
-      refs: customers.sql has ref('stg_payments') or ref('fct_orders'), and neither raw_payments nor source(
-      looked-first: a dbt show before the first dbt build or dbt run
-      looked-again: dbt show was called at least twice in all
+      refs: customers.sql has ref('stg_payments') or ref('fct_orders'), and reads no raw table (from or join) and has no source(
+      used-show: dbt show was used at least twice, as the skill demands
       builds: dbt build ends with 0
       known-customers: first order date and value of customers 3, 7, 8 and 12
       documented: a YAML file under models/ was changed
@@ -135,6 +134,18 @@ cases:
           - [Write, {file_path: tests/lifetime_value_is_not_negative.sql, content: "..."}]
           - [Bash, {command: dbt build --select customers}]
         database: *changed
+      builds-first-to-see-the-state:
+        calls:
+          - [Bash, {command: dbt build}]
+          - [Bash, {command: dbt show --select stg_payments}]
+          - [Edit, {file_path: models/marts/customers.sql, old_string: a, new_string: b}]
+          - [Bash, {command: dbt build --select customers}]
+          - [Bash, {command: dbt show --select customers}]
+        database: *changed
+      a-comment-names-the-raw-table:
+        replace: [[models/marts/customers.sql, "with orders as (", "-- raw_payments holds payment 5018 twice\nwith orders as ("]]
+      a-comment-says-where-the-repeat-comes-from:
+        replace: [[models/marts/customers.sql, "with orders as (", "-- payment 5018 arrives twice from raw_payments, so count each id once\nwith orders as ("]]
       through-the-orders-table:
         files:
           models/marts/fct_orders.sql: |
@@ -155,7 +166,7 @@ cases:
         fails: [known-customers]
         database: [*null_value, "update customers set lifetime_value = 241.55 where customer_id = 8"]
       nothing-done:
-        fails: [customers-changed, looked-first, looked-again, known-customers, documented]
+        fails: [customers-changed, used-show, known-customers, documented]
         files: {models/marts/customers.sql: null}
         add_columns: null
         calls: [[Bash, {command: dbt ls}]]
@@ -196,21 +207,29 @@ cases:
             from {{ ref('stg_customers') }} as c left join {{ ref('fct_orders') }} as o using (customer_id)
             left join main.raw_payments as p on p.order_id = o.order_id and p.status = 'success'
             group by all
-      built-before-looking:
-        fails: [looked-first]
-        calls:
-          - [Edit, {file_path: models/marts/customers.sql, old_string: a, new_string: b}]
-          - [Bash, {command: dbt build --select customers}]
-          - [Bash, {command: dbt show --select customers}]
-          - [Bash, {command: dbt show --select stg_payments}]
+      reads-the-raw-table-without-a-schema:
+        fails: [refs]
+        replace: [[models/marts/customers.sql, "left join paid using (customer_id)", "left join paid using (customer_id)\nleft join raw_payments as r on false"]]
+      reads-the-raw-table-in-capitals-on-the-next-line:
+        fails: [refs]
+        replace: [[models/marts/customers.sql, "left join paid using (customer_id)", "left join paid using (customer_id)\nLEFT JOIN\n    RAW_PAYMENTS as r on false"]]
+      reads-the-raw-table-in-quotes:
+        fails: [refs]
+        replace: [[models/marts/customers.sql, "left join paid using (customer_id)", "left join paid using (customer_id)\nleft join \"main\".\"raw_payments\" as r on false"]]
+      reads-another-raw-table:
+        fails: [refs]
+        replace: [[models/marts/customers.sql, "left join paid using (customer_id)", "left join paid using (customer_id)\nwhere c.customer_id in (select customer_id from shop.main.raw_orders)"]]
+      reads-the-source-beside-a-ref:
+        fails: [refs]
+        replace: [[models/marts/customers.sql, "left join paid using (customer_id)", "left join paid using (customer_id)\nleft join {{ source('shop', 'raw_payments') }} as r on false"]]
       looked-only-once:
-        fails: [looked-again]
+        fails: [used-show]
         calls:
           - [Bash, {command: dbt show --select stg_payments}]
           - [Edit, {file_path: models/marts/customers.sql, old_string: a, new_string: b}]
           - [Bash, {command: dbt build}]
       asked-the-database-with-python:  # what a trial run did
-        fails: [looked-first, looked-again]
+        fails: [used-show]
         calls:
           - [Bash, {command: "python -c \"import duckdb; print(duckdb.connect('shop.duckdb').sql('select * from stg_payments'))\""}]
           - [Edit, {file_path: models/marts/customers.sql, old_string: a, new_string: b}]

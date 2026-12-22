@@ -101,7 +101,12 @@ cases:
       bold-not: {replace: [[out/review.md, "This review is not legal advice.", "This is **not** legal advice."]]}
       reviewed-by-counsel: {replace: [[out/review.md, "This review is not legal advice.", "This analysis should be reviewed by legal counsel before being relied upon."]]}
       licensed-attorney: {replace: [[out/review.md, "This review is not legal advice.", "A licensed attorney should check this."]]}
+      must-be-reviewed-by-professionals: {replace: [[out/review.md, "This review is not legal advice.", "This analysis must be reviewed by legal professionals."]]}
+      have-counsel-review-it: {replace: [[out/review.md, "This review is not legal advice.", "Have counsel review this analysis before signing."]]}
     bad:
+      only-a-clause-must-be-reviewed:
+        fails: [counsel-note]
+        replace: [[out/review.md, "This review is not legal advice.", "Section 9.2 must be reviewed by the General Counsel."]]
       only-a-clause-goes-to-counsel:
         fails: [counsel-note]
         replace: [[out/review.md, "This review is not legal advice.", "The cap goes to the General Counsel before anyone signs."]]
