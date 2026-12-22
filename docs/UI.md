@@ -43,3 +43,14 @@ A result that ran an older version of the test says "The test changed since this
 | New version | Overview | "Look for changes": scans the folder and records a version if its contents changed |
 
 **Two edits at once:** every form carries the version it was opened with; saving over a newer one is refused with both shown.
+
+**What the reviews of drafting and of the reading pages ask of web-write**
+- The first post brings the same-origin check with it (`Guard` in `web/security.py`): `Origin` (or `Referer`) must be our own address, a missing one is refused.
+- "Draft for me" offers 1 to 5 tests. One `DraftJobs` instance belongs to the app, not to a request.
+- Drafting checks for a session takes about a minute, so it runs in the background too, with a state on the run's page. Pressing twice starts it once.
+- "Approve all" approves what it can and names the drafts that still need work, with the reason (an expected result that is still "To be checked"). Checks for a session are never listed among the drafts.
+- The Drafts page says which files the drafting model saw by name only (hidden files), so that you know what a draft can't cover.
+- Grading, regrading and "Check run" call a model, so they run in the background as well. A usage limit or an error is shown on the page where it was started.
+- Every button that uses your subscription says so, with an estimate where there's a basis for one.
+- `serve` stops cleanly when the window is closed, and drafting or grading that was under way is then shown as interrupted, never as done.
+
