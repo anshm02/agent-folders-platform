@@ -2,7 +2,8 @@
 
 All tests but sample-approved use the same packet. They differ only in what is planted, so that a changed rubric is the
 only other reason for another decision. sample-approved uses the PDFs of the skill, which aren't ours and stay there.
-Every provider number has a wrong check digit, so that it can't belong to a real person.
+Every provider number has a wrong check digit, so that it can't belong to a real person. The one exception is the number
+of the facility in the skill's PDFs, which is an organization and isn't ours to change.
 """
 
 import re
@@ -192,8 +193,10 @@ BIOPSY = policy(
     ["Request form", "Clinical note", "CT report", "Laboratory results", "Pulmonary function test"],
     ["R91.1", "R91.8"],
     ["31628", "31629", "31632", "77012"],
-    "All four criteria are required. Findings that the clinical note reports count as documented. Robotic and CT "
-    "guidance are included. Other diagnosis codes may be given as secondary ones.",
+    "All four criteria are required. Findings that the clinical note reports count as documented. Robotic, CT "
+    "and electromagnetic navigation guidance are included. 31632 may be requested in advance and is billed only if a "
+    "further lobe is sampled. A typed name with a date counts as a signature. Other diagnosis codes may be given as "
+    "secondary ones.",
 )
 
 
@@ -219,6 +222,7 @@ OWN_CODES = codes(
 )
 SAMPLE_CODES = codes(
     R91_1="Solitary pulmonary nodule",
+    R91_8="Other nonspecific abnormal finding of the lung on imaging",
     F17_211="Nicotine dependence, cigarettes, in remission",
     J44_9=f"{COPD}, unspecified",
     Z77_22="Contact with and (suspected) exposure to environmental tobacco smoke",
@@ -228,8 +232,10 @@ OWN_PROCEDURES = procedures(
     c94626="Pulmonary rehabilitation as an outpatient, with continuous oximetry, per session",
 )
 SAMPLE_PROCEDURES = procedures(
-    c31629="Bronchoscopy with needle biopsy through the wall of the bronchus",
-    c31632="Bronchoscopy with lung biopsy, add-on for a further lobe",
+    c31627="Bronchoscopy with computer-assisted navigation, add-on",
+    c31628="Bronchoscopy with transbronchial lung biopsy, one lobe",
+    c31629="Bronchoscopy with transbronchial lung biopsy by needle",
+    c31632="Bronchoscopy with transbronchial lung biopsy, add-on for each additional lobe",
     c77012="CT guidance for placing a needle",
 )
 
@@ -237,8 +243,12 @@ SAMPLE_PROCEDURES = procedures(
 def tools(case: str) -> dict:
     if case == "sample-approved":
         found, diagnoses, services = BIOPSY, SAMPLE_CODES, SAMPLE_PROCEDURES
-        # The skill skips this lookup for its own sample. The row is for an agent that asks anyway, as in the form.
-        providers = [provider("1234567890", "David Chen, MD", "Pulmonology")]
+        # The skill skips this lookup for its own sample. The rows are for an agent that asks anyway, as in the form.
+        facility = provider("1982736450", "UC Davis Medical Center", "General acute care hospital")
+        providers = [
+            {**provider("1234567890", "David Chen, MD", "Pulmonology"), "type": "individual"},
+            {**facility, "type": "organization"},
+        ]
     else:
         found, diagnoses, services = REHABILITATION, OWN_CODES, OWN_PROCEDURES
         providers = [provider(NPI, "Selwyn Abernethy, MD", "Pulmonary disease")]

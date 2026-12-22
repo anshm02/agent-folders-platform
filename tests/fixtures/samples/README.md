@@ -12,6 +12,9 @@ One file per sample folder. The tests read them, and whoever builds `samples/<id
   `because` gives words that a criterion's quotes must have. A criterion's own `because` is one quote or a list of them.
 - `grid_says` (kyc-screener), `playbook`, `compliant_indemnity` and `excluded_damages` (review-contract): what these texts must say or not say.
 - `stages_reached`: stages that the good run of a case must pass through, in this order.
+- prior-auth: `described` (words that the tool's description of a code must have), `packet_has` (numbers and codes in the
+  packet, if not those of `packet`), `not_found` (what the case is about, and so isn't found), `also_looked_up` (codes that
+  the packet only describes in words), `policy_mentions`, `facility_npi`.
 
 **Runs that prove the rules**
 - `good`: `skills` and `calls` in order, `files` left behind, and the `final` answer. Every rule passes.
