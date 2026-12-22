@@ -156,6 +156,8 @@ Each call appends `{seq, server, tool, arguments, result, writes, is_error, ts}`
 ### AI grader (`grader/`)
 `grade(bundle, criteria, version) -> list[AIGrade(criterion_id, verdict, reason, evidence[{quote, where, verified}])]`, raising `RateLimited`. A version is a directory `grader/versions/vN/` with `config.json` (model, effort, options, note, parent) and prompts. The grader sees the task, expected result, criterion and instructions, the steps, and the output files, all marked as untrusted data. It answers with JSON (`--json-schema`), with no tools. Quotes are checked in code against the run (whitespace and quote marks normalised). A bad quote gets one repair request. **A pass with no verified quote becomes a fail** and joins the check queue: a false pass is the worst error.
 
+Checked live on one small made-up item: `ask()` returns schema-valid JSON on Haiku, Sonnet and Opus in about 4 seconds, at $0.0006, $0.008 and $0.019 (API-equivalent). So the choice of grader model is about accuracy, not speed.
+
 ## Isolation
 Each run gets `<tmp>/agent-evals/<run_id>/` with `work/` (cwd), `plugin/<name>/` (read-only copy of the folder version), `tmp/`, `zdot/`, `settings.json` and `mcp.json`.
 - Environment built from nothing: `HOME USER LOGNAME SHELL LANG PATH TMPDIR ZDOTDIR` plus the `CLAUDE_CODE_DISABLE_*` switches. `HOME` stays, because the login lives in the keychain.
