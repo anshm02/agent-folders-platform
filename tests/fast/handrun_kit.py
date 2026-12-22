@@ -306,7 +306,8 @@ class Hand:
             env=child_env(self.home, **(env or {})), cwd=self.project, timeout=30,
             preexec_fn=at_most(limit) if limit else None,
         )  # fmt: skip
-        assert (done.returncode, done.stdout, done.stderr) == (0, b"", b"")
+        result = (done.returncode, done.stdout, done.stderr)
+        assert result == (0, b"", b""), f"the hook's exit code, stdout and stderr: {result}"
 
     def fire(self, session, name="Stop", **options):
         session.save()
