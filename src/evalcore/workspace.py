@@ -133,8 +133,10 @@ def _settings(
     runs_root: Path, work: Path, plugin: Path, tmp: Path, readable: list[Path], servers: list[str]
 ) -> dict:
     """The sandbox limits Bash; the permission rules limit the file tools."""
+    others = _other_sessions_scratch()
     return {
         "disableClaudeAiConnectors": True,
+        "disableAllHooks": True,  # hooks run outside the sandbox, and a tested folder can bring its own
         "sandbox": {
             "enabled": True,
             "autoAllowBashIfSandboxed": True,
@@ -142,10 +144,10 @@ def _settings(
             "failIfUnavailable": True,
             "network": {"allowedDomains": [], "strictAllowlist": True},
             "filesystem": {
-                "denyRead": ["~/", str(runs_root), *_other_sessions_scratch()],
+                "denyRead": ["~/", str(runs_root), *others],
                 "allowRead": [str(path) for path in readable],
                 "allowWrite": [str(tmp)],
-                "denyWrite": [str(plugin)],
+                "denyWrite": [str(plugin), *others],
             },
         },
         "permissions": {
