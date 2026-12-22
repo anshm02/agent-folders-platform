@@ -60,7 +60,7 @@ Shared: work in the slice's worktree; tests first; fast tests use `tests/fixture
 - `case_from_run(store, run_id) -> case row` (draft, source `from_run`): prompt, expected result from the run's final text, tool data from the logged fake-tool answers, input files when stored, criteria: `skill_used` plus AI-drafted ones when asked.
 
 ## web (`evalcore/web/`)
-- `create_app(data_dir, start_worker=True)`; `evalcore serve [--port 8300]` binds 127.0.0.1 only and prints the address; posts need a same-origin check; all run content is escaped, Markdown sanitised.
+- `create_app(store, worker=None)`; `evalcore serve [--port 8300]` binds 127.0.0.1 only and prints the address; posts need a same-origin check; all run content is escaped, Markdown sanitised.
 - Pages: folders; per folder Overview, Files (tree, rendered Markdown and code view, read-only), Tests (results per model, failed first; drafts; add tests), Runs (All, People → "By hand", Tests, Errors), History (versions, compare); test page (expected/got, why it failed, criteria with reason, evidence, "Grade is wrong?", tries, steps by stage, full log); draft page and editor; Run dialog with live estimate; Grader page.
 - When a folder has hooks, language servers, monitors or its own MCP servers, its Overview and every test page say in one line that they are left out of test runs, and which. `workspace.left_out(version_dir) -> list[str]` is the single source; `meta.json` stores the list for each run.
 - Works without JavaScript except the live estimate, step toggles and progress refresh.

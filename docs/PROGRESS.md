@@ -10,8 +10,8 @@
 | handrun | merged after two review rounds; last fixes checked by the lead, with a real simulated hand run |
 | samples | **merged** (1f32a36) after two review rounds and real runs on two models; whole fast suite: 2962 passed |
 | grading-results | merged, approved in the second review |
-| drafting | review round 1 fixed (5f2c46a), eval-core merged in; second review running |
-| web-read | tests being written |
+| drafting | second review: one point left (3445578), being fixed; then the lead's check and the merge |
+| web-read | 236 failing tests committed (71ca8c7); code being written |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
 | grader | merged after two review rounds; the last nine points fixed and checked by the lead. Tuning waits for the answer key |
@@ -49,3 +49,5 @@ To resume: read `DESIGN.md`, `PLAN.md`, `SAMPLES.md`, this file and `git log --a
 **Trial of prior-auth with the strict rubric (one try each, 505 s):** against the default version exactly `invalid-code` and `unverified-npi` flip from pending to denied, on both models. `no-policy` fails on Sonnet in both versions (approves without a policy); on Haiku it failed only because our AI criterion asked for more than the rubric does (corrected, decision 61).
 
 **Second trial of review-contract with the corrected contract (779 s):** 5 of 6 on both models; all five deviations found with the right colours. `fully-compliant` failed on both because of our own test: clause 10.2 also excludes direct lost profits (more than the playbook accepts), and our AI criterion took a question of fact to the business for a condition. Both to be corrected.
+
+**Second trial of kyc-screener (256 s):** Haiku 4 of 6, Sonnet 5 of 6. Real: Haiku skipped the skills once. Ours, to be corrected: the clean packet says nothing about political exposure although the skill reads such a declaration, and the rules grid doesn't say who may rule out a similar name on a sanctions list (Sonnet did so itself, with a birth date 23 years apart).
