@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from evalcore import folders
+from evalcore.store import Store
 
 CONFIG = {
     "id": "gl",
@@ -261,6 +262,12 @@ def test_the_three_ways_to_name_a_file_are_valid(cases):
 def test_two_files_cannot_have_one_destination(cases, second):
     entries = [{"path": "inputs/a.txt", "from": "files/a.txt"}, {"path": second, "from": "files/b.txt"}]
     assert_problem(cases.validate(make_doc(files=entries), CONFIG), "files", "inputs/a.txt")
+
+
+def test_destinations_that_differ_only_in_case_clash(cases):
+    """They are one file on a Mac's disk."""
+    entries = [{"path": "inputs/a.txt", "from": "files/a.txt"}, {"path": "Inputs/A.txt", "from": "files/b.txt"}]
+    assert_problem(cases.validate(make_doc(files=entries), CONFIG), "files", "Inputs/A.txt")
 
 
 @pytest.mark.parametrize(
@@ -594,6 +601,11 @@ def test_contains_names_some_of_the_columns(cases):
     assert_problem(cases.validate(with_rule({**rule, "contains": "cause"}), CONFIG), "contains")
 
 
+def test_a_json_field_can_be_expected_to_be_null(cases):
+    rule = {"type": "json_field", "path": "out/r.json", "field": "approver", "equals": None}
+    assert cases.validate(with_rule(rule), CONFIG) == []
+
+
 @pytest.mark.parametrize(("name", "field"), [("table_rows", "expected"), ("sql", "expect")])
 def test_expecting_no_rows_is_valid(cases, name, field):
     assert cases.validate(with_rule(make_rule(name, **{field: []})), CONFIG) == []
@@ -720,6 +732,19 @@ def test_importing_a_change_makes_a_version_to_approve(cases, store, folder, sam
     old = cases.get(store, before["id"], 1)["doc"]
     assert old == before["doc"]
     assert store.path("case_files", old["files"][0]["sha256"]).read_bytes() == b"Fee \xe2\x82\xac20"
+
+
+def test_importing_a_change_leaves_a_retired_test_retired(cases, store, folder, sample):
+    [row] = import_all(cases, store, folder, sample)
+    cases.approve(store, row["id"], "ansh", 1)
+    add_run(store, folder, row["id"])
+    cases.delete(store, row["id"])
+    assert cases.get(store, row["id"])["status"] == "retired"
+
+    write_case(sample, "five-breaks", title="New")
+    import_all(cases, store, folder, sample)
+    case = cases.get(store, row["id"])
+    assert (case["version"], case["status"], case["doc"]["title"]) == (2, "retired", "New")
 
 
 def test_one_invalid_case_stops_the_whole_import(cases, store, folder, sample):
@@ -883,7 +908,7 @@ def test_editing_an_approved_case_keeps_it_approved(cases, store, folder):
     assert save(cases, store, folder, make_doc(title="Second"), case_id=case_id) == case_id
 
     case = cases.get(store, case_id)
-    assert (case["version"], case["status"], case["approved_by"]) == (2, "approved", "ansh", 1)
+    assert (case["version"], case["status"], case["approved_by"]) == (2, "approved", "ansh")
     assert case["doc"]["title"] == "Second"
     old = cases.get(store, case_id, 1)
     assert (old["version"], old["doc"]) == (1, DOC)
@@ -922,6 +947,21 @@ def test_only_the_current_version_can_be_approved(cases, store, folder, version)
     assert cases.get(store, case_id)["status"] == "draft"
     cases.approve(store, case_id, "ansh", 2)
     assert cases.get(store, case_id)["status"] == "approved"
+
+
+def test_an_edit_in_another_process_makes_the_approval_stale(cases, store, folder):
+    case_id = save(cases, store, folder)
+    seen = cases.get(store, case_id)["version"]
+    save(cases, Store(store.dir), folder, make_doc(title="Second"), case_id=case_id)
+    with pytest.raises(cases.CaseError):
+        cases.approve(store, case_id, "ansh", seen)
+    case = cases.get(store, case_id)
+    assert (case["version"], case["status"], case["approved_by"], case["approved_at"]) == (
+        2,
+        "draft",
+        None,
+        None,
+    )
 
 
 def test_save_refuses_a_file_that_was_never_stored(cases, store, folder):
