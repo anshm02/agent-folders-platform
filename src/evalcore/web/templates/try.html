@@ -43,6 +43,16 @@
 <p><a href="{{ to.run_file(view.run.id, file.name) }}" download>Save this file</a></p>
 </details>
 {% endfor %}
+{% if view.other_files %}
+<details class="box">
+<summary>{{ count(view.other_files|length, "more file") }}</summary>
+<p>The page only shows the first {{ view.files|length }}. You can save the others:</p>
+<ul>
+{% for name in view.other_files %}<li><a href="{{ to.run_file(view.run.id, name) }}" download>{{ name }}</a></li>
+{% endfor %}
+</ul>
+</details>
+{% endif %}
 {% if view.not_kept %}
 <div {% if not view.left_out %}data-test="left-out"{% endif %}>
 <p>Not kept:</p>

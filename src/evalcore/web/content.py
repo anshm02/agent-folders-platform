@@ -19,7 +19,7 @@ NOT_TEXT = (".pdf", *documents.WORKBOOKS)
 @dataclass
 class Content:
     name: str
-    kind: str  # text | markdown | hidden | binary
+    kind: str  # text | markdown | hidden | binary | missing | unreadable
     text: str = ""
     html: Markup | None = None
     front_matter: list[tuple[str, str]] = field(default_factory=list)
@@ -30,7 +30,10 @@ def show(name: str, path: Path, link_to: Callable[[str], str | None] = markdown.
     """`name` decides what may be shown, so it is the whole path in the folder."""
     if folders.is_hidden(name):
         return Content(name, "hidden")
-    text, is_cut = _read(path)
+    try:
+        text, is_cut = _read(path)
+    except PermissionError:
+        return Content(name, "unreadable")
     if text is None:
         return Content(name, "binary")
     if not name.lower().endswith((".md", ".markdown")):
@@ -60,7 +63,10 @@ def _value(value) -> str:
 
 
 def as_yaml(value) -> str:
-    return yaml.safe_dump(value, sort_keys=False, allow_unicode=True, width=100).removesuffix("...\n").strip()
+    try:
+        return yaml.safe_dump(value, sort_keys=False, allow_unicode=True, width=100).removesuffix("...\n").strip()
+    except RecursionError:
+        return "Nested too deeply to be shown"
 
 
 # --- two versions of a file

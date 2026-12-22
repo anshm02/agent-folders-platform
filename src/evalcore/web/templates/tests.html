@@ -28,7 +28,7 @@
 <p>{{ count(drafts, "draft") }} waiting for approval</p>
 {% endif %}
 {% if checked.checked %}
-<p>People checked {{ count(checked.checked, "AI grade") }} and agreed with {{ checked.agreed }}. <a href="/grader">How the AI grader is doing</a></p>
+<p>People checked {{ count(checked.checked, "AI grade") }} and agreed with {{ checked.agreed }}, in all folders together. <a href="/grader">How the AI grader is doing</a></p>
 {% endif %}
 
 {% if not approved %}
@@ -37,7 +37,7 @@
 <p>This version has not been tested yet. These are its tests:</p>
 <ul class="rows">
 {% for case in approved %}
-<li><a class="grow" href="{{ to.test(folder.id, case.slug) }}">{{ case.doc.title }}</a> <span class="quiet">Not run</span></li>
+<li><a class="grow" href="{{ to.test(folder.id, case.slug, version=version.number) }}">{{ case.doc.title }}</a> <span class="quiet">Not run</span></li>
 {% endfor %}
 </ul>
 {% endif %}
@@ -48,22 +48,24 @@
 <h3>{{ one.model|model }}</h3>
 <p class="score">{% if one.total %}{{ one.passed }} of {{ one.total }} passed{% else %}No results yet{% endif %}</p>
 {% if one.total %}<p class="quiet">{{ one|per_run }}</p>{% endif %}
-{% for group in ["failed", "flaky", "passed", "not_run"] if one[group] %}
-<h4 class="{{ group }}">{{ RESULTS[group] }} <span class="quiet">{{ one[group] }}</span></h4>
+{% for group in ["failed", "flaky", "passed", "unfinished", "not_graded", "not_run"] %}
+{% set tests = one.tests|selectattr("shown_as", "equalto", group)|list %}
+{% if tests %}
+<h4 class="{{ group }}">{{ RESULTS[group] }} <span class="quiet">{{ tests|length }}</span></h4>
 <ul class="rows">
-{% for test in one.tests if test.result == group %}
+{% for test in tests %}
 <li data-test="test">
 <div class="grow">
 <a href="{{ to.test(folder.id, test.slug, one.model, version.number) }}">{{ test.title }}</a>
-{% if test.failed_on %}<p class="quiet">{{ test.failed_on|join(" · ") }}</p>{% endif %}
+{% if test.failed_on %}<p class="quiet">Not met: {{ test.failed_on|join(" · ") }}</p>{% endif %}
 {% if test.reason %}<p class="quiet">{{ test.reason }}</p>{% endif %}
 {% if test.outdated %}<p class="problem">The test changed since this ran</p>{% endif %}
 </div>
-<span class="tries">{{ test|tries }}
-{% if test.counted and test.not_counted %}<br><span class="quiet">{{ count(test.not_counted, "try", "tries") }} without a result</span>{% endif %}</span>
+<span class="tries">{{ test|tries }}</span>
 </li>
 {% endfor %}
 </ul>
+{% endif %}
 {% endfor %}
 </section>
 {% endfor %}

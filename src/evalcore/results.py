@@ -10,7 +10,7 @@ runs count.
 import json
 from collections import defaultdict
 
-from evalcore import cases, folders, reviews, trace
+from evalcore import cases, folders, measures, reviews, trace
 from evalcore.reviews import corrections, grader_stats, to_check
 from evalcore.store import Store
 
@@ -38,6 +38,7 @@ __all__ = [
     "ungraded_criteria",
 ]
 
+SHOWN_OF_TEST = ("result", "passed", "counted", "not_counted", "total", "pending", "outdated")
 FAILED_FIRST = ["failed", "flaky", "passed", "not_run"]
 NOT_RUN = {
     "queued": "Waiting to run",
@@ -46,6 +47,7 @@ NOT_RUN = {
 }
 SUMMARY_PARTS = ("context", "task", "action", "result")
 RUNS_PER_PAGE = 200
+SCORES = ("agreement", "false_pass_rate", "consistency", "quotes_verified")
 SHOWN_RUNS = {
     "all": "TRUE",
     "hand": "r.kind = 'hand'",
@@ -149,6 +151,7 @@ def _by_stage(grades: list[dict], stages: list[dict]) -> list[dict]:
 
 
 def _shown_run(run: dict, grades: list[dict], summary: dict | None) -> dict:
+    run = measures.usable(run)
     result, reason = _result_of_run(run, grades)
     # After a review, the summary may explain only what the person took back.
     explained = run["status"] == "error" or any(grade["verdict"] == grade["graded_as"] == "failed" for grade in grades)
@@ -258,8 +261,11 @@ def _result_of_test(runs: list[dict], tries: list[dict], current_version: int | 
     batch = runs[0] if runs else dict.fromkeys(("batch_id", "case_version", "template_hash"))
     return {
         "result": result,
+        "shown_as": _shown_as(result, tries),
         "passed": passed,
         "counted": len(counted),
+        "total": len(tries),
+        "pending": sum(one["pending"] for one in tries),
         "not_counted": sum(one["result"] in ("not_run", "not_graded") and not one["pending"] for one in tries),
         "reason": reason,
         "batch_id": batch["batch_id"],
@@ -269,6 +275,14 @@ def _result_of_test(runs: list[dict], tries: list[dict], current_version: int | 
         **_averages(tries),
         "tries": tries,
     }
+
+
+def _shown_as(result: str, tries: list[dict]) -> str:
+    """`not_run` covers three things that people want to tell apart."""
+    found = {one["result"] for one in tries}
+    if result != "not_run" or found <= {"not_run"}:
+        return result
+    return "not_graded" if "not_graded" in found else "unfinished"
 
 
 def _averages(tries: list[dict]) -> dict:
@@ -319,7 +333,7 @@ def _summary(tests: list[tuple[dict, dict]]) -> dict:
     """`total` leaves out the tests without a result: they are not failed ones."""
     tests = sorted(tests, key=lambda test: FAILED_FIRST.index(test[1]["result"]))
     results = [result["result"] for _, result in tests]
-    shown = ("result", "passed", "counted", "not_counted", "reason", "outdated")
+    shown = (*SHOWN_OF_TEST, "shown_as", "reason")
     return {
         **{name: results.count(name) for name in FAILED_FIRST},
         "total": len(results) - results.count("not_run"),
@@ -351,10 +365,7 @@ def compare(store: Store, base_version: int, new_version: int, model: str) -> di
             change = "still_passes" if before else "fixed"
         else:
             change = "broke" if before else "still_fails"
-        sides = {
-            name: {key: side[key] for key in ("result", "passed", "counted", "not_counted")}
-            for name, side in (("base", base), ("new", new))
-        }
+        sides = {name: {key: side[key] for key in SHOWN_OF_TEST} for name, side in (("base", base), ("new", new))}
         compared[change].append({**_named(case), **sides, "reason": reason})
     return compared
 
@@ -385,12 +396,17 @@ def models_used(store: Store, folder_id: str) -> list[str]:
 
 
 def last_run_at(store: Store, folder_id: str) -> str | None:
-    return store.one("SELECT max(started_at) AS at FROM runs WHERE folder_id = ?", (folder_id,))["at"]
+    return _newest(store.all("SELECT DISTINCT started_at FROM runs WHERE folder_id = ?", (folder_id,)))
 
 
 def last_test_at(store: Store, version_id: int) -> str | None:
-    row = store.one("SELECT max(started_at) AS at FROM runs WHERE version_id = ? AND kind = 'test'", (version_id,))
-    return row["at"]
+    query = "SELECT DISTINCT started_at FROM runs WHERE version_id = ? AND kind = 'test'"
+    return _newest(store.all(query, (version_id,)))
+
+
+def _newest(rows: list[dict]) -> str | None:
+    times = [row["started_at"] for row in rows if measures.time(row["started_at"])]
+    return max(times, key=measures.moment, default=None)
 
 
 def hand_runs(store: Store, folder_id: str) -> dict:
@@ -413,10 +429,15 @@ def list_runs(store: Store, folder_id: str, show: str = "all", page: int = 1) ->
     )
     runs = rows[:RUNS_PER_PAGE]
     docs = cases.docs_of_runs(store, [run["id"] for run in runs])
-    kept = ("kind", "model", "version_number", "at")
+    kept = ("kind", "model", "version_number")
     return {
         "runs": [
-            {**found, **{key: run[key] for key in kept}, "title": run["title"] or (docs[run["id"]] or {}).get("title")}
+            {
+                **found,
+                **{key: run[key] for key in kept},
+                "at": measures.time(run["at"]),
+                "title": run["title"] or (docs[run["id"]] or {}).get("title"),
+            }
             for run, found in zip(runs, _with_results(store, runs), strict=True)
         ],
         "more": len(rows) > RUNS_PER_PAGE,
@@ -445,9 +466,15 @@ def drafts_waiting(store: Store, folder_id: str) -> int:
 
 
 def grader_scores(store: Store) -> dict[str, dict[str, dict]]:
-    """{grader version: {set of the answer key: its last score}}, as scripts/score_grader.py noted them."""
+    """{grader version: {set of the answer key: its last score}}, as scripts/score_grader.py noted them. Damaged lines
+    are skipped."""
     rows, _ = trace.read_rows(store.path("grader_scores", "history.jsonl"))
     scores = defaultdict(dict)
-    for row in rows:
-        scores[row.get("version")][row.get("set")] = row
+    for row in filter(_is_score, rows):
+        scores[row["version"]][row["set"]] = row
     return dict(scores)
+
+
+def _is_score(row: dict) -> bool:
+    is_named = all(isinstance(row.get(name), str) for name in ("version", "set"))
+    return is_named and all(row.get(name) is None or measures.amount(row[name]) is not None for name in SCORES)

@@ -1,5 +1,7 @@
 """The app: its pages, its static files and its error pages."""
 
+from http import HTTPStatus
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse
@@ -28,7 +30,7 @@ def create_app(store: Store, worker=None) -> FastAPI:
 
 
 def _refused(request: Request, error: HTTPException) -> HTMLResponse:
-    is_ours = error.status_code == 404 and error.detail != "Not Found"  # what Starlette itself says
+    is_ours = error.detail != HTTPStatus(error.status_code).phrase  # what Starlette itself says
     return rendering.page("error.html", status=error.status_code, message=error.detail if is_ours else NOTHING_HERE)
 
 

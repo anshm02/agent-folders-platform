@@ -1,8 +1,10 @@
 """`evalcore …`"""
 
 import argparse
+import contextlib
 import errno
 import os
+import signal
 import socket
 import sys
 import webbrowser
@@ -56,10 +58,10 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _serve(args: argparse.Namespace) -> None:
-    """Pages and worker in this one process, until Ctrl-C."""
+    """Pages and worker in this one process, until Ctrl-C or another signal to end. No agent may outlive it."""
     import uvicorn  # these load slowly, and the other commands don't need them
 
-    from evalcore import grading, jobs, runner, web
+    from evalcore import grading, jobs, runner, runqueue, web
 
     with _listen(args.port) as listening:
         store = Store(args.data or data_dir())
@@ -67,16 +69,27 @@ def _serve(args: argparse.Namespace) -> None:
         worker = jobs.Worker(store, agent, grading.grade_run)
         address = f"http://{HOST}:{listening.getsockname()[1]}"
         server = uvicorn.Server(uvicorn.Config(web.create_app(store, worker), log_level="warning"))
+        for how in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            if signal.getsignal(how) is not signal.SIG_IGN:  # `nohup` wants it to go on
+                signal.signal(how, server.handle_exit)
+        print(f"Agent folders are at {address}\nData: {store.dir}\nStop with Ctrl-C.")
+        print(_waiting(runqueue.waiting(store)), end="", flush=True)
         worker.start()
         try:
-            print(f"Agent folders are at {address}\nData: {store.dir}\nStop with Ctrl-C.", flush=True)
             if not args.no_open:
                 webbrowser.open(address)  # it waits, because the port already listens
             server.run(sockets=[listening])
-        except KeyboardInterrupt:
-            print("Stopping. Runs that are going on go back into the queue.")
         finally:
+            with contextlib.suppress(OSError):  # the terminal may be closed
+                print("Stopping. Runs that are going on go back into the queue.", flush=True)
             worker.stop()
+
+
+def _waiting(tries: int) -> str:
+    """They use the subscription, so nobody should be surprised by them."""
+    if not tries:
+        return ""
+    return "1 try is waiting and starts now.\n" if tries == 1 else f"{tries} tries are waiting and start now.\n"
 
 
 def _listen(port: int) -> socket.socket:

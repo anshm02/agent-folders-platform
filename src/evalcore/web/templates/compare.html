@@ -12,14 +12,18 @@
 {% if tests %}
 <section>
 <h2>Tests on {{ model|model }}</h2>
-<p class="score">{{ tests.fixed|length or "None" }} fixed, {{ tests.broke|length or "none" }} broke, {{ tests.still_fails|length or "none" }} still failing</p>
+<p class="score">{{ tests|compared }}</p>
 {% for name, label in [("broke", "Broke"), ("fixed", "Fixed"), ("still_fails", "Still fail"), ("still_passes", "Still pass"), ("not_comparable", "Can't be compared")] if tests[name] %}
 <section data-test="{{ name|replace('_', '-') }}">
 <h3>{{ label }} <span class="quiet">{{ tests[name]|length }}</span></h3>
 <ul class="rows">
 {% for test in tests[name] %}
 <li data-test="test">
-<div class="grow">{{ test.title }}{% if test.reason %}<p class="quiet">{{ test.reason }}</p>{% endif %}</div>
+<div class="grow">{{ test.title }}{% if test.reason %}<p class="quiet">{{ test.reason }}</p>{% endif %}
+{% for version, side in [(before, test.base), (after, test.new)] if side.outdated %}
+<p class="problem">The test changed since it ran with v{{ version.number }}</p>
+{% endfor %}
+</div>
 <span class="sides">
 <a href="{{ to.test(folder.id, test.slug, model, before.number) }}">v{{ before.number }}: {{ test.base|tries }}</a>
 <a href="{{ to.test(folder.id, test.slug, model, after.number) }}">v{{ after.number }}: {{ test.new|tries }}</a>

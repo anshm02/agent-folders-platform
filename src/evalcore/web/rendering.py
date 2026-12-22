@@ -33,6 +33,7 @@ _templates.filters |= {
     "model": words.model,
     "tool_names": words.tool_names,
     "tries": words.tries,
+    "compared": words.compared,
     "listed": words.listed,
     "as_yaml": content.as_yaml,
     "as_markdown": markdown.to_html,
