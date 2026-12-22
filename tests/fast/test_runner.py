@@ -232,11 +232,11 @@ SAID = {"type": "assistant", "message": {"role": "assistant", "content": [{"type
 
 def test_a_timeout_is_an_error_that_keeps_the_partial_log_and_files(attempt, sample):
     sample.script({"stream": stream(sample, INIT, SAID), "files": {"draft.md": "half"}, "sleep_s": 60})
-    outcome = attempt(run={"timeout_s": 2})
+    outcome = attempt(run={"timeout_s": 4})  # enough for a busy laptop to start the fake
 
     assert outcome.status == "error"
-    assert "2 s" in outcome.error and "time" in outcome.error.lower()
-    assert outcome.duration_ms >= 2000
+    assert "4 s" in outcome.error and "time" in outcome.error.lower()
+    assert outcome.duration_ms >= 4000
     assert json.loads((attempt.dest() / "raw.jsonl").read_text().splitlines()[0])["subtype"] == "init"
     assert (attempt.dest() / "after" / "draft.md").read_text() == "half"
     assert attempt.kept("meta.json")["prompt"]
