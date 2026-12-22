@@ -10,7 +10,7 @@
 | handrun | review round 2: two findings and three small points, all accepted; tests, then fixes, then the lead checks |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
-| grader | review round 2: nine points, all accepted, all fixed before tuning starts; tests being written |
+| grader | round-2 tests committed (f6a0831); last nine points being fixed, then the lead checks |
 | everything after | see `PLAN.md` and `SLICES.md` |
 
 **How the lead works**
