@@ -5,22 +5,21 @@ import json
 import os
 import signal
 import subprocess
-import sys
 import tempfile
 import threading
 import time
 from pathlib import Path
 
 import pytest
+from fake_programs import FAKE_CLAUDE, python_program, shell_program
 
-FAKE = Path(__file__).resolve().parents[1] / "fixtures" / "fake_claude.py"
 MODEL = "claude-haiku-5-5"
 RESETS_AT = 1797934800
 ARGV_LIMIT = 128 * 1024
-# For runs that are meant to time out: long enough that the helper has certainly started on a busy
-# machine. PROMPTLY is well before the helper would end by itself, after a minute or more.
-TIMEOUT_S = 8
-PROMPTLY_S = 40
+# For runs that are meant to time out: helpers start in well under a second, also on a busy machine.
+# PROMPTLY is well before a helper would end by itself, after a minute or more.
+TIMEOUT_S = 3
+PROMPTLY_S = 30
 GONE_WITHIN_S = 5  # a killed process is listed until the system clears it
 CREDENTIALS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN"]
 SWITCHES = {
@@ -79,7 +78,7 @@ class Fake:
 def fake(tmp_path, monkeypatch):
     folder = tmp_path / "fake"
     folder.mkdir()
-    monkeypatch.setenv("EVALCORE_CLAUDE_BIN", str(FAKE))
+    monkeypatch.setenv("EVALCORE_CLAUDE_BIN", str(FAKE_CLAUDE))
     return Fake(folder)
 
 
@@ -192,13 +191,13 @@ def test_a_prompt_that_starts_with_a_dash_arrives_whole(run, fake):
 def test_claude_is_found_on_the_path_or_given(cli, run, fake, tmp_path, monkeypatch):
     on_path = tmp_path / "bin"
     on_path.mkdir()
-    (on_path / "claude").symlink_to(FAKE)
+    (on_path / "claude").symlink_to(FAKE_CLAUDE)
     monkeypatch.setenv("PATH", f"{on_path}:{os.environ['PATH']}")
     monkeypatch.delenv("EVALCORE_CLAUDE_BIN")
     assert run().result["result"] == "ok"
 
     monkeypatch.setenv("EVALCORE_CLAUDE_BIN", "/nowhere/claude")
-    assert run(claude_bin=str(FAKE)).result["result"] == "ok"
+    assert run(claude_bin=str(FAKE_CLAUDE)).result["result"] == "ok"
 
 
 # --- run: what comes back -----------------------------------------------------------------
@@ -276,9 +275,9 @@ def is_alive(pid):
 def test_a_timeout_leaves_no_grandchild(cli, run, tmp_path):
     """Claude's Bash tool starts processes of its own; this one also ignores a polite request to stop."""
     pid_file = tmp_path / "grandchild.pid"
-    program = tmp_path / "spawner"
-    program.write_text('#!/bin/sh\n(trap "" TERM; exec sleep 120) &\necho $! > "$PID_FILE"\nsleep 120\n')
-    program.chmod(0o755)
+    program = shell_program(
+        tmp_path / "spawner", '(trap "" TERM; exec sleep 120) &\necho $! > "$PID_FILE"\nsleep 120\n'
+    )
     env = cli.child_env(None, None, [], {"PID_FILE": str(pid_file)})
 
     started = time.monotonic()
@@ -298,7 +297,7 @@ def test_a_timeout_leaves_no_grandchild(cli, run, tmp_path):
 
 
 # Starts a process in a session of its own, as a daemon does, so stopping claude's group misses it.
-SPAWNER = """#!{python}
+SPAWNER = """
 import os, subprocess, sys, time
 
 def detach():
@@ -309,7 +308,7 @@ def detach():
 if os.environ["PARENT"] == "exits first":
     if os.fork() == 0:
         detach()
-        time.sleep(2)  # long enough to be seen on a busy machine
+        time.sleep(1)  # long enough to be seen on a busy machine
         os._exit(0)
     os.wait()
 else:
@@ -332,9 +331,7 @@ def unrelated():
 @pytest.mark.parametrize("parent", ["lives", "exits first"])
 def test_no_detached_process_survives_a_run(cli, run, tmp_path, unrelated, parent, end):
     pid_file = tmp_path / "detached.pid"
-    program = tmp_path / "spawner"
-    program.write_text(SPAWNER.format(python=sys.executable))
-    program.chmod(0o755)
+    program = python_program(tmp_path / "spawner", SPAWNER)
     seconds = {"normal end": "1", "timeout": "60"}[end]
     env = cli.child_env(None, None, [], {"PID_FILE": str(pid_file), "PARENT": parent, "THEN_SLEEP": seconds})
 

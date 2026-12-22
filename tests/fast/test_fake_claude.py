@@ -5,11 +5,10 @@ import os
 import subprocess
 import sys
 import time
-from pathlib import Path
 
 import pytest
+from fake_programs import FAKE_CLAUDE, LAUNCHER, fake_claude, python_program, real_program
 
-FAKE = Path(__file__).resolve().parents[1] / "fixtures" / "fake_claude.py"
 BASE = ["--output-format", "stream-json", "--verbose"]
 
 MCP_SERVER = '''
@@ -48,7 +47,7 @@ class Fake:
     def __call__(self, *args, prompt="hello", stdin=""):
         head = ["-p"] if prompt is None else ["-p", prompt]
         return subprocess.run(
-            [str(FAKE), *head, *BASE, *args], cwd=self.work, env=self.env, input=stdin,
+            [str(FAKE_CLAUDE), *head, *BASE, *args], cwd=self.work, env=self.env, input=stdin,
             capture_output=True, text=True, timeout=30,
         )
 
@@ -194,3 +193,40 @@ def test_it_pauses_after_the_first_or_the_last_event(fake, pause):
     fake()
 
     assert time.monotonic() - started >= 0.5
+
+
+# --- fake_programs.py ---------------------------------------------------------------------
+
+
+def test_a_made_up_program_gets_its_arguments_and_never_runs_a_new_executable(tmp_path):
+    program = python_program(tmp_path / "with space" / "tool", "import sys\nprint(sys.argv[1:])\nsys.exit(4)\n")
+    done = subprocess.run([str(program), "a b", "", "$HOME"], capture_output=True, text=True, timeout=30)
+
+    assert (done.returncode, done.stdout.strip()) == (4, "['a b', '', '$HOME']")
+    assert real_program(str(program), None) == LAUNCHER
+    assert [path.name for path in program.parent.iterdir() if path.stat().st_mode & 0o111] == ["tool"]
+
+
+def test_a_fake_claude_keeps_its_rules_and_log_beside_it(tmp_path):
+    """Its environment can be empty, as when the code under test builds one from nothing."""
+    program = fake_claude(tmp_path / "fake claude")
+    command = [str(program), "-p", "hello", *BASE]
+
+    def call():
+        return subprocess.run(command, env={}, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+
+    assert result(call())["result"] == "ok"
+    (program.parent / "script.json").write_text(json.dumps([{"result": "from the rules"}]))
+    assert result(call())["result"] == "from the rules"
+    assert len((program.parent / "calls.jsonl").read_text().splitlines()) == 2
+
+
+def test_the_guard_sees_a_new_executable_through_a_link(tmp_path):
+    new = tmp_path / "new"
+    new.write_text("#!/bin/sh\n")
+    (tmp_path / "link").symlink_to(new)
+
+    assert real_program("./new", tmp_path) == new.resolve()
+    assert real_program(str(tmp_path / "link"), None) == new.resolve()
+    assert real_program("sh", None) is None
+    assert real_program(str(tmp_path / "missing"), None) is None
