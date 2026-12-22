@@ -43,6 +43,10 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _install(args: argparse.Namespace) -> None:
+    if ".worktrees" in install.HOOK.parts:
+        raise ValueError(
+            f"Install from the main checkout. This one is under .worktrees/ and won't stay: {install.HOOK}"
+        )
     registry.write(Store(data_dir()))  # for folders that were registered before
     install.install(args.settings, data_dir())
     print(f"Added the hook to {args.settings}. Sessions that use a registered folder are kept in {data_dir()}.")

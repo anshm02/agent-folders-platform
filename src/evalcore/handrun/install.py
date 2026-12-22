@@ -5,6 +5,7 @@ import os
 import re
 import shlex
 import stat
+from collections.abc import Callable
 from pathlib import Path
 
 from evalcore.handrun import write_atomic
@@ -12,30 +13,37 @@ from evalcore.handrun import write_atomic
 HOOK = Path(__file__).absolute().with_name("hook.py")
 EVENTS = ("Stop", "SubagentStop", "SessionEnd")
 TIMEOUT_S = 30
+ALWAYS_SUCCEED = " 2>/dev/null || true"  # also without the script: exit code 2 would keep Claude from stopping
+ATTEMPTS = 5
 
 
 def install(settings_path: str | Path, data_dir: str | Path) -> None:
     path = Path(settings_path)
-    text, settings = _read(path)
-    before = json.dumps(settings)
-    if text is not None and not _ours(settings):
-        write_atomic(_backup(path), text.encode(), _mode(path))
-    _add(settings, _command(data_dir))
-    if json.dumps(settings) != before:
-        _write(path, _format(settings, text))
+
+    def change(text: str | None, settings: dict) -> str | None:
+        before = json.dumps(settings)
+        if text is not None and not _ours(settings):
+            write_atomic(_backup(path), text.encode(), _mode(path))
+        _add(settings, _command(data_dir))
+        return _format(settings, text) if json.dumps(settings) != before else None
+
+    _edit(path, change)
 
 
 def uninstall(settings_path: str | Path) -> None:
     path = Path(settings_path)
-    text, settings = _read(path)
-    hooks = _ours(settings)
-    if not hooks:
-        return
-    original = _original(path, settings, hooks[0][1]["command"])
-    if original is None:
+
+    def change(text: str | None, settings: dict) -> str | None:
+        hooks = _ours(settings)
+        if not hooks:
+            return None
+        original = _original(path, settings, hooks[0][1]["command"])
+        if original is not None:
+            return original
         _remove(settings)
-        original = _format(settings, text)
-    _write(path, original)
+        return _format(settings, text)
+
+    _edit(path, change)
 
 
 def status(settings_path: str | Path, data_dir: str | Path) -> str:
@@ -68,7 +76,7 @@ def write_settings(out: str | Path, data_dir: str | Path) -> None:
 
 
 def _command(data_dir: str | Path) -> str:
-    return shlex.join(["/usr/bin/python3", "-I", str(HOOK), "--data", os.path.abspath(data_dir)])
+    return shlex.join(["/usr/bin/python3", "-I", str(HOOK), "--data", os.path.abspath(data_dir)]) + ALWAYS_SUCCEED
 
 
 def _parts(hook: dict) -> tuple[str, str] | None:
@@ -77,7 +85,7 @@ def _parts(hook: dict) -> tuple[str, str] | None:
         words = shlex.split(str(hook.get("command")))
     except ValueError:
         return None
-    if len(words) == 5 and words[2].endswith("/evalcore/handrun/hook.py") and words[3] == "--data":
+    if len(words) >= 5 and words[2].endswith("/evalcore/handrun/hook.py") and words[3] == "--data":
         return words[2], words[4]
     return None
 
@@ -118,6 +126,27 @@ def _remove(settings: dict) -> None:
 
 
 # --- the file --------------------------------------------------------------
+
+
+def _edit(path: Path, change: Callable[[str | None, dict], str | None]) -> None:
+    """Replace the file's text by what `change` makes of it, or leave it if that is None.
+
+    Claude Code or an editor may save the file at the same moment. Then it starts over with the new contents.
+    """
+    for _ in range(ATTEMPTS):
+        text, settings = _read(path)
+        new = change(text, settings)
+        if new is None:
+            return
+        seen = None if text is None else text.encode()
+        target = Path(os.path.realpath(path))
+        if write_atomic(target, new.encode(), _mode(path), lambda seen=seen: _contents(path) == seen):
+            return
+    raise ValueError(f"{path} was left as it is, because something else keeps changing it. Try again later.")
+
+
+def _contents(path: Path) -> bytes | None:
+    return path.read_bytes() if path.exists() else None
 
 
 def _read(path: Path) -> tuple[str | None, dict]:
@@ -178,7 +207,3 @@ def _backup(path: Path) -> Path:
 
 def _mode(path: Path) -> int:
     return stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o600
-
-
-def _write(path: Path, text: str) -> None:
-    write_atomic(Path(os.path.realpath(path)), text.encode(), _mode(path))

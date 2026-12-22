@@ -8,37 +8,47 @@ It runs as `/usr/bin/python3 -I hook.py --data <dir>`, which is Python 3.9 witho
 """
 
 import errno
+import fcntl
 import hashlib
 import json
 import os
 import re
 import shutil
+import signal
 import stat
 import sys
-import tempfile
+import time
+import uuid
 from collections import Counter
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from fnmatch import fnmatchcase
 from itertools import islice
 from pathlib import Path
 
 EVENTS = ("Stop", "SubagentStop", "SessionEnd")
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 # Transcripts also hold account ids and copies of whole requests, so only these rows are stored.
 KEPT_ROWS = {
-    "user", "assistant", "system", "agent-setting", "cost-state", "summary", "ai-title", "custom-title",
-    "attachment:queued_command", "attachment:file",
+    "user", "assistant", "agent-setting", "cost-state", "summary", "ai-title", "custom-title",
+    "system:task_notification", "attachment:queued_command", "attachment:file",
 }  # fmt: skip
 KEPT_AGENT_FIELDS = ("agentType", "toolUseId", "description")
 WRITING_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
+# Compared with the end of the path, in lower case. `*` also matches `/`.
 CREDENTIAL_FILES = (
-    ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
-    "credentials", "credentials.*", ".credentials*", ".netrc", ".npmrc", ".pypirc",
+    ".env", ".env.*", "*.env", ".envrc", "*.pem", "*.key", "*.p12", "*.pfx",
+    "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", "credentials", "credentials.*", ".credentials*",
+    ".git-credentials", ".netrc", ".npmrc", ".pypirc", ".claude.json", ".claude/settings*.json",
+    ".ssh/*", ".aws/*", ".kube/*", ".gnupg/*",
 )  # fmt: skip
 SKILL_BODY = "Base directory for this skill:"
 COMMAND = re.compile(r"<command-name>/?(.*?)</command-name>")
 SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 JUNK = {".git", ".DS_Store", "__pycache__"}  # as in folders.py
 MAX_FILE_BYTES = 5 * 1024 * 1024
+MAX_FILES_BYTES = 50 * 1024 * 1024  # all files of a session together
+ABANDONED_S = 10 * 60  # after that, a temporary folder is from a hook that was killed
 # A larger folder isn't hashed, because the session waits for this script.
 MAX_FOLDER_FILES = 5000
 MAX_FOLDER_BYTES = 100 * 1024 * 1024
@@ -51,11 +61,24 @@ def main():
     try:
         data = Path(sys.argv[sys.argv.index("--data") + 1])
         os.umask(0o077)  # transcripts are private
+        for number in STOP_SIGNALS:
+            signal.signal(number, stop)
         event = json.loads(sys.stdin.buffer.read())
         if event["hook_event_name"] in EVENTS:
             record(data, event)
-    except BaseException as error:  # also Ctrl-C, which would print a traceback
+    except BaseException as error:  # also when it is told to stop
         log_failure(data, error)
+
+
+def stop(*_):
+    """Claude Code's timeout, Ctrl-C or a closed terminal: end through every `finally`."""
+    ignore_stop_signals()
+    raise SystemExit
+
+
+def ignore_stop_signals():
+    for number in STOP_SIGNALS:
+        signal.signal(number, signal.SIG_IGN)
 
 
 def log_failure(data, error):
@@ -67,9 +90,9 @@ def log_failure(data, error):
                 line = trace.tb_lineno
             trace = trace.tb_next
         reason = getattr(error, "strerror", None) or ""  # without the path
-        time = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: UP017 (Python 3.9)
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: UP017 (Python 3.9)
         with open(data / "handrun_errors.log", "a") as log:
-            log.write(f"{time} {type(error).__name__} in line {line} of hook.py {reason}".strip() + "\n")
+            log.write(f"{now} {type(error).__name__} in line {line} of hook.py {reason}".strip() + "\n")
     except BaseException:
         pass  # nowhere left to report it
 
@@ -77,15 +100,19 @@ def log_failure(data, error):
 def record(data, event):
     registry = json.loads((data / "registry.json").read_bytes())
     transcript = Path(event["transcript_path"])
+    started = time.time_ns()
+    content = transcript.read_bytes()
     dropped, left_out = Counter(), []
-    logs = {"raw.jsonl": read_log(transcript.read_bytes(), dropped)}
-    agent_files = sorted((transcript.with_suffix("") / "subagents").glob("agent-*.jsonl"))
-    for path in agent_files:
-        content, problem = read_file(path)
+    logs = {"raw.jsonl": read_log(content, dropped)}
+    abouts = {}  # what is known about each subagent
+    for path in sorted((transcript.with_suffix("") / "subagents").glob("agent-*.jsonl")):
+        agent_content, problem = read_file(path)
         if problem:
             left_out.append({"path": str(path), "reason": problem})
-        else:
-            logs[f"subagents/{path.name}"] = read_log(content, dropped)
+            continue
+        logs[f"subagents/{path.name}"] = read_log(agent_content, dropped)
+        about = read_json(path.with_suffix(".meta.json"))
+        abouts[f"subagents/{path.stem}.meta.json"] = {key: about[key] for key in KEPT_AGENT_FIELDS if key in about}
 
     uses, written = [], []
     for rows, _ in logs.values():
@@ -95,13 +122,12 @@ def record(data, event):
         return
     if not SAFE_ID.fullmatch(event["session_id"]):
         raise ValueError("The session id can't be used as a file name")
-    for folder in folders:
-        add_version(folder, registry)
 
     rows = logs["raw.jsonl"][0]
     times = [row["timestamp"] for row in rows if row.get("timestamp")]
     meta = {
         "session_id": event["session_id"],
+        "progress": [len(content), started],  # the event with the higher one is the newer one
         # Where the session started. The event has the current folder, which the agent may have changed.
         "cwd": next((row["cwd"] for row in rows if row.get("cwd")), event.get("cwd")),
         "started_at": times[0] if times else None,
@@ -110,26 +136,84 @@ def record(data, event):
         "dropped_rows": dropped,
         "left_out": left_out,
     }
-
     inbox = data / "inbox"
     inbox.mkdir(exist_ok=True)
-    work = Path(tempfile.mkdtemp(prefix=".tmp-", dir=inbox))
+    work = inbox / f".tmp-{uuid.uuid4().hex}"
     try:
-        new = work / "new"
         for name, (_, lines) in logs.items():
-            write(new / name, b"".join(line + b"\n" for line in lines))
-        for path in agent_files:
-            about = path.with_suffix(".meta.json")
-            content, problem = read_file(about)
-            if not problem:
-                fields = json.loads(content)
-                kept = {key: fields[key] for key in KEPT_AGENT_FIELDS if key in fields}
-                write(new / "subagents" / about.name, json.dumps(kept).encode())
-        left_out += copy_files(written, meta["cwd"], new / "after")
-        write(new / "meta.json", json.dumps(meta, indent=1).encode())
-        replace(inbox / event["session_id"], new, work)
+            write(work / "new" / name, b"".join(line + b"\n" for line in lines))
+        for name, about in abouts.items():
+            write(work / "new" / name, json.dumps(about).encode())
+        left_out += copy_files(written, meta["cwd"], work / "new" / "after")
+        with locked(inbox):
+            put_in_inbox(inbox, work, meta)
     finally:
+        ignore_stop_signals()
         shutil.rmtree(work, ignore_errors=True)
+
+
+# --- the inbox (ingest.py uses these too) ----------------------------------
+
+
+@contextmanager
+def locked(inbox):
+    """Hooks and ingest change the inbox one at a time. They hold the lock only to rename, never to copy."""
+    folder = os.open(inbox, os.O_RDONLY)
+    try:
+        fcntl.flock(folder, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(folder)  # also unlocks
+
+
+def put_in_inbox(inbox, work, meta):
+    """Makes work/new the session's entry, unless a newer event was faster."""
+    clean_up(inbox)
+    entry = inbox / meta["session_id"]
+    before = read_json(entry / "meta.json")
+    if progress_of(before) > progress_of(meta):
+        return
+    keep_versions(meta, before)
+    write(work / "new" / "meta.json", json.dumps(meta, indent=1).encode())
+    ignore_stop_signals()  # from here on, stopping would lose the entry
+    if os.path.lexists(entry):
+        entry.rename(work / "old-entry")
+    (work / "new").rename(entry)
+
+
+def clean_up(inbox):
+    """Removes what killed hooks left. An entry that one had just moved away goes back, unless there is a newer one."""
+    for work in inbox.glob(".tmp-*"):
+        try:
+            age = time.time() - work.stat().st_mtime
+        except FileNotFoundError:
+            continue  # its hook is done
+        if age < ABANDONED_S:
+            continue
+        for old in work.glob("old-*"):
+            id = read_json(old / "meta.json").get("session_id")
+            if id and not os.path.lexists(inbox / id):
+                old.rename(inbox / id)
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def progress_of(meta):
+    return meta.get("progress") or [0, 0]
+
+
+def keep_versions(meta, before):
+    """Sets which versions the session used. `before` is the description from an earlier event.
+
+    The hook sees only the folder as it is now, which is right for a use since the last event. For an earlier use,
+    what an earlier event saw counts.
+    """
+    earlier = {folder["folder_id"]: folder["version_at_use"] for folder in before.get("folders", [])}
+    for folder in meta["folders"]:
+        at_use = {**folder["version_at_use"], **earlier.get(folder["folder_id"], {})}
+        hashes = [at_use[number] for number in sorted(at_use, key=int)]
+        folder["version_at_use"] = at_use
+        folder["version_hash"] = hashes[-1]
+        folder["versions_used"] = list(dict.fromkeys(digest for digest in hashes if digest))
 
 
 # --- reading the session ---------------------------------------------------
@@ -158,6 +242,8 @@ def read_log(content, dropped):
 
 def kind_of(row):
     kind = row.get("type")
+    if kind == "system":
+        return f"system:{row.get('subtype') or 'unknown'}"
     if kind == "attachment":
         attachment = row.get("attachment")
         return f"attachment:{(attachment.get('type') if isinstance(attachment, dict) else None) or 'unknown'}"
@@ -224,14 +310,22 @@ def match_folders(registry, uses):
     """The registered folders that were used. Not `certain`: another folder fits just as well."""
     matches = [(find_folders(registry, *use), use[2]) for use in uses]
     certain = {fitting[0]["folder_id"] for fitting, _ in matches if len(fitting) == 1}
-    found = {}
+    found, uses_of = {}, Counter()
     for fitting, base in matches:
         # If the rest of the session shows which of them it was, it was that one here too.
         for entry in [e for e in fitting if e["folder_id"] in certain] or fitting:
             id = entry["folder_id"]
+            uses_of[id] += 1
             folder = found.setdefault(id, {"folder_id": id, "certain": id in certain, "base_dirs": []})
             if base and base not in folder["base_dirs"]:
                 folder["base_dirs"].append(base)
+    for entry in registry:
+        folder = found.get(entry["folder_id"])
+        if folder:
+            root = find_root(entry, folder)
+            folder["root"] = str(root) if root else None
+            # The version now, by the number of the last use. keep_versions() adds those of earlier uses.
+            folder["version_at_use"] = {str(uses_of[entry["folder_id"]]): hash_folder(root) if root else None}
     return sorted(found.values(), key=lambda folder: not folder["certain"])
 
 
@@ -270,13 +364,10 @@ def hash_file(path):
         return None
 
 
-def add_version(folder, registry):
-    """Adds the copy of the folder that was used and the hash of its contents, or None for both if that is unclear."""
-    entry = next(entry for entry in registry if entry["folder_id"] == folder["folder_id"])
+def find_root(entry, folder):
+    """The copy of the registered folder that was used, or None if that is unclear."""
     roots = {root_of(entry, base) for base in folder["base_dirs"]} if folder["certain"] else set()
-    root = roots.pop() if len(roots) == 1 else None
-    folder["root"] = str(root) if root else None
-    folder["version_hash"] = hash_folder(root) if root else None
+    return roots.pop() if len(roots) == 1 else None
 
 
 def root_of(entry, base):
@@ -290,10 +381,7 @@ def root_of(entry, base):
 
 
 def plugin_name(root):
-    try:
-        return json.loads((root / ".claude-plugin" / "plugin.json").read_bytes())["name"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
+    return read_json(root / ".claude-plugin" / "plugin.json").get("name")
 
 
 def hash_folder(root):
@@ -333,20 +421,25 @@ def walk(directory, parents):
 def copy_files(paths, cwd, target):
     """Copies what the session wrote, as it is now. Returns what was left out and why."""
     project = os.path.realpath(cwd)
-    left_out = []
+    left_out, room = [], MAX_FILES_BYTES
     for path in dict.fromkeys(os.path.normpath(os.path.join(cwd, path)) for path in paths):
         folder, name = os.path.split(path)
-        if any(fnmatchcase(name.lower(), pattern) for pattern in CREDENTIAL_FILES):
+        real = os.path.join(os.path.realpath(folder), name)
+        if holds_credentials(path) or holds_credentials(real):
             content, problem = None, "credentials"
         else:
-            content, problem = read_file(path, MAX_FILE_BYTES)
+            content, problem = read_file(path, min(MAX_FILE_BYTES, room))
         if problem:
             left_out.append({"path": path, "reason": problem})
             continue
-        real = os.path.join(os.path.realpath(folder), name)
+        room -= len(content)
         inside = real.startswith(project + os.sep)
         write(target / (os.path.relpath(real, project) if inside else "_outside" + real), content)
     return left_out
+
+
+def holds_credentials(path):
+    return any(fnmatchcase(path.lower(), f"*/{pattern}") for pattern in CREDENTIAL_FILES)
 
 
 def read_file(path, limit=None):
@@ -368,25 +461,18 @@ def read_file(path, limit=None):
         return None, reasons.get(error.errno, "unreadable")
 
 
+def read_json(path):
+    """An object from a file, or an empty one if the file is missing or damaged."""
+    try:
+        found = json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
 def write(path, content):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(content)
-
-
-def replace(entry, new, work):
-    """Puts `new` in the place of `entry`. Another event of the same session may be doing that too."""
-    for attempt in range(20):
-        try:
-            entry.rename(work / f"old-{attempt}")
-        except FileNotFoundError:
-            pass
-        try:
-            new.rename(entry)
-            return
-        except OSError as error:
-            if error.errno not in (errno.ENOTEMPTY, errno.EEXIST):
-                raise
-    raise TimeoutError("Other events of this session kept writing its entry")
 
 
 if __name__ == "__main__":

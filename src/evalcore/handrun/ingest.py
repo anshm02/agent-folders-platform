@@ -2,11 +2,13 @@
 
 import fcntl
 import hashlib
+import json
 import shutil
 import sqlite3
 from pathlib import Path
 
 from evalcore import folders, trace
+from evalcore.handrun import hook
 from evalcore.runqueue import new_run_id
 from evalcore.store import Store
 from evalcore.trace import Trace
@@ -15,8 +17,8 @@ from evalcore.trace import Trace
 def ingest(store: Store) -> dict:
     """Returns the ids of the new and changed runs, and the entries that couldn't be used, with the reason.
 
-    An entry is first moved to `inbox_taken/`, so the hook can go on writing. If this process dies, the entry is
-    still there next time. A damaged one ends up in `inbox_damaged/`.
+    An entry is first moved to `inbox_taken/`, so the hook can go on writing, and stays there until its run is
+    stored. A damaged one ends up in `inbox_damaged/`.
     """
     report = {"runs": [], "problems": []}
     inbox, taken = store.path("inbox"), store.path("inbox_taken")
@@ -25,18 +27,28 @@ def ingest(store: Store) -> dict:
     with open(store.path("ingest.lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)  # one page load at a time; released when the file closes
         taken.mkdir(exist_ok=True)
-        for entry in [*_entries(taken), *_entries(inbox)]:
+        _undo_unfinished(store, taken)
+        waiting = _entries(taken)
+        with hook.locked(inbox):
+            hook.clean_up(inbox)
+            names = {entry.name for entry in waiting}  # their newer entries wait for the next time
+            waiting += [e.rename(taken / e.name) for e in _entries(inbox) if e.name not in names]
+        for entry in waiting:
             try:
-                entry = entry.rename(taken / entry.name)
                 run_id = _ingest_entry(store, entry)
             except (OSError, sqlite3.Error) as error:  # not the entry's fault, so it is tried again next time
                 report["problems"].append({"entry": entry.name, "reason": f"Will be tried again: {error}"})
             except Exception as error:
-                _replace(entry, store.path("inbox_damaged", entry.name))
+                damaged = store.path("inbox_damaged", entry.name)
+                damaged.parent.mkdir(exist_ok=True)
+                shutil.rmtree(damaged, ignore_errors=True)
+                entry.rename(damaged)
                 report["problems"].append({"entry": entry.name, "reason": str(error) or type(error).__name__})
             else:
                 if run_id:
                     report["runs"].append(run_id)
+            finally:
+                _undo_unfinished(store, taken)
     return report
 
 
@@ -44,43 +56,55 @@ def _entries(directory: Path) -> list[Path]:
     return sorted(path for path in directory.iterdir() if not path.name.startswith("."))
 
 
-def _replace(source: Path, target: Path) -> None:
-    target.parent.mkdir(exist_ok=True)
-    if target.exists():
-        shutil.rmtree(target)
-    source.rename(target)
-
-
 def _ingest_entry(store: Store, entry: Path) -> str | None:
     """The id of the run that was made or changed, or None if the session has nothing new to grade."""
     if entry.is_symlink() or not entry.is_dir():
         raise ValueError("Not a folder")
-    meta = trace.read_json(entry / "meta.json")
-    if not isinstance(meta, dict) or not meta.get("session_id") or not meta.get("folders"):
+    meta = hook.read_json(entry / "meta.json")
+    if not meta.get("session_id") or not meta.get("folders"):
         raise ValueError("meta.json is missing or damaged")
-    used = next((folder for folder in meta["folders"] if folders.get(store, folder["folder_id"])), None)
-    if used is None:
+    if not any(folders.get(store, folder["folder_id"]) for folder in meta["folders"]):
         raise ValueError("None of its folders is registered")
     parsed = trace.parse(entry)
     if not parsed.steps:
         raise ValueError("raw.jsonl is missing or has no messages")
 
+    with store.transaction():  # one for all, so that nobody can review the run between the check and the change
+        run_id, has_news = _store_run(store, entry, meta, parsed)
+    # Only now is the run safe. The new name comes first: _undo_unfinished must never find half of an `.old-` folder.
+    old, done = entry.with_name(f".old-{run_id}"), entry.with_name(f".done-{run_id}")
+    if old.exists():
+        old.rename(done)
+    shutil.rmtree(entry)
+    shutil.rmtree(done, ignore_errors=True)
+    return run_id if has_news else None
+
+
+def _store_run(store: Store, entry: Path, meta: dict, parsed: Trace) -> tuple[str, bool]:
+    """The run's id, and whether there is something new to grade."""
     last = store.one(
         "SELECT * FROM runs WHERE kind = 'hand' AND session_id = ? ORDER BY rowid DESC LIMIT 1", (meta["session_id"],)
     )
-    if last and _what_is_graded(entry, parsed) == _what_is_graded(store.path("runs", last["id"])):
-        _fill_in_cost(store, last, entry, parsed)
-        shutil.rmtree(entry)
-        return None
+    measured = {"cost_usd": parsed.cost_usd, "duration_ms": parsed.duration_ms}
+    if last:
+        run_dir = store.path("runs", last["id"])
+        stored = hook.read_json(run_dir / "meta.json")
+        if hook.progress_of(stored) >= hook.progress_of(meta):
+            return last["id"], False  # from an older event, whose hook was slower
+        hook.keep_versions(meta, stored)
+        if _what_is_graded(entry, parsed) == _what_is_graded(run_dir):
+            _update(store, last["id"], measured)
+            _put_files(store, last["id"], entry, meta)
+            return last["id"], False
 
+    used = next(folder for folder in meta["folders"] if folders.get(store, folder["folder_id"]))
     values = {
+        **measured,
         "folder_id": used["folder_id"],
         "version_id": _version_id(store, used),
         "model": parsed.model,
         "status": "error" if parsed.error else "done",
         "started_at": meta.get("started_at"),
-        "duration_ms": parsed.duration_ms,
-        "cost_usd": parsed.cost_usd,
         "tokens_in": parsed.tokens_in,
         "tokens_out": parsed.tokens_out,
         "cli_version": parsed.cli_version,
@@ -89,10 +113,57 @@ def _ingest_entry(store: Store, entry: Path) -> str | None:
     }
     # A run that a person reviewed is never overwritten: the review must stay with what they saw.
     if last and not store.one("SELECT 1 FROM reviews WHERE run_id = ?", (last["id"],)):
-        return _update_run(store, last["id"], values, entry)
-    prompt = next((step.text for step in parsed.steps if step.kind == "prompt"), "No prompt")
-    title = trace.first_line(prompt) + (" (continued)" if last else "")
-    return _add_run(store, {**values, "kind": "hand", "session_id": meta["session_id"], "title": title}, entry)
+        run_id = last["id"]
+        store.execute("DELETE FROM grades WHERE run_id = ?", (run_id,))
+        store.execute("DELETE FROM failure_summaries WHERE run_id = ?", (run_id,))
+        _update(store, run_id, values)
+    else:
+        run_id = new_run_id()
+        prompt = next((step.text for step in parsed.steps if step.kind == "prompt"), "No prompt")
+        title = trace.first_line(prompt) + (" (continued)" if last else "")
+        values |= {"id": run_id, "kind": "hand", "session_id": meta["session_id"], "title": title}
+        store.execute(
+            f"INSERT INTO runs ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})", tuple(values.values())
+        )
+    _put_files(store, run_id, entry, meta)
+    return run_id, True
+
+
+def _update(store: Store, run_id: str, values: dict) -> None:
+    store.execute(
+        f"UPDATE runs SET {', '.join(f'{name} = ?' for name in values)} WHERE id = ?", (*values.values(), run_id)
+    )
+
+
+def _put_files(store: Store, run_id: str, entry: Path, meta: dict) -> None:
+    """Copy the entry to the run's folder. What was there stays in `.old-<run id>` until the database has the run."""
+    run_dir, new, old = store.path("runs", run_id), entry.with_name(f".new-{run_id}"), entry.with_name(f".old-{run_id}")
+    shutil.rmtree(new, ignore_errors=True)
+    shutil.copytree(entry, new)
+    (new / "meta.json").write_text(json.dumps(meta, indent=1))
+    if run_dir.exists():
+        run_dir.rename(old)
+    else:
+        run_dir.parent.mkdir(exist_ok=True)
+        old.mkdir()  # empty: there was no run
+    new.rename(run_dir)
+
+
+def _undo_unfinished(store: Store, taken: Path) -> None:
+    """Take back the files of runs that the database may not have, after an error or a crash.
+
+    If the database does have the run, no harm is done: while there is an `.old-` folder, the entry is still there
+    too, and is ingested again.
+    """
+    for old in taken.glob(".old-*"):
+        run_dir = store.path("runs", old.name.removeprefix(".old-"))
+        shutil.rmtree(run_dir, ignore_errors=True)
+        if any(old.iterdir()):
+            old.rename(run_dir)
+        else:
+            old.rmdir()
+    for rest in [*taken.glob(".new-*"), *taken.glob(".done-*")]:
+        shutil.rmtree(rest, ignore_errors=True)
 
 
 def _what_is_graded(run_dir: Path, parsed: Trace | None = None) -> tuple:
@@ -105,41 +176,6 @@ def _what_is_graded(run_dir: Path, parsed: Trace | None = None) -> tuple:
         if path.is_file()
     }
     return parsed.steps, parsed.error, files
-
-
-def _fill_in_cost(store: Store, run: dict, entry: Path, parsed: Trace) -> None:
-    if parsed.cost_usd is None or parsed.cost_usd == run["cost_usd"]:
-        return
-    with store.transaction():
-        store.execute(
-            "UPDATE runs SET cost_usd = ?, duration_ms = ? WHERE id = ?",
-            (parsed.cost_usd, parsed.duration_ms, run["id"]),
-        )
-        (entry / "raw.jsonl").replace(store.path("runs", run["id"], "raw.jsonl"))  # has the cost row
-
-
-def _add_run(store: Store, values: dict, entry: Path) -> str:
-    run_id = new_run_id()
-    values = {"id": run_id, **values}
-    with store.transaction():
-        store.execute(
-            f"INSERT INTO runs ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})", tuple(values.values())
-        )
-        store.path("runs").mkdir(exist_ok=True)
-        entry.rename(store.path("runs", run_id))
-    return run_id
-
-
-def _update_run(store: Store, run_id: str, values: dict, entry: Path) -> str:
-    """The session went on, so what was graded is no longer there."""
-    with store.transaction():
-        store.execute("DELETE FROM grades WHERE run_id = ?", (run_id,))
-        store.execute("DELETE FROM failure_summaries WHERE run_id = ?", (run_id,))
-        store.execute(
-            f"UPDATE runs SET {', '.join(f'{name} = ?' for name in values)} WHERE id = ?", (*values.values(), run_id)
-        )
-        _replace(entry, store.path("runs", run_id))
-    return run_id
 
 
 def _version_id(store: Store, used: dict) -> int | None:
