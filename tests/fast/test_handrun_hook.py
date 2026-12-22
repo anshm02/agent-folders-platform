@@ -6,19 +6,19 @@ import shutil
 import signal
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 from handrun_kit import (  # noqa: F401 (fixtures)
     EVENTS,
     LOG,
     RECORDED,
-    RECORDED_CWD,
     RECORDED_ID,
-    RECORDED_PLUGIN,
     away_from_real_claude,
     child_env,
     hand,
     killed_hook,
+    lock_held,
     make_plugin,
     rows_of,
     tree,
@@ -34,12 +34,11 @@ MB = 1024 * 1024
 
 
 def test_a_recorded_session_is_stored_whole(hand):
-    hand.run_hook(hand.recorded())
+    event = hand.recorded()
+    hand.run_hook(event)
 
     entry = hand.inbox / RECORDED_ID
-    raw = (RECORDED / "raw.jsonl").read_text()
-    raw = raw.replace(RECORDED_PLUGIN, str(hand.folder)).replace(RECORDED_CWD, str(hand.project))
-    rows = [json.loads(line) for line in raw.splitlines()]
+    rows = rows_of(Path(event["transcript_path"]))
     assert rows_of(entry / "raw.jsonl") == [row for row in rows if row["type"] != "system"]
     assert hand.meta(entry)["dropped_rows"] == {"system:stop_hook_summary": 2}
     assert tree(entry / "subagents").keys() == tree(RECORDED / "subagents").keys()
@@ -49,12 +48,13 @@ def test_a_recorded_session_is_stored_whole(hand):
 
 
 def test_the_entry_describes_the_session(hand):
-    meta = hand.meta(hand.fire(hand.used().say("Done.")))
+    session = hand.used().say("Done.")
+    meta = hand.meta(hand.fire(session))
 
     assert meta["session_id"] == "5b0c7d7e-1111-4222-8333-944455556666"
     assert meta["cwd"] == str(hand.project)
-    assert meta["started_at"] == "2026-12-22T06:00:01.500Z"  # the first and last row
-    assert meta["ended_at"] == "2026-12-22T06:00:05.500Z"
+    assert meta["started_at"] == session.rows[0]["timestamp"]
+    assert meta["ended_at"] == session.rows[-1]["timestamp"]
     assert meta["left_out"] == []
 
 
@@ -354,17 +354,71 @@ def test_events_at_the_same_time_do_not_mix(hand):
         assert hand.meta(entry)["session_id"] == session.id
 
 
-def test_an_older_event_that_finishes_last_does_not_replace_the_entry(hand):
-    """Stop and SessionEnd come close together, and each hook reads the transcript when it starts."""
-    session = hand.used().say("First answer.")
-    older = write(hand.tmp / "as-the-older-hook-read-it.jsonl", session.save().transcript.read_text())
-    entry = hand.fire(session.user("And December?").write("report.md").say("Second answer."), "SessionEnd")
-    newest = tree(hand.inbox)
+def wait_for_copy(hand, process):
+    """Until the hook's temporary folder is there. None if the hook was faster."""
+    while process.poll() is None:
+        if found := list(hand.inbox.glob(".tmp-*")):
+            return found[0]
+    return None
 
-    hand.run_hook(hand.event(session.id, older))
 
-    assert tree(hand.inbox) == newest and after(entry) == {"report.md"}
-    assert hand.errors() == []
+def compacted(session, answer):
+    """The transcript was rewritten and is shorter now. The skill was used again after that."""
+    session.rows = [{"type": "summary", "summary": "Two breaks."}]
+    return session.skill("gl-reconciler:gl-recon", session.hand.skill_dir).say(answer)
+
+
+def grown(session, answer):
+    return session.user("And December?").say(answer)
+
+
+@pytest.mark.parametrize("change", [grown, compacted])
+def test_an_older_event_that_finishes_last_does_not_replace_the_entry(hand, change):
+    """Stop and SessionEnd come close together. The older hook starts first, but has to wait for the inbox."""
+    session = hand.used().say("First answer. " * 100).save()
+    other_data = hand.tmp / "other-data"
+    write(other_data / "registry.json", (hand.data / "registry.json").read_text())
+
+    with lock_held(hand.inbox):
+        older = hand.start_hook(session)
+        assert wait_for_copy(hand, older), "the older hook didn't wait for the lock"
+        time.sleep(0.05)
+        hand.fire(change(session, "Second answer."), "SessionEnd", data=other_data)
+        (other_data / "inbox" / session.id).rename(hand.inbox / session.id)
+        newest = tree(hand.inbox / session.id)
+    assert (older.communicate(timeout=30)[0], older.returncode) == (b"", 0)
+
+    assert tree(hand.inbox / session.id) == newest
+    assert [p.name for p in hand.inbox.iterdir()] == [session.id]
+    assert hand.errors() == []  # it saw that it was older, and didn't just give up waiting
+
+
+def test_a_transcript_that_got_shorter_replaces_the_longer_one(hand):
+    session = hand.used().say("First answer. " * 100)
+    hand.fire(session)
+
+    entry = hand.fire(compacted(session, "Second answer."))
+
+    assert rows_of(entry / "raw.jsonl") == session.rows
+
+
+def test_the_hook_does_not_wait_long_for_the_inbox(hand):
+    """The owner's session waits for the hook."""
+    session = hand.used()
+    entry = hand.fire(session)
+    before = tree(entry)
+
+    with lock_held(hand.inbox):
+        started = time.monotonic()
+        hand.fire(session.say("Done."), timeout=10)
+        waited = time.monotonic() - started
+
+    assert 1 < waited < 5
+    assert len(hand.errors()) == 1
+    assert [p.name for p in hand.inbox.iterdir()] == [session.id]
+    assert tree(entry) == before
+    hand.fire(session)
+    assert rows_of(entry / "raw.jsonl") == session.rows
 
 
 @pytest.mark.parametrize(
@@ -512,20 +566,23 @@ def test_a_full_disk_keeps_the_entry_from_before(hand):
     assert [p.name for p in hand.inbox.iterdir()] == [entry.name]  # and no half-written one
 
 
+def with_many_files(hand, session):
+    """Enough to interrupt the hook while it copies them."""
+    for n in range(3000):
+        write(hand.project / f"{n}.md", "private")
+        session.wrote(hand.project / f"{n}.md")
+    return session.save()
+
+
 def stopped_while_copying(hand, session):
     """Start the hook and send SIGTERM, as after the 30 s timeout, once its temporary folder is there."""
-    stdin = write(hand.tmp / "event.json", json.dumps(hand.event_of(session)))
-    with open(stdin) as opened:
-        process = subprocess.Popen(
-            hand.command(), stdin=opened, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=child_env(hand.home)
-        )
+    process = hand.start_hook(session)
     try:
-        while process.poll() is None:
-            if any(hand.inbox.glob(".tmp-*")):
-                process.send_signal(signal.SIGTERM)
-                assert process.communicate(timeout=30)[0] == b""
-                return True
-        return False
+        if not wait_for_copy(hand, process):
+            return False
+        process.send_signal(signal.SIGTERM)
+        assert process.communicate(timeout=30)[0] == b""
+        return True
     finally:
         process.kill()
         process.communicate()
@@ -535,15 +592,63 @@ def test_a_hook_that_is_stopped_leaves_nothing_behind(hand):
     session = hand.used()
     entry = hand.fire(session)
     before = tree(entry)
-    for n in range(3000):  # enough to be stopped in the middle
-        write(hand.project / f"{n}.md", "private")
-        session.wrote(hand.project / f"{n}.md")
-    session.save()
+    with_many_files(hand, session)
 
     assert any(stopped_while_copying(hand, session) for _ in range(5)), "it was always done before the signal"
 
     assert [p.name for p in hand.inbox.iterdir()] == [session.id]
     assert tree(entry) == before
+
+
+def frozen_while_copying(hand, session):
+    """The laptop slept, and in the meantime another hook took the temporary folder for abandoned."""
+    process = hand.start_hook(session)
+    try:
+        if not wait_for_copy(hand, process):
+            return False
+        process.send_signal(signal.SIGSTOP)
+        time.sleep(0.05)
+        work = list(hand.inbox.glob(".tmp-*"))
+        for folder in work:
+            shutil.rmtree(folder)
+        process.send_signal(signal.SIGCONT)
+        assert (process.communicate(timeout=30)[0], process.returncode) == (b"", 0)
+        return bool(work)
+    finally:
+        process.kill()
+        process.communicate()
+
+
+def frozen_while_waiting(hand, session):
+    with lock_held(hand.inbox):
+        process = hand.start_hook(session)
+        assert wait_for_copy(hand, process)
+        time.sleep(0.3)  # all is copied by now
+        for folder in hand.inbox.glob(".tmp-*"):
+            shutil.rmtree(folder)
+    assert (process.communicate(timeout=30)[0], process.returncode) == (b"", 0)
+    return True
+
+
+@pytest.mark.parametrize("earlier_entry", [True, False])
+@pytest.mark.parametrize("freeze", [frozen_while_copying, frozen_while_waiting])
+def test_a_hook_whose_folder_was_cleaned_up_never_stores_half_an_entry(hand, freeze, earlier_entry):
+    session = hand.used().write("report.md")
+    if earlier_entry:
+        before = tree(hand.fire(session))
+    hand.inbox.mkdir(exist_ok=True)
+    if freeze is frozen_while_copying:
+        with_many_files(hand, session)
+    session.say("Done.").save()
+
+    assert any(freeze(hand, session) for _ in range(5)), "it was always done before the signal"
+
+    entry = hand.inbox / session.id
+    assert [p.name for p in hand.inbox.iterdir()] in ([], [session.id])
+    if entry.exists() and not (earlier_entry and tree(entry) == before):  # then it must be whole
+        assert rows_of(entry / "raw.jsonl") == session.rows
+        assert len(after(entry)) == (3001 if freeze is frozen_while_copying else 1)
+    assert entry.exists() or not earlier_entry
 
 
 @pytest.mark.parametrize("newer_entry", [False, True])

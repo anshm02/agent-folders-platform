@@ -1,18 +1,26 @@
 """Inbox entries become runs. The entries come from the real hook."""
 
 import json
+import os
 import shutil
 import sqlite3
+import subprocess
+import sys
 import threading
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 from handrun_kit import (  # noqa: F401 (fixtures)
     RECORDED_ID,
+    SEALED,
     away_from_real_claude,
+    child_env,
     hand,
     killed_hook,
     make_plugin,
+    rows_of,
+    skill_text,
     tree,
 )  # fmt: skip
 from sample_folder import load, write
@@ -49,7 +57,8 @@ def everything(hand):
 
 
 def test_a_recorded_session_becomes_a_run(hand, ingest):
-    hand.run_hook(hand.recorded())
+    event = hand.recorded()
+    hand.run_hook(event)
 
     report = ingest()
 
@@ -65,7 +74,7 @@ def test_a_recorded_session_becomes_a_run(hand, ingest):
     }  # fmt: skip
     assert {key: run[key] for key in expected} == expected
     assert run["tokens_in"] > 100_000 and run["tokens_out"] > 0
-    assert run["started_at"].startswith("2026-12-22T06:50:11")
+    assert run["started_at"][:19] == rows_of(Path(event["transcript_path"]))[0]["timestamp"][:19]
     assert len(versions(hand)) == 1
 
 
@@ -274,6 +283,158 @@ def test_a_continued_run_has_the_version_of_its_last_use(hand, ingest, used_agai
     run = hand.store.one("SELECT * FROM runs WHERE id = ?", (new,))
     assert versions_of(hand, run) == ((2, [1, 2]) if used_again else (1, [1]))
     assert stored(hand, reviewed) == before
+
+
+def edited(hand):
+    write(hand.skill_dir / "SKILL.md", skill_text(body="Edited."))
+
+
+def edited_with_an_old_date(hand):
+    """As `cp -p` and unpacking do."""
+    path = hand.skill_dir / "SKILL.md"
+    before = path.stat()
+    write(path, skill_text(body="Edited."))
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+
+def file_added(hand):
+    write(hand.folder / "rules.md", "New.")
+
+
+def file_removed(hand):
+    (hand.folder / "agents" / "gl-reconciler.md").unlink()
+
+
+@pytest.mark.parametrize("change", [edited, edited_with_an_old_date, file_added, file_removed])
+def test_a_folder_that_changed_after_the_use_and_before_the_event_gives_no_version(hand, ingest, change):
+    """The hook sees only the folder as it is now. Whether that is what was used can't be known any more."""
+    session = hand.used()
+    change(hand)
+    hand.fire(session.say("Done."))
+    ingest()
+
+    [run] = runs(hand)
+    assert versions_of(hand, run) == (None, [None])
+
+
+def test_a_session_without_an_event_before_the_edit_gives_no_version(hand, ingest):
+    session = hand.used().say("Done.")  # and then the terminal was closed
+    edited(hand)
+
+    hand.fire(session.user(GO_ON).say("A timing difference."), "SessionEnd")
+    ingest()
+
+    [run] = runs(hand)
+    assert versions_of(hand, run) == (None, [None])
+
+
+def test_a_forked_session_whose_use_came_before_an_edit_gives_no_version(hand, ingest):
+    original = hand.used(id="original").say("Done.")
+    hand.fire(original)
+    ingest()
+    edited(hand)
+    fork = hand.session(id="fork")
+    fork.rows = [{**row, "sessionId": "fork"} for row in original.rows]  # copied with ids and times
+    fork.count = original.count
+
+    hand.fire(fork.user(GO_ON).say("A timing difference."))
+    ingest()
+
+    found = {run["session_id"]: versions_of(hand, run) for run in runs(hand)}
+    assert found == {"original": (1, [1]), "fork": (None, [None])}
+
+
+def test_an_unknown_version_does_not_hide_the_ones_that_are_known(hand, ingest, in_between):
+    session = hand.used().say("Done.")
+    hand.fire(session)
+    in_between()
+    session.skill(GL_SKILL, hand.skill_dir)
+    edited(hand)
+    hand.fire(session.say("Done again."))
+    in_between()
+    ingest()
+    [run] = runs(hand)
+    assert versions_of(hand, run) == (None, [1, None])
+
+    hand.fire(session.skill(GL_SKILL, hand.skill_dir).say("And again."))
+    ingest()
+
+    [run] = runs(hand)
+    assert versions_of(hand, run) == (2, [1, None, 2])
+
+
+def test_the_time_of_each_use_counts(hand, ingest):
+    """Two uses in one turn, and an edit between them: only the second is sure."""
+    session = hand.used()
+    edited(hand)
+    hand.fire(session.skill(GL_SKILL, hand.skill_dir).say("Done."))
+    ingest()
+
+    [run] = runs(hand)
+    assert versions_of(hand, run) == (2, [None, 2])
+
+
+def test_junk_in_the_folder_is_no_change(hand, ingest):
+    junk = [hand.folder / ".DS_Store", hand.skill_dir / "__pycache__" / "check.pyc"]
+    for path in junk:
+        write(path, "old")
+    session = hand.used()
+    for path in junk:
+        write(path, "new")
+    hand.fire(session.say("Done."))
+    ingest()
+
+    [run] = runs(hand)
+    assert versions_of(hand, run) == (1, [1])
+
+
+def by_skill(hand, session):
+    session.skill(GL_SKILL, hand.skill_dir)
+
+
+def by_slash_command(hand, session):
+    session.slash(GL_SKILL, hand.skill_dir)
+
+
+@pytest.mark.parametrize("use", [by_skill, by_slash_command])
+def test_a_use_that_is_gone_from_the_transcript_does_not_decide_the_version(hand, ingest, in_between, use):
+    session = hand.session().user("Reconcile November.")
+    use(hand, session)
+    hand.fire(session.say("Done. " * 100))
+    in_between()
+    edited(hand)
+
+    session.rows = [{"type": "summary", "summary": "Two breaks."}]  # compacted
+    use(hand, session.user(GO_ON))
+    hand.fire(session.say("A timing difference."))
+    ingest()
+
+    [run] = runs(hand)
+    assert run["final_text"] == "A timing difference."  # shorter, but newer
+    version, used = versions_of(hand, run)
+    assert (version, used[-1]) == (2, 2)
+
+
+@pytest.mark.parametrize("use", [by_skill, by_slash_command])
+def test_after_a_rewind_the_last_use_that_is_left_decides(hand, ingest, in_between, use):
+    session = hand.session().user("Reconcile November.")
+    use(hand, session)
+    hand.fire(session.say("Done."))
+    in_between()
+    kept = list(session.rows)
+    edited(hand)
+    use(hand, session.user(GO_ON))
+    hand.fire(session.say("A timing difference."))
+    in_between()
+
+    session.rows = kept
+    hand.fire(session.user("Thanks."))
+    hand.fire(session.say("You're welcome."))
+    ingest()
+
+    [run] = runs(hand)
+    assert run["final_text"] == "You're welcome."
+    assert versions_of(hand, run)[0] == 1
 
 
 # --- the same session again ------------------------------------------------
@@ -550,6 +711,61 @@ def test_an_update_is_not_lost_when_the_commit_fails(hand, ingest, commit_fails_
         assert after["final_text"] == "There is a third break."
     else:
         assert bundle.load(run_dir(hand, after), None).file_text("report.md") == "Three breaks.\n"
+
+
+CRASH_AFTER_COMMIT = """
+import os, sys
+from contextlib import contextmanager
+from evalcore.handrun.ingest import ingest
+from evalcore.store import Store
+
+store, depth = Store(sys.argv[1]), 0
+real, before = store.transaction, store.all("SELECT * FROM runs")
+
+@contextmanager
+def transaction():
+    global depth
+    depth += 1
+    with real():
+        yield
+    depth -= 1
+    if depth == 0 and store.all("SELECT * FROM runs") != before:
+        os._exit(9)
+
+store.transaction = transaction
+ingest(store)
+"""
+
+
+@pytest.mark.parametrize("used_again", [False, True])
+def test_a_crash_right_after_the_commit_does_not_change_a_continued_run(hand, ingest, used_again):
+    session = hand.used().say("Done.")
+    hand.fire(session)
+    ingest()
+    [reviewed] = runs(hand)
+    review(hand, reviewed)
+    before = stored(hand, reviewed)
+    edited(hand)
+    session.user(GO_ON)
+    if used_again:
+        session.skill(GL_SKILL, hand.skill_dir)
+    hand.fire(session.say("A timing difference."), "SessionEnd")
+
+    crashed = subprocess.run(
+        [*SEALED, sys.executable, "-c", CRASH_AFTER_COMMIT, str(hand.data)], capture_output=True, text=True,
+        env=child_env(hand.home), timeout=60,
+    )  # fmt: skip
+    assert crashed.returncode == 9, crashed.stderr
+    [committed] = [run for run in runs(hand) if run["id"] != reviewed["id"]]
+    ingest()
+
+    [new] = [run for run in runs(hand) if run["id"] != reviewed["id"]]
+    assert new == committed
+    assert new["title"] == "Reconcile November. (continued)"
+    assert versions_of(hand, new) == ((2, [1, 2]) if used_again else (1, [1]))
+    assert bundle.load(run_dir(hand, new), None).trace.final_text == "A timing difference."
+    assert stored(hand, reviewed) == before
+    assert run_folders(hand) == sorted([reviewed["id"], new["id"]])
 
 
 def test_a_review_that_arrives_at_the_last_moment_is_respected(hand, ingest, monkeypatch):

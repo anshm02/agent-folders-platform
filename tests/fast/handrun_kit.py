@@ -5,6 +5,7 @@ folder, and code in the test's own process gets an error when it opens anything 
 the real settings file's time and size, never its contents.
 """
 
+import fcntl
 import json
 import os
 import pwd
@@ -14,6 +15,8 @@ import shutil
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -140,6 +143,18 @@ def killed_hook(inbox, moved_away, minutes, name=".tmp-killed"):
     return work
 
 
+@contextmanager
+def lock_held(inbox):
+    """The lock that hooks and ingest take before they change the inbox."""
+    inbox.mkdir(exist_ok=True)
+    folder = os.open(inbox, os.O_RDONLY)
+    try:
+        fcntl.flock(folder, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(folder)
+
+
 def rows_of(path):
     return [json.loads(line) for line in path.read_text().splitlines()]
 
@@ -169,6 +184,22 @@ def make_skill(path, name="gl-recon", body="Match first."):
 # --- sessions --------------------------------------------------------------
 
 
+def stamp(time):
+    return time.strftime("%Y-%m-%dT%H:%M:%S.") + f"{time.microsecond // 1000:03}Z"
+
+
+def a_moment_later():
+    """Rows have whole milliseconds, files have finer times. What was written before this is clearly older."""
+    time.sleep(0.003)
+
+
+def moved_to_now(rows):
+    """Recorded rows (as text) with their times moved, so that the first is just after now."""
+    times = re.compile(r'(?<="timestamp": ")[^"]+')
+    move = datetime.now(UTC) + timedelta(seconds=1) - datetime.fromisoformat(times.search(rows)[0])
+    return times.sub(lambda found: stamp(datetime.fromisoformat(found[0]) + move), rows)
+
+
 class Session:
     """One transcript. Each method adds the rows that Claude Code writes for that event."""
 
@@ -183,8 +214,7 @@ class Session:
         self.count += 1
         row = {
             "type": type, "isSidechain": False, "uuid": f"u{self.count}", "sessionId": self.id, "cwd": str(self.cwd),
-            "version": "2.1.355", "timestamp": f"2026-12-22T06:{self.count // 60 % 60:02}:{self.count % 60:02}.500Z",
-            **fields,
+            "version": "2.1.355", "timestamp": stamp(datetime.now(UTC)), **fields,
         }  # fmt: skip
         self.rows.append(row)
         return self
@@ -215,10 +245,12 @@ class Session:
         return self.user([{"type": "text", "text": text}], isMeta=True, turnCompanion=True, **fields)
 
     def skill(self, name, base):
+        a_moment_later()
         self.call("Skill", output=f"Launching skill: {name}", skill=name)
         return self.loaded(base, sourceToolUseID=self.last_call)
 
     def slash(self, name, base, args="Reconcile November"):
+        a_moment_later()
         self.user(
             f"<command-message>{name}</command-message>\n<command-name>/{name}</command-name>\n"
             f"<command-args>{args}</command-args>"
@@ -234,6 +266,7 @@ class Session:
 
     def agent(self, type, inside=None, id="a1"):
         """`inside` adds the subagent's own rows to the session it is given."""
+        a_moment_later()
         self.call("Agent", output="Done", subagent_type=type, description="Hand over", prompt="Go")
         sub = Session(self.hand, self.id, self.cwd)
         sub.count = self.count + 100
@@ -301,7 +334,7 @@ class Hand:
         """The session recorded with the real Claude Code, moved to this machine's project folder."""
         transcript = self.home / ".claude" / "projects" / "-project" / f"{RECORDED_ID}.jsonl"
         text = (RECORDED / "raw.jsonl").read_text().replace(RECORDED_PLUGIN, str(base or self.folder))
-        write(transcript, text.replace(RECORDED_CWD, str(self.project)))
+        write(transcript, moved_to_now(text.replace(RECORDED_CWD, str(self.project))))
         shutil.copytree(RECORDED / "subagents", transcript.with_suffix("") / "subagents", dirs_exist_ok=True)
         write(self.project / "notes" / "answer.md", "The first workflow step is **Pull balances**.\n")
         return self.event(RECORDED_ID, transcript)
@@ -318,17 +351,26 @@ class Hand:
     def command(self, data=None):
         return [*SEALED, "/usr/bin/python3", "-I", str(HOOK), "--data", str(data or self.data)]
 
-    def run_hook(self, stdin, data=None, env=None, limit=None):
+    def run_hook(self, stdin, data=None, env=None, limit=None, timeout=30):
         """The hook as a real process. It must always succeed in silence."""
         if not isinstance(stdin, (str, bytes)):
             stdin = json.dumps(stdin)
         done = subprocess.run(
             self.command(data), input=stdin.encode() if isinstance(stdin, str) else stdin, capture_output=True,
-            env=child_env(self.home, **(env or {})), cwd=self.project, timeout=30,
+            env=child_env(self.home, **(env or {})), cwd=self.project, timeout=timeout,
             preexec_fn=at_most(limit) if limit else None,
         )  # fmt: skip
         result = (done.returncode, done.stdout, done.stderr)
         assert result == (0, b"", b""), f"the hook's exit code, stdout and stderr: {result}"
+
+    def start_hook(self, session, data=None):
+        """The hook in the background."""
+        stdin = write(self.tmp / "event.json", json.dumps(self.event_of(session)))
+        with open(stdin) as opened:
+            return subprocess.Popen(
+                self.command(data), stdin=opened, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                env=child_env(self.home),
+            )  # fmt: skip
 
     def fire(self, session, name="Stop", **options):
         session.save()
