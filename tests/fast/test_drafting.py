@@ -13,6 +13,10 @@ fix beyond SLICES.md:
   is no other place that the editor shows.
 - The `expected` of `checks_for_run` doesn't hold the run's own answer. The grader reads it as the expected result, so
   every run would agree with itself.
+- A run of a test keeps the test's own files, workspace, fake tool data and criteria. Logged answers of fake tools are
+  only used for a hand run.
+- More drafts than asked for are cut to the first n good ones. One that repeats the title of an existing test is
+  dropped without a repair, and doesn't count.
 - Folder files are shown in the grader's `<file path="...">` blocks, a run in its `<run>` block.
 - `DraftJobs(store).state(job_id)` returns {state, reason, cases, dropped}; `state` is drafting, done or failed. A job
   that nobody works on any more, or that nobody knows, is failed.
@@ -259,8 +263,12 @@ def test_the_model_knows_the_tests_that_exist(drafting, lab, ai):
     assert "Two fees on one day" in told and "Nothing to reconcile" in told
 
 
-def test_a_draft_always_checks_that_the_skill_was_used(drafting, lab, ai):
-    write(lab.sample.source / "skills" / "break-trace" / "SKILL.md", "---\nname: break-trace\n---\nTrace it.\n")
+@pytest.mark.parametrize("has_skills", [True, False])
+def test_a_draft_always_checks_that_the_folder_was_used(drafting, lab, ai, has_skills):
+    """By a skill or an agent of it. Some folders have only agents."""
+    write(lab.sample.source / "agents" / "reviewer.md", "---\nname: reviewer\n---\nReview it.\n")
+    if not has_skills:
+        shutil.rmtree(lab.sample.source / "skills")
     folders.scan(lab.store, FOLDER)
     ai.answers(drafts(draft(criteria=[CAUSE])))
 
@@ -268,7 +276,7 @@ def test_a_draft_always_checks_that_the_skill_was_used(drafting, lab, ai):
 
     [added] = [criterion for criterion in case["doc"]["criteria"] if criterion["id"] != "cause"]
     assert added["kind"] == "rule" and added["rule"]["type"] == "skill_used"
-    assert sorted(added["rule"]["any_of"]) == ["break-trace", "gl-recon"]
+    assert sorted(added["rule"]["any_of"]) == (["gl-recon", "reviewer"] if has_skills else ["reviewer"])
     assert len(ai.calls) == 1, "nobody has to ask the model for that"
 
 
@@ -302,6 +310,21 @@ def test_what_is_still_invalid_is_dropped_with_its_reason(drafting, lab, ai):
     assert dropped["title"] == "The fee that came twice"
     assert NO_STAGE in dropped["reason"]
     assert len(ai.calls) == 2, "one repair request, whatever comes back"
+
+
+@pytest.mark.parametrize("repaired", [True, False])
+def test_tool_data_that_does_not_fit_the_tools_is_a_mistake_too(drafting, lab, ai, repaired):
+    """The fake tools would refuse to start, so the test could never run."""
+    wrong = draft(tools={"internal-gl": {"tables": {"balances": [{"acct": "1000", "amount": 50.0}]}}})
+    ai.answers(drafts(draft("clean-day"), wrong, times=1), drafts(draft() if repaired else wrong))
+
+    found = drafting.draft_tests(lab.store, FOLDER, 2)
+
+    problem = "no row of the table has these columns: account"
+    assert problem in ai.calls[1]["prompt"]
+    assert sorted(case["slug"] for case in found["cases"]) == ["clean-day", *(["fee-twice"] if repaired else [])]
+    assert [problem in dropped["reason"] for dropped in found["dropped"]] == ([] if repaired else [True])
+    assert len(ai.calls) == 2
 
 
 @pytest.mark.parametrize(
@@ -347,6 +370,20 @@ def test_every_draft_gets_a_name_of_its_own(drafting, lab, ai):
     slugs = [case["slug"] for case in cases.list_cases(lab.store, FOLDER)]
     assert len(set(slugs)) == 3
     assert all(case["slug"] == case["doc"]["id"] for case in found["cases"])
+
+
+def test_a_repeated_test_is_dropped_and_too_many_are_cut(drafting, lab, ai):
+    lab.case("november", title="Two fees on one day")
+    repeated = draft("again", title="Two fees on one day")
+    ai.answers(drafts(repeated, draft("one"), draft("two"), draft("three")))
+
+    found = drafting.draft_tests(lab.store, FOLDER, 2)
+
+    assert [case["slug"] for case in found["cases"]] == ["one", "two"]
+    [reason] = [dropped["reason"] for dropped in found["dropped"] if dropped["title"] == "Two fees on one day"]
+    assert "already" in reason
+    assert len(cases.list_cases(lab.store, FOLDER)) == 3
+    assert len(ai.calls) == 1, "there is nothing to repair"
 
 
 def test_fewer_drafts_than_asked_for_are_fine_and_the_whole_cost_is_told(drafting, lab, ai):
@@ -436,8 +473,16 @@ def test_the_model_is_asked_without_tools_keys_or_the_users_settings(drafting, l
 # --- a run becomes a test -----------------------------------------------------------------
 
 
-def test_run(lab, criteria=(USED, WROTE_REPORT), log=None, **changes):
-    """The run of a test whose agent used the skill and wrote report.md. `log` is what the fake tools noted."""
+CASH, FEES = {"account": "1000", "amount": 4321.17}, {"account": "2000", "amount": 25.0}
+
+
+def tool_log(tool, result, *, server="internal-gl", is_error=False):
+    return {"seq": 1, "server": server, "tool": tool, "arguments": {}, "result": result, "writes": False,
+            "is_error": is_error, "ts": "2026-12-21T10:00:00Z"}  # fmt: skip
+
+
+def test_run(lab, criteria=(USED, WROTE_REPORT), **changes):
+    """The run of a test whose agent used the skill, read one balance and wrote report.md."""
     case_id = lab.case("november", criteria, **changes)
     batch = lab.batch({case_id: [tried(final_text=FINAL, graded_at=None)]})
     run_id = lab.run_of(batch, case_id)
@@ -451,16 +496,18 @@ def test_run(lab, criteria=(USED, WROTE_REPORT), log=None, **changes):
         folder, skill("gl:gl-recon"), wrote, prompt=command + doc["prompt"], final=FINAL, before=before,
         work={**before, "report.md": REPORT},
     )  # fmt: skip
-    if log is not None:
-        write_rows(folder / "tool_calls.jsonl", log)
+    write_rows(folder / "tool_calls.jsonl", [tool_log("get_balances", {"count": 1, "results": [CASH]})])
     return run_id
 
 
 test_run.__test__ = False  # pytest would take it for a test
 
 
-def hand_run(lab, talk, *, final=FINAL):
-    """A person's own session. `talk` adds what was said and done; without `final` it stops in the middle."""
+def hand_run(lab, talk, *, final=FINAL, log=None):
+    """A person's own session. `talk` adds what was said and done; without `final` it stops in the middle.
+
+    `log` is what fake tools noted, if the person used those.
+    """
     run_id = lab.hand_run("Reconcile Monday")
     folder, project = lab.store.path("runs", run_id), lab.sample.root / "project"
     session = Session(SimpleNamespace(home=lab.sample.root), "a-session", project)
@@ -470,6 +517,8 @@ def hand_run(lab, talk, *, final=FINAL):
     if final:
         session.say(final)
     write_rows(folder / "raw.jsonl", session.rows)
+    if log is not None:
+        write_rows(folder / "tool_calls.jsonl", log)
     (folder / "meta.json").write_text(json.dumps({"session_id": session.id, "cwd": str(project), "folders": []}))
     lab.store.execute(
         "UPDATE runs SET final_text = ?, status = ?, revision = '[1]' WHERE id = ?",
@@ -487,9 +536,10 @@ def test_a_run_of_a_test_becomes_a_draft_with_the_same_start(drafting, lab, ai):
     write(lab.sample.workspaces / "shop" / "orders.sql", "select 1")
     files = [{"path": "inputs/statement.txt", **cases.add_file(lab.store, "statement.txt", STATEMENT.encode())}]
     start = {"how": "named", "name": "gl:gl-recon"}
-    run = test_run(lab, files=files, workspace="shop", start=start)
+    tools = {"internal-gl": {"tables": {"balances": [CASH, FEES]}, "errors": {"post_journal": "Closed"}}}
+    run = test_run(lab, files=files, workspace="shop", start=start, tools=tools)
     [original] = cases.list_cases(lab.store, FOLDER)
-    lab.edit(original["id"], prompt="Something else.", criteria=[USED, POLITE], files=[], workspace=None)
+    lab.edit(original["id"], prompt="Something else.", criteria=[USED, POLITE], files=[], workspace=None, tools={})
 
     case = drafting.case_from_run(lab.store, run)
 
@@ -498,30 +548,31 @@ def test_a_run_of_a_test_becomes_a_draft_with_the_same_start(drafting, lab, ai):
     doc = case["doc"]
     assert doc["prompt"] == original["doc"]["prompt"] and doc["start"] == start
     assert doc["files"] == files and doc["workspace"] == "shop"
+    assert doc["tools"] == tools, "also what this agent never asked for"
     assert doc["criteria"] == [USED, WROTE_REPORT]
     assert doc["expected"].lower().startswith("to be checked") and FINAL in doc["expected"]
     assert ai.calls == [], "no checks were asked for"
 
 
-def tool_log(tool, result, *, server="internal-gl", is_error=False):
-    return {"seq": 1, "server": server, "tool": tool, "arguments": {}, "result": result, "writes": False,
-            "is_error": is_error, "ts": "2026-12-21T10:00:00Z"}  # fmt: skip
+def asked_the_ledger(session):
+    used_the_skill(session)
+    session.call("mcp__internal-gl__get_balances", output="...")
 
 
-def test_the_answers_of_the_fake_tools_become_test_data(drafting, lab, ai):
-    cash, fees = {"account": "1000", "amount": 4321.17}, {"account": "2000", "amount": 25.0}
-    run = test_run(
+def test_the_answers_of_fake_tools_in_a_hand_run_become_test_data(drafting, lab, ai):
+    run = hand_run(
         lab,
+        asked_the_ledger,
         log=[
-            tool_log("get_balances", {"count": 1, "results": [cash]}),
-            tool_log("get_balances", {"count": 2, "results": [cash, fees]}),
+            tool_log("get_balances", {"count": 1, "results": [CASH]}),
+            tool_log("get_balances", {"count": 2, "results": [CASH, FEES]}),
             tool_log("post_journal", {"status": "recorded"}),
         ],
     )
 
     doc = drafting.case_from_run(lab.store, run)["doc"]
 
-    assert doc["tools"] == {"internal-gl": {"tables": {"balances": [cash, fees]}}}, "each row once"
+    assert doc["tools"] == {"internal-gl": {"tables": {"balances": [CASH, FEES]}}}, "each row once"
     assert "get_balances" not in doc["expected"], "nothing is missing"
 
 
@@ -535,7 +586,7 @@ def test_the_answers_of_the_fake_tools_become_test_data(drafting, lab, ai):
     ids=["no rows", "an error", "only some of the rows"],
 )
 def test_answers_that_are_no_whole_table_are_noted(drafting, lab, ai, answer):
-    run = test_run(lab, log=[answer])
+    run = hand_run(lab, asked_the_ledger, log=[answer])
 
     doc = drafting.case_from_run(lab.store, run)["doc"]
 
@@ -613,6 +664,18 @@ def test_the_rule_names_the_skills_of_the_folder_that_the_run_used(drafting, lab
     assert criterion["rule"]["type"] == "skill_used"
     names = [*criterion["rule"].get("any_of", []), *criterion["rule"].get("all_of", [])]
     assert [name.split(":")[-1] for name in names] == ["gl-recon"], "test runs don't have the office skills"
+    assert rules.evaluate(criterion["rule"], bundle.load(lab.store.path("runs", run), doc)).passed
+
+
+def test_a_run_that_used_only_an_agent_is_checked_for_the_agent(drafting, lab, ai):
+    shutil.rmtree(lab.sample.source / "skills")
+    write(lab.sample.source / "agents" / "reviewer.md", "---\nname: reviewer\n---\nReview it.\n")
+    folders.scan(lab.store, FOLDER)
+    run = hand_run(lab, lambda session: session.user("Review Monday.").agent("gl:reviewer"))
+
+    doc = drafting.case_from_run(lab.store, run)["doc"]
+
+    [criterion] = doc["criteria"]
     assert rules.evaluate(criterion["rule"], bundle.load(lab.store.path("runs", run), doc)).passed
 
 
@@ -771,6 +834,7 @@ def test_starting_twice_drafts_once(drafting, lab, ai):
     assert len(set(started)) == 1
     assert ended(jobs, started[0])["state"] == "done"
     assert len(ai.calls) == 1
+    ai.answers(drafts(draft("clean-day")))
     again = jobs.start(FOLDER, 1, None)
     assert again != started[0], "the first one is over"
     assert ended(jobs, again)["state"] == "done"
