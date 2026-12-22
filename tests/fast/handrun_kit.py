@@ -91,6 +91,12 @@ def child_env(home, **extra):
     }  # fmt: skip
 
 
+def system_python():
+    """The program that /usr/bin/python3 starts. That one goes through xcrun, which may first write a cache of any size."""
+    command = ["/usr/bin/python3", "-I", "-c", "import sys; print(sys.executable)"]
+    return subprocess.run(command, capture_output=True, text=True, check=True).stdout.strip()
+
+
 def at_most(file_bytes):
     """For preexec_fn: a write that makes a file larger fails, as on a full disk."""
     return lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (file_bytes, file_bytes))
@@ -348,15 +354,16 @@ class Hand:
     def event_of(self, session, name="Stop"):
         return self.event(session.id, session.transcript, name, session.cwd)
 
-    def command(self, data=None):
-        return [*SEALED, "/usr/bin/python3", "-I", str(HOOK), "--data", str(data or self.data)]
+    def command(self, data=None, python="/usr/bin/python3"):
+        return [*SEALED, python, "-I", str(HOOK), "--data", str(data or self.data)]
 
     def run_hook(self, stdin, data=None, env=None, limit=None, timeout=30):
         """The hook as a real process. It must always succeed in silence."""
         if not isinstance(stdin, (str, bytes)):
             stdin = json.dumps(stdin)
+        python = system_python() if limit else "/usr/bin/python3"  # the limit is for the hook only
         done = subprocess.run(
-            self.command(data), input=stdin.encode() if isinstance(stdin, str) else stdin, capture_output=True,
+            self.command(data, python), input=stdin.encode() if isinstance(stdin, str) else stdin, capture_output=True,
             env=child_env(self.home, **(env or {})), cwd=self.project, timeout=timeout,
             preexec_fn=at_most(limit) if limit else None,
         )  # fmt: skip
