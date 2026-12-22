@@ -7,7 +7,7 @@
 | trace | merged |
 | claude-cli (with workspace) | 9 findings fixed (51843da); live file-tool test passes; bash live test being re-run; review round 2 |
 | cases | merged |
-| rules (with bundle) | being implemented (tests 6450778) |
+| rules (with bundle) | built (e0a4755, 1003 tests pass); review round 1 running |
 | everything after | see `PLAN.md` and `SLICES.md` |
 
 **How the lead works**
