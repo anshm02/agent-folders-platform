@@ -39,6 +39,7 @@ def one_run(store: StoreOf, run_id: str):
 
 def run_page(store: Store, run_id: str, *, review: dict | None = None, status: int = 200):
     """`review` is a person's grade as it was typed, with what is wrong with it."""
+    job = background.latest(store, _place(run_id))  # before what it changes
     run = lookup.run(store, run_id)
     result = results.run_result(store, run_id)
     folder = lookup.folder(store, run["folder_id"])
@@ -48,7 +49,7 @@ def run_page(store: Store, run_id: str, *, review: dict | None = None, status: i
         "run.html",
         status=status,
         review=review,
-        job=background.latest(store, _place(run_id)),
+        job=job,
         tests_to_check_with=_approved(store, folder["id"]) if view.is_hand_run else [],
         folder=folder,
         view=view,

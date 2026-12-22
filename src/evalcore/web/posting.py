@@ -1,6 +1,7 @@
 """What every form has in common: reading what was typed, the one-time key, and where its answer leads."""
 
 import getpass
+import hashlib
 import json
 import re
 import uuid
@@ -9,7 +10,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 
 from evalcore.drafting import DraftingError
 from evalcore.store import Store, now
@@ -52,6 +53,21 @@ class Fields:
         if found is None:
             raise Refused(NOT_A_FORM, 400)
         return found
+
+    def content_hash(self) -> str:
+        """Of everything but the key."""
+        content = {name: values for name, values in self._values.items() if name != "key"}
+        return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
+
+
+class SentBefore(Refused):
+    """Its key was used already, for something else. A page that can hold what was typed shows it again with this
+    message. For all others there is `sent_before.html`."""
+
+    def __init__(self, fields: Fields):
+        super().__init__("This form was already sent, with something else in it. This time nothing was done. "
+                         "To do this too, send it again.")  # fmt: skip
+        self.fields = fields
 
 
 def as_lines(text: str) -> str:
@@ -99,31 +115,36 @@ def new_key() -> str:
     return uuid.uuid4().hex
 
 
-def once(store: Store, fields: Fields, work: Callable[[], Landing]) -> RedirectResponse:
+def once(store: Store, fields: Fields, work: Callable[[], Landing | Response]) -> Response:
     """Do the work of a form and go to the page that shows it. Sent again, the same form only leads there again.
 
-    All or nothing: what the work stored before it raised is taken back. A ValueError becomes Refused.
+    `work` does nothing and returns a page if something in the form is wrong. All or nothing: what it stored before it
+    raised is taken back. A ValueError becomes Refused, and so does a form that was sent before with something else in
+    it, which is what the browser's Back leads to.
     """
     key = fields.one("key")
     if not KEY.fullmatch(key):
         raise Refused(NOT_A_FORM, 400)
     try:
         with store.transaction():
-            sent = store.one("SELECT leads_to FROM sent_forms WHERE key = ?", (key,))
-            address = sent["leads_to"] if sent else _do(store, key, work)
+            sent = store.one("SELECT content_hash, leads_to FROM sent_forms WHERE key = ?", (key,))
+            if sent is None:
+                done = work()
+                return done if isinstance(done, Response) else go_to(_note(store, key, fields, done))
     except (ValueError, DraftingError) as error:
         raise Refused(str(error)) from error
-    return go_to(address)
+    if sent["content_hash"] != fields.content_hash():
+        raise SentBefore(fields)
+    return go_to(sent["leads_to"])
 
 
-def _do(store: Store, key: str, work: Callable[[], Landing]) -> str:
-    landing = work()
+def _note(store: Store, key: str, fields: Fields, landing: Landing) -> str:
     address, notice = landing.address, None
     if landing.notice:
         address += ("&" if "?" in address else "?") + f"notice={key}"
         notice = json.dumps(asdict(landing.notice))
-    store.execute("INSERT INTO sent_forms (key, leads_to, notice_json, sent_at) VALUES (?, ?, ?, ?)",
-                  (key, address, notice, now()))  # fmt: skip
+    store.execute("INSERT INTO sent_forms (key, content_hash, leads_to, notice_json, sent_at) VALUES (?, ?, ?, ?, ?)",
+                  (key, fields.content_hash(), address, notice, now()))  # fmt: skip
     return address
 
 

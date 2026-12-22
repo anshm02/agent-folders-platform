@@ -32,12 +32,13 @@
 {% if not draft.not_ready %}
 <form method="post" action="{{ to.draft(folder.id, draft.slug, 'approve') }}" data-test="approve">
 {{ forms.key() }}
-<input type="hidden" name="version" value="{{ draft.version }}">
+<input type="hidden" name="seen" value="{{ draft.hash }}">
 <button aria-label="Approve {{ draft.doc.title }}">Approve</button>
 </form>
 {% endif %}
 <form method="post" action="{{ to.draft(folder.id, draft.slug, 'delete') }}" data-test="delete-draft">
 {{ forms.key() }}
+<input type="hidden" name="seen" value="{{ draft.hash }}">
 <button aria-label="Delete {{ draft.doc.title }}">Delete</button>
 </form>
 </div>
@@ -46,7 +47,7 @@
 </ul>
 {% macro all_seen() %}
 {% for draft in drafts %}
-<input type="hidden" name="draft" value="{{ draft.slug }}:{{ draft.version }}">
+<input type="hidden" name="draft" value="{{ draft.slug }}:{{ draft.hash }}">
 {% endfor %}
 {% endmacro %}
 <section class="sheet">
@@ -59,6 +60,7 @@
 </form>
 <form class="form" method="post" action="{{ to.folder(folder.id, 'approve-and-run-drafts') }}" data-test="approve-and-run">
 {{ forms.key() }}
+<input type="hidden" name="version" value="{{ live.number }}">
 {{ all_seen() }}
 <h3>Approve all and run them on v{{ live.number }}</h3>
 {{ forms.models(model_choices, models, problems, measured) }}

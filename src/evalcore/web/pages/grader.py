@@ -20,6 +20,7 @@ def grader_overview(store: StoreOf):
 
 def grader_page(store: Store, *, checked_grade: dict | None = None, status: int = 200):
     """`checked_grade` is a grade that somebody called wrong, with what is missing."""
+    job = background.latest(store, PLACE)  # before what it changes
     checked = results.grader_stats(store)
     versions = grader.versions()
     current = grader_in_use()
@@ -27,7 +28,7 @@ def grader_page(store: Store, *, checked_grade: dict | None = None, status: int 
         "grader.html",
         status=status,
         checked_grade=checked_grade,
-        job=background.latest(store, PLACE),
+        job=job,
         regrading=_regrading(store),
         checked=checked,
         checked_by_version={one["version"]: one for one in checked["by_version"]},

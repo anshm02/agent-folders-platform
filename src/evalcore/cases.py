@@ -44,10 +44,6 @@ class CaseError(ValueError):
     """A case can't be saved, approved or used. The message says what to fix."""
 
 
-class Conflict(CaseError):
-    """Somebody else saved a newer version meanwhile."""
-
-
 # --- Rule types
 #
 # A check takes a value and returns what is wrong with it, or None.
@@ -598,12 +594,10 @@ def save(
     source: str,
     source_ref: str | None = None,
     case_id: int | None = None,
-    seen: int | None = None,
 ) -> dict:
     """Add a case, or a new version of `case_id` if the doc changed.
 
-    New cases are drafts. An existing case keeps its status and source. `seen` is the version that the change was made
-    to: Conflict is raised if it isn't the current one any more.
+    New cases are drafts. An existing case keeps its status and source.
     """
     _check(doc, _folder_config(store, folder_id))
     for entry in doc.get("files") or []:
@@ -613,8 +607,6 @@ def save(
     with store.transaction():
         if case_id is not None and _existing(store, case_id)["folder_id"] != folder_id:
             raise CaseError(f"Test {case_id} belongs to another folder")
-        if seen is not None and _existing(store, case_id)["version"] != seen:
-            raise Conflict("Somebody else has changed this test since you opened it.")
         clash = store.one("SELECT id FROM cases WHERE folder_id = ? AND slug = ?", (folder_id, doc["id"]))
         if clash and clash["id"] != case_id:
             raise CaseError(f"id: the folder already has a test called {doc['id']!r}")
@@ -683,7 +675,7 @@ def _write(
 
 SELECT_CASE = """
 SELECT c.id, c.folder_id, c.slug, c.status, c.source, c.source_ref, c.approved_by, c.approved_at,
-       v.version, v.doc_json
+       v.version, v.hash, v.doc_json
 FROM cases c JOIN case_versions v ON v.case_id = c.id
 """
 
@@ -701,6 +693,12 @@ def find(store: Store, folder_id: str, slug: str) -> dict | None:
     row = store.one(
         SELECT_CASE + "WHERE v.version = c.current_version AND c.folder_id = ? AND c.slug = ?", (folder_id, slug)
     )
+    return _with_doc(row) if row else None
+
+
+def with_hash(store: Store, case_id: int, digest: str) -> dict | None:
+    """A case with the version that has this content."""
+    row = store.one(SELECT_CASE + "WHERE c.id = ? AND v.hash = ?", (case_id, digest))
     return _with_doc(row) if row else None
 
 
@@ -748,12 +746,14 @@ def approve(store: Store, case_id: int, by: str, version: int) -> None:
 
     It is checked again, since the folder's setup may have changed.
     """
-    case = get(store, case_id, version)
-    if case is None:
-        raise CaseError(f"No test with the id {case_id} and version {version}")
-    if reason := why_not_ready(store, case):
-        raise CaseError(reason)
     with store.transaction():
+        case = get(store, case_id, version)
+        if case is None:
+            raise CaseError(f"No test with the id {case_id} and version {version}")
+        if case["status"] != "draft":
+            raise CaseError("This test is no longer a draft, so it was not approved.")
+        if reason := why_not_ready(store, case):
+            raise CaseError(reason)
         if _existing(store, case_id)["version"] != version:
             raise CaseError(f"The test was changed after version {version}. Look at the new version first.")
         store.execute(
@@ -775,23 +775,32 @@ def why_not_ready(store: Store, case: dict) -> str | None:
         return str(error)
 
 
-def approve_seen(store: Store, seen: list[tuple[int, int]], by: str) -> dict:
-    """Approve what can be approved of these (case id, version) pairs.
+def approve_seen(store: Store, folder_id: str, seen: list[tuple[str, str]], by: str) -> dict:
+    """Approve what can be approved of these (slug, hash) pairs.
 
     Returns {approved: [case id], left: [{title, reason}]}.
     """
     approved, left = [], []
-    for case_id, version in seen:
-        case = get(store, case_id)
-        if case is None or case["status"] != "draft":
-            continue  # deleted, or approved from another page
-        try:
-            approve(store, case_id, by, version)
-        except CaseError as error:
-            left.append({"title": case["doc"]["title"], "reason": str(error)})
-        else:
-            approved.append(case_id)
+    with store.transaction():
+        for slug, digest in seen:
+            case = find(store, folder_id, slug)
+            try:
+                check_unchanged(case, digest)
+                approve(store, case["id"], by, case["version"])
+            except CaseError as error:
+                left.append({"title": case["doc"]["title"] if case else slug, "reason": str(error)})
+            else:
+                approved.append(case["id"])
     return {"approved": approved, "left": left}
+
+
+def check_unchanged(case: dict | None, digest: str) -> None:
+    """Raises CaseError if the test that a person saw is gone or changed. Its name and id can belong to another one by
+    now, so its content tells. Call it in the transaction that then changes the test."""
+    if case is None:
+        raise CaseError("This test was deleted meanwhile.")
+    if case["hash"] != digest:
+        raise CaseError("This test was changed meanwhile, so nothing was done with it. Look at it again first.")
 
 
 def delete_draft(store: Store, case_id: int) -> None:

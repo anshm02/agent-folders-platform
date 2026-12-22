@@ -6,7 +6,7 @@ from evalcore import cases, drafting
 from evalcore.store import Store
 from evalcore.web import addresses, lookup, rendering, test_form, words
 from evalcore.web.pages import StoreOf
-from evalcore.web.posting import NOT_A_FORM, Landing, Notice, Refused, SentFields, once
+from evalcore.web.posting import Landing, Notice, Refused, SentFields, once
 from evalcore.web.test_form import TestForm
 
 router = APIRouter()
@@ -44,7 +44,10 @@ def add(store: StoreOf, folder_id: str, fields: SentFields):
         cases.add(store, folder_id, doc, source="hand")
         return Landing(addresses.drafts(folder_id), Notice("Saved as a draft. Approve it when it is ready."))
 
-    return once(store, fields, work)
+    try:
+        return once(store, fields, work)
+    except Refused as refusal:
+        return _page(store, folder, form, {"": [refusal.detail]}, status=409)
 
 
 @router.get("/folders/{folder_id}/tests/{slug}/edit")
@@ -55,33 +58,50 @@ def edit(store: StoreOf, folder_id: str, slug: str):
 
 @router.post("/folders/{folder_id}/tests/{slug}/edit")
 def save(store: StoreOf, folder_id: str, slug: str, fields: SentFields):
-    """`opened` is the version that the form was filled from, `version` the newest one that the person has seen."""
-    folder, case = lookup.folder(store, folder_id), _editable(store, folder_id, slug)
-    opened, version = fields.number("opened"), fields.number("version")
-    before = cases.get(store, case["id"], opened)
-    if before is None:
-        raise Refused(NOT_A_FORM, 400)
+    folder = lookup.folder(store, folder_id)
+    if fields.one("add"):
+        return _save(store, folder, slug, fields)
+    try:
+        return once(store, fields, lambda: _save(store, folder, slug, fields))
+    except Refused as refusal:
+        return _save(store, folder, slug, fields, refusal.detail)
+
+
+def _save(store: Store, folder: dict, slug: str, fields: SentFields, refusal: str | None = None):
+    """Store the changes, or show the form again. `opened` is the content that the form was filled from, `seen` the
+    newest that the person has seen. Both are hashes, since another test can have this address by now."""
+    case = cases.find(store, folder["id"], slug)
+    before = cases.with_hash(store, case["id"], fields.one("opened")) if case else None
+    if before is None or case["status"] == "retired" or case["source"] == cases.RUN_CHECKS:
+        return _save_as_new(store, folder, fields)
     form = test_form.typed(fields, before["doc"])
-    versions = {"case": case, "opened": opened, "version": version}
+    is_changed = case["hash"] != fields.one("seen")
+    versions = {"case": case, "opened": before["hash"], "newer": is_changed and _what_differs(store, case, form)}
     if _asks_for_a_row(fields, form):
         return _page(store, folder, form, **versions)
     found = test_form.to_doc(store, form, before["doc"], folder["config"])
-    if found.problems:
-        return _page(store, folder, form, found.problems, status=400, **versions)
+    if refusal or found.problems:
+        problems = {**found.problems, "": [refusal]} if refusal else found.problems
+        return _page(store, folder, form, problems, status=400, **versions)
+    if is_changed:
+        return _page(store, folder, form, status=409, **versions)
+    _store_files(store, found)
+    saved = cases.save(store, folder["id"], found.doc, source="hand", case_id=case["id"])
+    return _after_saving(folder["id"], saved, is_new=saved["hash"] != case["hash"])
 
-    def work() -> Landing:
-        _store_files(store, found)
-        saved = cases.save(store, folder_id, found.doc, source="hand", case_id=case["id"], seen=version)
-        return _after_saving(folder_id, saved, is_new=saved["version"] != version)
 
-    try:
-        return once(store, fields, work)
-    except Refused as refusal:
-        newest = cases.get(store, case["id"])
-        if newest["version"] == version:
-            return _page(store, folder, form, {"": [refusal.detail]}, status=400, **versions)
-        versions["version"] = newest["version"]  # so that saving once more replaces it
-        return _page(store, folder, form, status=409, newer=newest["doc"], **versions)
+def _what_differs(store: Store, case: dict, form: TestForm) -> list[tuple[str, str | None]]:
+    return test_form.differences(test_form.shown(store, case["doc"]), form)
+
+
+def _save_as_new(store: Store, folder: dict, fields: SentFields):
+    """The test is gone, but what was typed isn't: it comes back as a new test."""
+    form = test_form.typed(fields, {})
+    lost = test_form.detach(form)
+    text = "The test that you opened was deleted meanwhile. Here is what you typed. You can save it as a new test."
+    if lost:
+        text += f" These files have to be added again: {', '.join(lost)}."
+    return _page(store, folder, form, {"": [text]}, status=404)
 
 
 def _editable(store: Store, folder_id: str, slug: str) -> dict:
@@ -113,9 +133,8 @@ def _after_saving(folder_id: str, case: dict, is_new: bool) -> Landing:
     return Landing(addresses.test(folder_id, case["slug"]), Notice(text if is_new else "Nothing was changed."))
 
 
-def _page(store: Store, folder: dict, form: TestForm, problems=None, *, case=None, opened=None, version=None,
-          newer=None, status: int = 200):  # fmt: skip
-    current = case["version"] if case else None
+def _page(store: Store, folder: dict, form: TestForm, problems=None, *, case=None, opened=None, newer=None,
+          status: int = 200):  # fmt: skip
     return rendering.page(
         "edit_test.html",
         status=status,
@@ -123,8 +142,7 @@ def _page(store: Store, folder: dict, form: TestForm, problems=None, *, case=Non
         form=form,
         case=case,
         not_ready=cases.why_not_ready(store, case) if case and case["status"] == "draft" else None,
-        opened=opened or current,
-        version=version or current,
+        opened=opened or (case and case["hash"]),
         newer=newer,
         problems=problems or {},
         stages=[(stage["id"], stage.get("title") or stage["id"]) for stage in folder["config"].get("stages") or []],

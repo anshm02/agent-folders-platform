@@ -56,12 +56,17 @@ SHOWN_RUNS = {
     "errors": "r.status IN ('error', 'infra_error')",
 }
 NOTED_BY_GRADER = ("grader_version", "fingerprint", "grader_model", "findings", "cost_usd", "duration_ms")
-# For each test and model: the latest batch that held the test, and in it the newest attempt of every try.
+# For each test and model: the latest batch that held the test, and in it the newest attempt of every try. A batch that
+# was cancelled before any try of the test had a result counts only if there is no other. One that runs may get one.
 NEWEST_TRIES = """
 SELECT * FROM runs WHERE rowid IN (
     SELECT max(runs.rowid)
     FROM runs JOIN (
-        SELECT case_id, model, max(batch_id) AS batch_id FROM runs
+        SELECT case_id, model, coalesce(
+            max(batch_id) FILTER (WHERE NOT (batch_status = 'cancelled' AND status = 'infra_error')),
+            max(batch_id)
+        ) AS batch_id
+        FROM runs JOIN (SELECT id AS batch_id, status AS batch_status FROM batches) USING (batch_id)
         WHERE version_id = :version AND model = coalesce(:model, model) AND case_id = coalesce(:case, case_id)
         GROUP BY case_id, model
     ) USING (case_id, model, batch_id)

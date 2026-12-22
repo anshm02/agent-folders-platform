@@ -29,18 +29,18 @@ def ask(store: StoreOf, folder_id: str, fields: QueryFields):
 def start(store: StoreOf, folder_id: str, fields: SentFields):
     folder = lookup.folder(store, folder_id)
     form = run_form.typed(fields)
-    choice, problems = run_form.choice_of(store, folder_id, form)
 
-    def work() -> Landing:
+    def work():
+        choice, problems = run_form.choice_of(store, folder_id, form)
+        if problems:
+            return _page(store, folder, form, problems, status=400)
         starting.start(store, folder_id, choice)
         return Landing(addresses.tests(folder_id), _comparison(folder_id, form))
 
-    if choice:
-        try:
-            return once(store, fields, work)
-        except Refused as refusal:
-            problems = {"": [refusal.detail]}
-    return _page(store, folder, form, problems, status=400)
+    try:
+        return once(store, fields, work)
+    except Refused as refusal:
+        return _page(store, folder, form, {"": [refusal.detail]}, status=400)
 
 
 def _comparison(folder_id: str, form: RunForm) -> Notice | None:

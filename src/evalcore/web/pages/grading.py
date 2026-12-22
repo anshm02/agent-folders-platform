@@ -110,7 +110,7 @@ def _regrade(store: Store, fields: SentFields, place: str, run_ids: list[str], w
     def work() -> Landing:
         background.start(
             store, place, f"Grading {what} again with {chosen}",
-            lambda: grading.regrade_or_fail(store, run_ids, chosen),
+            lambda: grading.regrade_or_fail(store, run_ids, chosen), uses=run_ids,
         )  # fmt: skip
         return Landing(page)
 

@@ -13,7 +13,7 @@ import fcntl
 import json
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
@@ -26,7 +26,7 @@ log = logging.getLogger(__name__)
 
 
 class Busy(ValueError):
-    """Something else is being worked on at this place."""
+    """Something else is being worked on at this place, or with the same runs."""
 
 
 @dataclass(frozen=True)
@@ -38,10 +38,12 @@ class Job:
 _jobs: list[Job] = []  # of this process
 
 
-def start(store: Store, place: str, task: str, work: Callable[[], dict | None]) -> int:
+def start(store: Store, place: str, task: str, work: Callable[[], dict | None], uses: Sequence[str] = ()) -> int:
     """Do `work` in a thread, and return the job's id. If this place is at the same task already, that job's id.
 
     `work` returns what the page needs to know of the outcome, or raises. `task` says in words what is being done.
+    `uses` is what no other job may work on meanwhile, wherever it was started. In a transaction, the work begins once
+    that is committed.
     """
     with store.transaction():
         last = latest(store, place)
@@ -49,19 +51,30 @@ def start(store: Store, place: str, task: str, work: Callable[[], dict | None]) 
             if last["task"] == task:
                 return last["id"]
             raise Busy("Something else is being worked on here. Wait until it is done, then try again.")
+        if any(set(uses) & set(json.loads(job["uses_json"])) for job in _working(store)):
+            raise Busy("This is being worked on from another page. Wait until it is done, then try again.")
         if last and last["state"] == INTERRUPTED:
             store.execute("UPDATE background_jobs SET state = ? WHERE id = ?", (INTERRUPTED, last["id"]))
             _lock_path(store, last["id"]).unlink(missing_ok=True)
         job_id = store.execute(
-            "INSERT INTO background_jobs (place, task, state, started_at) VALUES (?, ?, ?, ?)",
-            (place, task, WORKING, now()),
+            "INSERT INTO background_jobs (place, task, state, uses_json, started_at) VALUES (?, ?, ?, ?, ?)",
+            (place, task, WORKING, json.dumps(uses), now()),
         ).lastrowid
         lock = _lock(_lock_path(store, job_id))
+        store.when_it_ends(lambda is_committed: _begin(store, job_id, work, lock) if is_committed else lock.close())
+    return job_id
+
+
+def _begin(store: Store, job_id: int, work: Callable, lock: TextIO) -> None:
     stopping = threading.Event()
     thread = threading.Thread(target=_run, args=(store, job_id, work, lock, stopping), daemon=True)
     _jobs[:] = [job for job in _jobs if job.thread.is_alive()] + [Job(thread, stopping)]
     thread.start()
-    return job_id
+
+
+def _working(store: Store) -> list[dict]:
+    rows = store.all("SELECT id, uses_json FROM background_jobs WHERE state = ?", (WORKING,))
+    return [row for row in rows if _is_locked(_lock_path(store, row["id"]))]
 
 
 def latest(store: Store, place: str) -> dict | None:
