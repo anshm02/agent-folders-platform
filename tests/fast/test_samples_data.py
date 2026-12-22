@@ -248,11 +248,22 @@ def test_the_playbook_says_what_each_colour_rests_on():
             assert all(words.lower() in text for words in says), (title, tier, text)
 
 
+def contract_section(case, number):
+    contract = own_inputs("review-contract", case)["contracts/saas_agreement.md"].read_text("utf-8")
+    found = re.search(rf"^{re.escape(number)} .+(?:\n(?!\n|\d+\.\d).+)*", contract, re.MULTILINE)
+    return " ".join(found[0].split()).lower()
+
+
+@pytest.mark.parametrize("case", CONTRACTS["review-contract"]["cases"])
+def test_only_indirect_damages_are_excluded(case):
+    wanted, clause = CONTRACTS["review-contract"]["excluded_damages"], contract_section(case, "10.2")
+    assert all(words in clause for words in wanted["says"]), clause
+    assert not [words for words in wanted["lacks"] if words in clause], clause
+
+
 @pytest.mark.parametrize("case", CONTRACTS["review-contract"]["compliant_indemnity"]["cases"])
 def test_a_compliant_indemnity_is_not_too_broad(case):
-    wanted = CONTRACTS["review-contract"]["compliant_indemnity"]
-    contract = own_inputs("review-contract", case)["contracts/saas_agreement.md"].read_text("utf-8")
-    clause = " ".join(re.search(r"^9\.2 .+(?:\n(?!\n|\d+\.\d).+)*", contract, re.MULTILINE)[0].split()).lower()
+    wanted, clause = CONTRACTS["review-contract"]["compliant_indemnity"], contract_section(case, "9.2")
     assert all(words in clause for words in wanted["says"]), clause
     assert not [words for words in wanted["lacks"] if words.lower() in clause], clause
 
