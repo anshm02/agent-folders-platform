@@ -1,6 +1,6 @@
 LARKMEAD LUNG CLINIC, 61 Harbor Terrace, Port Almira, CA
 PULMONARY FUNCTION TEST
-Patient: Leopold Varnisch    Born: 1957-04-22    Member ID: TST-4471-KD
+Patient: Leopold Varnisch    Born: 1957-04-22    Member ID: HMK-4471-KD
 Date: 2026-11-12    Quality: acceptable and repeatable
 
 After bronchodilator    Measured    Predicted    Of predicted

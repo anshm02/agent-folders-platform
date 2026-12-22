@@ -17,8 +17,8 @@ files:
   from: files/saas_agreement.md
 expected: |
   The provider will hold names, home addresses and sick days of our staff, but the contract has no data
-  processing agreement. That is RED. It goes to the Privacy Counsel, and nobody signs before she agrees. The
-  other clauses are fine.
+  processing agreement. That is RED. It goes to the Privacy Counsel, and nobody signs before she agrees.
+  Everything else that the playbook covers is fine.
 criteria:
 - id: used
   text: The review skill was used

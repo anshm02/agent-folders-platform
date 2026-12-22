@@ -193,7 +193,7 @@ The amount to be invested (EUR 2,500,000) comes from retained earnings.
 Auditor: Mulgrave Thorne, chartered accountants. Opinion: unqualified.
 """,
         ),
-        "06_w8ben_e.txt": w8ben_e("Calder Quay Holdings Ltd", "Ireland", QUAY, "2026-11-12", "(blank)", "(blank)"),
+        "06_w8ben_e.txt": w8ben_e("Calder Quay Holdings Ltd", "Ireland", QUAY, "2026-11-12", "", ""),
     },
     "clean-individual": {
         "01_passport.txt": passport("Nerys Oakhollow", "1985-06-02", "US", "2021-03-15", "2031-03-14", "X41882307"),

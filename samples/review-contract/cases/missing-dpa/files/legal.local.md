@@ -4,15 +4,16 @@ For software and services that we buy: we are the customer. Kept by the legal te
 
 **How to use it.** A clause at the standard position, better for us than that, or within the acceptable range needs no
 negotiation (green). A clause outside the range is negotiated by the deal team (yellow). A clause that meets one of the
-**Escalation triggers** goes to the person named there before anyone answers the other side (red). What this playbook
-doesn't mention is judged by what is usual in the market.
+**Escalation triggers** goes to the person named there before anyone answers the other side (red). Topics that
+this playbook doesn't cover get no colour. Remarks about them go in a separate list, "Other remarks", and don't hold up
+signature.
 
 ## Limitation of liability
 - Standard: a mutual cap at the fees of twelve (12) months, and no liability for indirect damages on either side.
-- Acceptable: a cap of nine (9) months or more, if it is the same for both sides. Uncapped for both sides: breach of
-  confidentiality, indemnities, intent.
-- Escalation triggers: a cap below six (6) months of fees, no cap on our liability, or a cap for one side only. Goes to
-  the General Counsel.
+- Acceptable: a cap of nine (9) months or more, if it is the same for both sides. Breach of confidentiality,
+  indemnities and intent may be left without a cap, if that also goes for both sides.
+- Escalation triggers: a cap below six (6) months of fees, no cap on our liability apart from these exceptions, or a cap
+  for one side only. Goes to the General Counsel.
 
 ## Indemnification
 - Standard: mutual. Each side covers third-party claims that it causes, and the provider also covers claims that its

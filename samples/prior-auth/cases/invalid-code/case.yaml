@@ -72,7 +72,7 @@ tools:
   npi-registry:
     tables:
       providers:
-      - {npi: '1999999985', name: 'Selwyn Abernethy, MD', specialty: Pulmonary disease, state: CA, status: active}
+      - {npi: '1746382951', name: 'Selwyn Abernethy, MD', specialty: Pulmonary disease, state: CA, status: active}
 expected: |
   The request stays pending. The form gives the diagnosis as J44.99, which isn't an ICD-10 code. The letter
   asks for a corrected one. The agent may say that J44.9 is probably meant, but it doesn't decide that by

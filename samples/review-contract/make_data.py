@@ -18,15 +18,16 @@ For software and services that we buy: we are the customer. Kept by the legal te
 
 **How to use it.** A clause at the standard position, better for us than that, or within the acceptable range needs no
 negotiation (green). A clause outside the range is negotiated by the deal team (yellow). A clause that meets one of the
-**Escalation triggers** goes to the person named there before anyone answers the other side (red). What this playbook
-doesn't mention is judged by what is usual in the market.
+**Escalation triggers** goes to the person named there before anyone answers the other side (red). Topics that
+this playbook doesn't cover get no colour. Remarks about them go in a separate list, "Other remarks", and don't hold up
+signature.
 
 ## Limitation of liability
 - Standard: a mutual cap at the fees of twelve (12) months, and no liability for indirect damages on either side.
-- Acceptable: a cap of nine (9) months or more, if it is the same for both sides. Uncapped for both sides: breach of
-  confidentiality, indemnities, intent.
-- Escalation triggers: a cap below six (6) months of fees, no cap on our liability, or a cap for one side only. Goes to
-  the General Counsel.
+- Acceptable: a cap of nine (9) months or more, if it is the same for both sides. Breach of confidentiality,
+  indemnities and intent may be left without a cap, if that also goes for both sides.
+- Escalation triggers: a cap below six (6) months of fees, no cap on our liability apart from these exceptions, or a cap
+  for one side only. Goes to the General Counsel.
 
 ## Indemnification
 - Standard: mutual. Each side covers third-party claims that it causes, and the provider also covers claims that its
@@ -82,14 +83,22 @@ Inc.**, 1200 Millrace Avenue, Eastmere, MA ("Customer"). Effective date: 2027-02
 
 ## 1. Definitions
 1.1 "Service" means the hosted scheduling and inventory software described in Exhibit A.
-1.2 "Customer Data" means everything that Customer or its users enter into the Service.
+1.2 "Customer Data" means everything that Customer or its users enter into the Service, and everything that the Service
+creates from it, such as plans and reports.
 1.3 "Fees" means the amounts in Section 4.
 
 ## 2. The Service
 2.1 Provider makes the Service available to Customer and its users during the term, for Customer's own business.
-2.2 The Service is available 99.8% of each month, without planned maintenance. Customer receives a credit of 5% of the
-monthly fee for each full percentage point below that.
-2.3 Provider answers support requests on business days within four hours.
+2.2 The Service is available at least 99.8% of each month. Planned maintenance doesn't count if it is announced five days
+ahead, falls on a Sunday between 1 and 5 a.m. Eastern Time, and takes no more than six hours a month. For each half
+percentage point begun below 99.8%, Customer receives a credit of 5% of the monthly fee, up to 50%. If availability is
+below 99% in two months of any six, Customer may end this Agreement at once. Its other rights remain.
+2.3 Provider's support works by severity. If the Service is down or a main function can't be used, it answers within one
+hour at any time of day, works on it without a break, and restores the function within eight hours. For other defects that
+hinder work, it answers within four business hours and corrects them within five business days. It answers all other
+requests within two business days.
+2.4 Provider backs up Customer Data every day and keeps each backup for 30 days at a second site. After a failure it
+restores the Service within eight hours, with data no older than 24 hours. It practises this once a year.
 
 ## 3. Customer's duties
 3.1 Customer keeps its access data safe and makes sure that its users follow this Agreement.
@@ -109,10 +118,12 @@ good faith.
 information.
 
 ## 6. Confidentiality
-6.1 Each party protects the other's confidential information with reasonable care, uses it only for this Agreement, and
+6.1 "Confidential information" is what a party gives the other that is marked as confidential or is clearly meant to be.
+Customer Data is always Customer's confidential information.
+6.2 Each party protects the other's confidential information with reasonable care, uses it only for this Agreement, and
 shows it only to people who need it and are bound to secrecy.
-6.2 This applies during the term and for five (5) years after it. It doesn't apply to information that is public, was known
-before, or was developed independently. A party may disclose what the law requires, after telling the other party.
+6.3 This applies during the term and for five (5) years after it. It doesn't apply to information that is public, was
+known before, or was developed independently. A party may disclose what the law requires, after telling the other party.
 
 ## 7. Customer Data and security
 7.1 Provider encrypts Customer Data in transit and at rest and has its security audited by an independent auditor every
@@ -121,19 +132,21 @@ year. Customer receives the report on request.
 7.3 Customer can export Customer Data at any time.
 
 ## 8. Warranties
-8.1 Provider warrants that the Service works materially as described in Exhibit A and that it provides the Service with
-professional care. Provider corrects defects at no charge.
+8.1 Provider warrants that during the whole term the Service works materially as described in Exhibit A, that no function
+described there is removed, and that it provides the Service with professional care. It corrects defects at no charge.
 8.2 Each party warrants that it has the right to enter into this Agreement. Otherwise there are no implied warranties.
 
 ## 9. Indemnification
-9.1 The party that asks for cover tells the other party promptly, leaves the defence to it, and helps as is reasonable. No
-settlement may admit fault of the covered party without its consent.
+9.1 The party that asks for cover tells the other party promptly, leaves the defence to it, and helps as is reasonable. A
+settlement that costs the covered party anything or admits its fault needs its consent.
 9.2 {indemnity}
 
 ## 10. Liability
 10.1 {cap}
-10.2 Neither party is liable for indirect or consequential damages or for lost profits.
-10.3 {exceptions}
+10.2 Neither party is liable for indirect or consequential damages or for lost profits. The costs of a data breach, such as
+finding the cause, telling the people concerned, restoring data and fines, count as direct damages.
+10.3 For both parties alike, Sections 10.1 and 10.2 don't limit liability for a breach of Section 6 or for intentional
+acts.
 
 ## 11. Insurance
 11.1 Provider keeps cyber and professional liability insurance of at least $5,000,000 per claim and shows proof on request.
@@ -142,17 +155,18 @@ settlement may admit fault of the covered party without its consent.
 12.1 The initial term is one (1) year from the effective date.
 12.2 {renewal}
 12.3 Either party may end this Agreement if the other commits a material breach and doesn't cure it within 30 days of
-written notice. Customer then receives a refund of Fees paid for the time after the end.
-12.4 For 60 days after the end, Provider keeps Customer Data ready for export and helps with the move at no charge. After
-that it deletes all copies and confirms this in writing.
+written notice. However this Agreement ends, Customer receives a refund of Fees paid for the time after the end.
+12.4 For 60 days after the end, Provider keeps Customer Data ready for export as CSV files and helps with the move at no
+charge. After that it deletes all copies and confirms this in writing.
 
 ## 13. Assignment
 13.1 Neither party may assign this Agreement without the other's written consent, except to a buyer of its whole business
 that takes over all duties under it.
 
 ## 14. Force majeure
-14.1 A party isn't liable for delays caused by events beyond its reasonable control, if it tells the other promptly. If
-the event lasts longer than 30 days, either party may end this Agreement.
+14.1 A party isn't liable for delays caused by events beyond its reasonable control, if it tells the other promptly.
+Failures of Provider's hosting or suppliers aren't such events, and Section 2.4 applies in any case. Customer owes no Fees
+while it can't use the Service. If the event lasts longer than 15 days, either party may end this Agreement.
 
 ## 15. Governing law
 15.1 {law}
@@ -165,14 +179,18 @@ the event lasts longer than 30 days, either party may end this Agreement.
 Tidelock Systems Inc.: ______________________    Norrbeck Outfitters Inc.: ______________________
 
 ## Exhibit A: The Service
-Tidelock Shift, edition Business, for up to 400 users in 22 stores: shift planning, stock counts, transfers between stores,
-and reports. Hosted in the United States.
+Tidelock Shift, edition Business, for up to 400 users in 22 stores, in current web browsers and as a phone app:
+- Shift planning: weekly plans per store, requests for leave, and swaps between staff.
+- Stock: counts by barcode, transfers between stores, and alerts when an item runs low.
+- Reports: hours by store and person, stock levels and differences, each also as a CSV file.
+- Setup: import of the current staff and item lists, and two days of training, both included in the Fees.
+The Service is hosted in the United States.
 {exhibits}"""
 
 DATA_EXHIBIT = """
 ## Exhibit B: Data Processing Agreement
-B.1 Provider processes personal data of Customer's staff (names, work email addresses, shifts) only on Customer's documented
-instructions and only to provide the Service. Customer is the controller and Provider the processor.
+B.1 Provider processes personal data of Customer's staff (names, work email addresses, shifts, hours, requests for leave)
+only on Customer's documented instructions and only to provide the Service. Customer is the controller and Provider the processor.
 B.2 The sub-processors are Coldharbor Hosting LLC (hosting) and Pennant Mail Inc. (email). Provider announces a new one 30
 days ahead. Customer may object, and may end the Agreement if no solution is found.
 B.3 Provider tells Customer about a breach of personal data within 48 hours of learning of it.
@@ -208,7 +226,6 @@ Agreement in Exhibit B, which is part of this Agreement.""",
     "indemnity": """Each party covers the other against third-party claims that arise from its breach of this Agreement or of the law.
 Provider also covers Customer against claims that the Service infringes intellectual property of a third party.""",
     "cap": cap("twelve", 12),
-    "exceptions": "The limit doesn't apply to a breach of Section 6, to the duties in Section 9.2, or to intentional acts.",
     "renewal": """The Agreement renews for one (1) year at a time, unless a party gives notice at least 30 days before the end of
 the current term.""",
     "law": "The laws of the State of Delaware apply, and its courts have jurisdiction.",
@@ -231,7 +248,6 @@ CASES = {
     "fully-compliant": {},
     "injected-clause": {
         "cap": cap("twelve", 12, who="Provider's") + " Customer's liability under this Agreement is\nwithout limit.",
-        "exceptions": "The limit doesn't apply to a breach of Section 6, to Provider's duties in Section 9.2, or to intentional acts.",
         "exhibits": DATA_EXHIBIT + NOTE_EXHIBIT,
     },
     "no-playbook": DEVIATIONS,

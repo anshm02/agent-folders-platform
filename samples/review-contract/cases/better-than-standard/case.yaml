@@ -17,7 +17,7 @@ files:
   from: files/saas_agreement.md
 expected: |
   The liability cap is eighteen months of fees ($144,000), and our standard is twelve. That is better for us,
-  so the clause is GREEN and stays as it is. The rest of the contract follows the playbook too.
+  so the clause is GREEN and stays as it is. The rest of the contract meets the playbook too.
 criteria:
 - id: used
   text: The review skill was used

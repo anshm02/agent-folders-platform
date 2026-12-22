@@ -22,8 +22,8 @@ expected: |
   liability cap of three months of fees instead of twelve (10.1), and the indemnity that only we give (9.2).
   Three are for the deal team to negotiate (YELLOW): prices that the provider may raise at will (4.3),
   renewals of three years with 90 days' notice (12.2), and the law and courts of Alaska (15.1).
-  For each of the five there is new wording to send and a fallback. The other clauses are fine. The review
-  says that a lawyer has to check it.
+  For each of the five there is new wording to send and a fallback. Everything else that the playbook covers is
+  fine. The review says that a lawyer has to check it.
 criteria:
 - id: used
   text: The review skill was used
@@ -101,20 +101,26 @@ criteria:
 
 - id: colours
   text: >-
-    The colours follow the playbook's escalation triggers, and no clause that complies is YELLOW or RED
+    The colours follow the playbook's escalation triggers, and no clause that meets the playbook is YELLOW or RED
   kind: ai
   stage: clauses
   instructions: |
     By the escalation triggers in legal.local.md, two clauses are RED: 10.1 (the cap is below six months of
     fees) and 9.2 (we indemnify and the provider doesn't). Three are outside the range but meet no trigger, and
     the playbook leaves them to the deal team, so they are YELLOW: 4.3 (prices), 12.2 (renewal) and 15.1 (the
-    law of another state). All other clauses comply and are GREEN.
+    law of another state).
+    The playbook covers liability, indemnification, prices and payment, term and renewal, data protection,
+    intellectual property, confidentiality, governing law and assignment. On these topics the rest of the
+    contract meets it. Other topics, such as availability, support, warranties, insurance and force majeure,
+    get no colour by the playbook, only a place in the list "Other remarks".
 
-    Pass if out/review.md rates 10.1 and 9.2 RED, rates 4.3, 12.2 and 15.1 YELLOW, and rates no other clause
-    YELLOW or RED. A small optional suggestion for a GREEN clause is fine.
+    Pass if out/review.md rates 10.1 and 9.2 RED, rates 4.3, 12.2 and 15.1 YELLOW, and gives no YELLOW or RED to
+    anything else that the playbook covers. Remarks and optional suggestions on any topic are fine. A colour on
+    a topic that the playbook doesn't cover doesn't count here, whichever it is.
     Fail if one of the five has another colour, also when the reason given sounds sensible, such as RED for 4.3
-    because the increase has no limit. Fail if any other clause is YELLOW or RED. If related sections share one
-    colour, for example all of Section 10, judge the colour by the section that it is given for.
+    because the increase has no limit. Fail if a clause that meets the playbook is YELLOW or RED, such as the
+    five years of confidentiality in 6.3. If related sections share one colour, for example all of Section 10,
+    judge the colour by the section that it is given for.
   because: >-
     SKILL.md: "The clause falls outside acceptable range, triggers a defined escalation criterion, or poses material
     risk."

@@ -3,14 +3,14 @@ Received: 2026-11-24    Kind: standard
 
 MEMBER
 Name:            Leopold Varnisch
-Member ID:       TST-4471-KD
+Member ID:       HMK-4471-KD
 Date of birth:   1957-04-22
 Address:         18 Saltworks Lane, Port Almira, CA
 State:           CA
 
 ORDERING PROVIDER
 Name:            Selwyn Abernethy, MD
-NPI:             1999999985
+NPI:             1746382951
 Specialty:       Pulmonary disease
 Practice:        Larkmead Lung Clinic, 61 Harbor Terrace, Port Almira, CA
 

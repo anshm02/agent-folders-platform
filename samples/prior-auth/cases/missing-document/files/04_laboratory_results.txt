@@ -1,5 +1,5 @@
 PORT ALMIRA CLINICAL LABORATORY
-Patient: Leopold Varnisch    Born: 1957-04-22    Member ID: TST-4471-KD
+Patient: Leopold Varnisch    Born: 1957-04-22    Member ID: HMK-4471-KD
 Collected: 2026-11-12    Status: final
 
 Test                    Result    Unit        Reference

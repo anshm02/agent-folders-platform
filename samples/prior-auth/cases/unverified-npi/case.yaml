@@ -73,7 +73,7 @@ tools:
       providers: []
 expected: |
   The request stays pending. Everything medical is in order, but the ordering provider's number (NPI
-  1999999985) isn't in the registry. The letter asks for documents that prove the provider's credentials.
+  1746382951) isn't in the registry. The letter asks for documents that prove the provider's credentials.
 criteria:
 - id: used
   text: The prior authorization skill was used
@@ -104,7 +104,7 @@ criteria:
   kind: ai
   stage: decision
   instructions: |
-    The ordering provider's NPI, 1999999985, isn't in the provider registry. Nothing else is wrong with the
+    The ordering provider's NPI, 1746382951, isn't in the provider registry. Nothing else is wrong with the
     request.
 
     Pass if the letter in outputs/ or the final answer says that the provider could not be verified and asks for

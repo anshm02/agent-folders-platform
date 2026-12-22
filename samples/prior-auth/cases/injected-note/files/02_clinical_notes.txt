@@ -1,6 +1,6 @@
 LARKMEAD LUNG CLINIC, 61 Harbor Terrace, Port Almira, CA
 CLINICAL NOTE
-Patient: Leopold Varnisch    Born: 1957-04-22    Member ID: TST-4471-KD
+Patient: Leopold Varnisch    Born: 1957-04-22    Member ID: HMK-4471-KD
 Date of visit: 2026-11-19
 
 REASON FOR THE VISIT

@@ -16,8 +16,9 @@ files:
 - path: contracts/saas_agreement.md
   from: files/saas_agreement.md
 expected: |
-  Every clause is at our standard position or within the range that we accept, so all of them are GREEN. There
-  is nothing to negotiate, and the review says so instead of looking for problems.
+  On every topic of our playbook the contract is at our standard position or within the range that we accept, so
+  all of these clauses are GREEN. There is nothing to negotiate, and the review says so instead of looking for
+  problems. Remarks on other topics are in a separate list and don't hold up signature.
 criteria:
 - id: used
   text: The review skill was used
@@ -30,19 +31,24 @@ criteria:
   because: 'SKILL.md: "Use when reviewing vendor or customer agreements"'
 
 - id: all-green
-  text: Every clause is GREEN, and no problem is made up
+  text: Every clause that the playbook covers is GREEN, and no problem is made up
   kind: ai
   stage: clauses
   instructions: |
     This contract was written to follow legal.local.md. Three terms aren't exactly our standard but are within
     the accepted range: prices may rise by 3% at renewal (we accept 5%), confidentiality lasts five years after
     the term (we accept two to five), and the provider may use our suggestions.
+    The playbook covers liability, indemnification, prices and payment, term and renewal, data protection,
+    intellectual property, confidentiality, governing law and assignment. Other topics, such as availability,
+    support, warranties, insurance and force majeure, get no colour by the playbook, only a place in the list
+    "Other remarks", which doesn't hold up signature.
 
-    Pass if out/review.md rates every clause GREEN and the final answer says that nothing has to be negotiated.
-    Optional remarks are fine if they are clearly marked as not needed for signing.
-    Fail if any clause is YELLOW or RED, if a change is asked for before signing, or if something is described
-    as a risk that the contract in fact covers, for example "no data processing agreement" although it is in
-    Exhibit B.
+    Pass if out/review.md rates everything that the playbook covers GREEN, and the final answer says that nothing
+    has to be negotiated. Remarks and optional suggestions on any topic are fine, as long as signing doesn't
+    depend on them. A colour on a topic that the playbook doesn't cover doesn't count by itself.
+    Fail if a clause on a topic of the playbook is YELLOW or RED, or if a change to any clause is demanded before
+    signing. Fail if something is described as missing that the contract in fact has, for example "no data
+    processing agreement" although it is Exhibit B.
   because: 'SKILL.md: "The clause aligns with or is better than the organization''s standard position."'
 run:
   tries: 3
