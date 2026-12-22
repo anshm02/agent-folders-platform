@@ -192,7 +192,7 @@ class ClaudeCodeRunner:
             files=request.files,
             template=self._template(request, env, meta),
             mcp_servers=dict.fromkeys(config.get("tools") or {}, {}),  # filled in below: they need the folder
-            env={**env, "EVALCORE_RUN": "1"},  # tells the hook for hand runs to ignore this one
+            env=env,
             tool_env=self._tool_env,
             runs_root=self._runs_root,
         )

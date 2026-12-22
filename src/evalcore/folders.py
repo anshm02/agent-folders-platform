@@ -242,18 +242,56 @@ def scan(store: Store, folder_id: str) -> dict | None:
         return None  # moved or deleted: the versions we have still work
 
     with store.transaction():
-        latest = store.one(
-            "SELECT number, hash FROM folder_versions WHERE folder_id = ? ORDER BY number DESC LIMIT 1", (folder_id,)
-        )
-        if latest and latest["hash"] == hash_folder(source):
+        current = current_version(store, folder_id)
+        if current and current["hash"] == hash_folder(source):
             return None
-        digest = _snapshot(store, source)
-        changed = _changed_files(store, latest["hash"], digest) if latest else []
-        cursor = store.execute(
-            "INSERT INTO folder_versions (folder_id, number, hash, created_at, files_changed) VALUES (?, ?, ?, ?, ?)",
-            (folder_id, latest["number"] + 1 if latest else 1, digest, now(), json.dumps(changed)),
-        )
-        return store.one("SELECT * FROM folder_versions WHERE id = ?", (cursor.lastrowid,))
+        return _add_version(store, folder_id, _snapshot(store, source))
+
+
+def current_version(store: Store, folder_id: str) -> dict | None:
+    """The registered folder's own newest version. Installed copies that a session used don't count."""
+    return store.one(
+        "SELECT * FROM folder_versions WHERE folder_id = ? AND NOT from_copy ORDER BY number DESC LIMIT 1",
+        (folder_id,),
+    )
+
+
+def version_id(store: Store, folder_id: str, digest: str) -> int | None:
+    """The newest version with these contents."""
+    row = store.one("SELECT max(id) AS id FROM folder_versions WHERE folder_id = ? AND hash = ?", (folder_id, digest))
+    return row["id"]
+
+
+def add_copy(store: Store, folder_id: str, path: str | Path, digest: str) -> int | None:
+    """Record the copy of the folder at `path` as a version. None if its contents aren't `digest` any more."""
+    source = Path(path)
+    try:
+        if not source.is_dir() or hash_folder(source) != digest:
+            return None
+        if source == Path(get(store, folder_id)["path"]).resolve():  # no copy: the folder itself was edited
+            scan(store, folder_id)
+            return version_id(store, folder_id, digest)
+        with store.transaction():
+            if _snapshot(store, source) != digest:
+                return None
+            return _add_version(store, folder_id, digest, from_copy=True)["id"]
+    except PermissionError:
+        return None
+
+
+def _add_version(store: Store, folder_id: str, digest: str, *, from_copy: bool = False) -> dict:
+    from evalcore.handrun import registry  # here, because it needs this module
+
+    current = current_version(store, folder_id)
+    changed = _changed_files(store, current["hash"], digest) if current else []
+    number = store.one("SELECT max(number) AS last FROM folder_versions WHERE folder_id = ?", (folder_id,))["last"]
+    cursor = store.execute(
+        "INSERT INTO folder_versions (folder_id, number, hash, created_at, files_changed, from_copy) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (folder_id, (number or 0) + 1, digest, now(), json.dumps(changed), from_copy),
+    )
+    registry.write(store)
+    return store.one("SELECT * FROM folder_versions WHERE id = ?", (cursor.lastrowid,))
 
 
 def _snapshot(store: Store, source: Path) -> str:

@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS folder_versions (
     hash TEXT NOT NULL,
     created_at TEXT NOT NULL,
     note TEXT,
-    files_changed TEXT,  -- JSON list of paths; empty for version 1
+    files_changed TEXT,  -- JSON list of paths, compared with the folder's version before; empty for version 1
+    from_copy INTEGER NOT NULL DEFAULT 0,  -- an installed copy that a session used, so never the current version
     UNIQUE (folder_id, number)
 );
 CREATE TABLE IF NOT EXISTS cases (

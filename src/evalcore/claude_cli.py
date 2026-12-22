@@ -19,6 +19,7 @@ from pathlib import Path
 
 SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
 SWITCHES = {
+    "EVALCORE_RUN": "1",  # tells the hook for hand runs to ignore this session
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
     "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
     "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS": "1",

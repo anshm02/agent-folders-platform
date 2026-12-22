@@ -23,6 +23,7 @@ PROMPTLY_S = 30
 GONE_WITHIN_S = 5  # a killed process is listed until the system clears it
 CREDENTIALS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN"]
 SWITCHES = {
+    "EVALCORE_RUN": "1",  # tells the hook for hand runs to ignore this session
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
     "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
     "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS": "1",
@@ -524,6 +525,12 @@ def test_ask_returns_the_structured_answer_and_its_cost(ask, fake):
     # Input counts what was read from and written to the cache, as in the trace.
     assert (answer.tokens_in, answer.tokens_out) == (10 + 200 + 3000, 45)
     assert (answer.error, answer.rate_limit) == (None, None)
+
+
+def test_ask_tells_the_hook_for_hand_runs_to_ignore_it(ask, fake):
+    ask(extra_env={**fake.extra, "EVALCORE_RUN": "0"})
+
+    assert fake.call()["env"]["EVALCORE_RUN"] == "1"
 
 
 def test_ask_returns_plain_text_without_a_schema(ask, fake):
