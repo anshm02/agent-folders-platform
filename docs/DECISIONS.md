@@ -53,3 +53,4 @@
 | 49 | A hand run is graded with "Check run": against a test of the same folder, or against checks drafted from the run itself | The spec grades real use only on demand, and a hand run has no acceptance criteria of its own. Your own request stays the task the grader reads. |
 | 50 | "Failed only" goes by each test's own latest result, as the results page does | Otherwise, after rerunning one of two failed tests, the other would silently drop out of "Failed only". |
 | 51 | A try counts only when every criterion has a grade. If the grader can't answer one, nothing of that grading is stored and the try shows as "not graded" | Half a set of grades could look like a pass. |
+| 52 | A person's verdict belongs to a run and to the criterion as it was worded | If a criterion is reworded, or a hand run is checked against another test, the old verdict may not fit the new wording. |
