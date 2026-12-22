@@ -24,6 +24,10 @@ def contents(root):
     return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
+def is_executable(path):
+    return bool(path.stat().st_mode & 0o100)
+
+
 def versions(store, folder_id):
     return store.all("SELECT * FROM folder_versions WHERE folder_id = ? ORDER BY number", (folder_id,))
 
@@ -34,6 +38,24 @@ def source(tmp_path):
         tmp_path / "source",
         {"SKILL.md": SKILL, "references/style.md": "Be brief.\n", "assets/logo.bin": b"\x00\xff\x10"},
     )
+
+
+def snapshot_of(store, folder_id):
+    return store.path("versions", versions(store, folder_id)[-1]["hash"])
+
+
+@pytest.fixture
+def lock():
+    """Makes a directory unreadable until the test ends."""
+    locked = []
+
+    def make_unreadable(directory):
+        locked.append((directory, directory.stat().st_mode))
+        directory.chmod(0)
+
+    yield make_unreadable
+    for directory, mode in locked:
+        directory.chmod(mode)
 
 
 # --- hash_folder
@@ -74,6 +96,22 @@ def test_hash_ignores_junk(source, junk):
     assert folders.hash_folder(source) == before
 
 
+def test_hash_changes_with_the_owner_execute_bit(source):
+    script = source / "references/style.md"
+    script.chmod(0o644)
+    before = folders.hash_folder(source)
+    script.chmod(0o744)
+    assert folders.hash_folder(source) != before
+    script.chmod(0o644)
+    assert folders.hash_folder(source) == before
+
+
+def test_hash_includes_a_linked_directory_inside_the_folder(source):
+    before = folders.hash_folder(source)
+    (source / "shared").symlink_to("references")
+    assert folders.hash_folder(source) != before
+
+
 def test_hash_does_not_read_through_symlinks_that_leave_the_folder(source, tmp_path):
     outside = make_tree(tmp_path / "outside", {"secret.txt": "one", "dir/deep.txt": "one"})
     (source / "file-link").symlink_to(outside / "secret.txt")
@@ -102,10 +140,92 @@ def test_snapshot_leaves_out_what_outside_symlinks_point_to(store, source, tmp_p
     (source / "dir-link").symlink_to(outside)
     folders.register(store, source, folder_id="tidy")
 
-    snapshot = store.path("versions", versions(store, "tidy")[0]["hash"])
-    assert (snapshot / "SKILL.md").is_file()
-    copied = [p for p in snapshot.rglob("*") if p.is_file() and not p.is_symlink()]
-    assert not [p for p in copied if b"TOP SECRET" in p.read_bytes()]
+    found = {p.relative_to(snapshot_of(store, "tidy")).as_posix(): p for p in snapshot_of(store, "tidy").rglob("*")}
+    assert "SKILL.md" in found
+    assert not [rel for rel, path in found.items() if path.is_symlink()]
+    assert not [rel for rel in found if rel.startswith(("file-link", "dir-link"))]
+
+
+def test_links_inside_the_folder_are_snapshotted_as_real_files(store, source):
+    (source / "alias.md").symlink_to("references/style.md")
+    (source / "shared").symlink_to("references")
+    folders.register(store, source, folder_id="tidy")
+
+    snapshot = snapshot_of(store, "tidy")
+    assert not [p for p in snapshot.rglob("*") if p.is_symlink()]
+    assert contents(snapshot) == {
+        "SKILL.md": SKILL.encode(),
+        "assets/logo.bin": b"\x00\xff\x10",
+        "references/style.md": b"Be brief.\n",
+        "alias.md": b"Be brief.\n",
+        "shared/style.md": b"Be brief.\n",
+    }
+
+
+def test_a_link_loop_is_not_followed_round_and_round(store, source):
+    (source / "references/loop").symlink_to("..")
+    folders.register(store, source, folder_id="tidy")
+
+    found = contents(snapshot_of(store, "tidy"))
+    assert {"SKILL.md", "assets/logo.bin", "references/style.md"} <= found.keys()
+    assert not [rel for rel in found if rel.count("loop") > 1]
+
+
+def test_register_records_nothing_when_a_subfolder_is_unreadable(store, source, lock):
+    lock(source / "references")
+    with pytest.raises((OSError, ValueError)):
+        folders.register(store, source, folder_id="tidy")
+    assert folders.list_all(store) == []
+    assert versions(store, "tidy") == []
+
+
+def test_a_failed_copy_leaves_nothing_and_a_retry_is_complete(store, source, monkeypatch):
+    real_copy, calls = shutil.copy2, []
+
+    def fail_on_the_second_file(*args, **kwargs):
+        calls.append(args)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        return real_copy(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "copy2", fail_on_the_second_file)
+        with pytest.raises(OSError, match="disk full"):
+            folders.register(store, source, folder_id="tidy")
+    assert not store.path("versions", folders.hash_folder(source)).exists()
+    assert folders.list_all(store) == []
+    assert versions(store, "tidy") == []
+
+    folders.register(store, source, folder_id="tidy")
+    assert contents(snapshot_of(store, "tidy")) == contents(source)
+
+
+def test_hash_matches_the_snapshot_when_the_source_is_edited_during_the_copy(store, source, monkeypatch):
+    real_copy, before = shutil.copy2, folders.hash_folder(source)
+
+    def edit_then_copy(*args, **kwargs):
+        for rel in ("SKILL.md", "references/style.md"):
+            with (source / rel).open("a") as file:
+                file.write("edited\n")
+        return real_copy(*args, **kwargs)
+
+    monkeypatch.setattr(shutil, "copy2", edit_then_copy)
+    folders.register(store, source, folder_id="tidy")
+
+    [version] = versions(store, "tidy")
+    assert version["hash"] != before  # the edit really landed in the copy
+    assert version["hash"] == folders.hash_folder(store.path("versions", version["hash"]))
+
+
+def test_register_refuses_to_reuse_an_altered_snapshot(store, source, tmp_path):
+    folders.register(store, source, folder_id="tidy")
+    (snapshot_of(store, "tidy") / "SKILL.md").write_text("tampered")
+    twin = tmp_path / "twin"
+    shutil.copytree(source, twin)
+    with pytest.raises((OSError, ValueError, RuntimeError)):
+        folders.register(store, twin, folder_id="twin")
+    assert [row["id"] for row in folders.list_all(store)] == ["tidy"]
+    assert versions(store, "twin") == []
 
 
 def test_registering_a_symlink_to_a_folder_snapshots_the_real_contents(store, source, tmp_path):
@@ -188,6 +308,50 @@ def test_going_back_to_old_contents_is_a_new_version_on_the_old_snapshot(store, 
     first, second, third = versions(store, "tidy")
     assert third["hash"] == first["hash"] != second["hash"]
     assert {p.name for p in store.path("versions").iterdir()} == {first["hash"], second["hash"]}
+
+
+def test_scan_records_a_changed_execute_bit_and_the_snapshot_keeps_it(store, source):
+    script = source / "references/style.md"
+    script.chmod(0o644)
+    folders.register(store, source, folder_id="tidy")
+    first = snapshot_of(store, "tidy")
+    script.chmod(0o755)
+
+    row = folders.scan(store, "tidy")
+
+    assert row is not None and row["number"] == 2
+    assert json.loads(row["files_changed"]) == ["references/style.md"]
+    assert is_executable(snapshot_of(store, "tidy") / "references/style.md")
+    assert not is_executable(first / "references/style.md")
+
+
+def test_scan_records_nothing_when_a_subfolder_is_unreadable(store, source, lock):
+    folders.register(store, source, folder_id="tidy")
+    lock(source / "references")
+    with pytest.raises((OSError, ValueError)):
+        folders.scan(store, "tidy")
+    assert len(versions(store, "tidy")) == 1
+
+
+@pytest.mark.parametrize(
+    "alter",
+    [
+        pytest.param(lambda d: (d / "SKILL.md").write_text("tampered"), id="edited"),
+        pytest.param(lambda d: (d / "assets/logo.bin").unlink(), id="file-missing"),
+        pytest.param(lambda d: (d / "extra.md").write_text("x"), id="file-added"),
+    ],
+)
+def test_scan_refuses_to_reuse_an_altered_snapshot(store, source, alter):
+    folders.register(store, source, folder_id="tidy")
+    first = snapshot_of(store, "tidy")
+    (source / "SKILL.md").write_text(SKILL + "More.\n")
+    folders.scan(store, "tidy")
+    alter(first)
+    (source / "SKILL.md").write_text(SKILL)  # back to the contents of version 1
+
+    with pytest.raises((OSError, ValueError, RuntimeError)):
+        folders.scan(store, "tidy")
+    assert len(versions(store, "tidy")) == 2
 
 
 def test_scan_survives_a_source_folder_that_is_gone(store, source):

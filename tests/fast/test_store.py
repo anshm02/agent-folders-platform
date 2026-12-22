@@ -97,6 +97,20 @@ def test_concurrent_writes_from_eight_threads_all_land(tmp_path):
     assert folder_ids(Store(tmp_path / "data")) == expected
 
 
+def test_eight_threads_can_open_the_same_fresh_directory_at_once(tmp_path):
+    for round_no in range(20):
+        data = tmp_path / f"data-{round_no}"
+        barrier = threading.Barrier(8)
+
+        def open_and_write(thread, data=data, barrier=barrier):
+            barrier.wait(timeout=10)
+            add_folder(Store(data), f"t{thread}")
+
+        with ThreadPoolExecutor(8) as pool:
+            list(pool.map(open_and_write, range(8)))
+        assert folder_ids(Store(data)) == {f"t{thread}" for thread in range(8)}
+
+
 def test_rollback_in_one_thread_does_not_lose_another_threads_write(store):
     other = threading.Thread(target=add_folder, args=(store, "other-thread"))
     with pytest.raises(RuntimeError):
