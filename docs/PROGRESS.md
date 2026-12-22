@@ -6,10 +6,10 @@
 | faketools | merged |
 | trace | merged |
 | claude-cli (with workspace) | merged; both live isolation tests pass on 99767c6 |
-| runner-jobs | review round 1: six findings, tests for the fixes being written |
+| runner-jobs | review round 2: two findings and three small ones, all accepted; tests, then fixes, then the lead checks |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
-| grader | 144 tests committed (ea14359; 41 deliberate breaks all caught); being built |
+| grader | review round 1: ten findings, all accepted; tests for the fixes being written |
 | everything after | see `PLAN.md` and `SLICES.md` |
 
 **How the lead works**
