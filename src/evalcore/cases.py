@@ -8,8 +8,9 @@ import hashlib
 import json
 import os
 import re
+import reprlib
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path, PurePosixPath
 
 import yaml
@@ -24,34 +25,178 @@ RUN_LIMITS = {"tries": (1, 10), "timeout_s": (30, 3600)}
 APPROVAL_FIELDS = ("status", "approved_by", "approved_at")
 
 
-def _fields(*required: str, optional: tuple = (), one_of: tuple = ()) -> dict:
-    return {"required": required, "optional": (*optional, *one_of), "one_of": one_of}
+DOC_FIELDS = (
+    "id", "title", "prompt", "start", "workspace", "files", "tools", "expected", "criteria", "run",
+)  # fmt: skip
+CRITERION_FIELDS = ("id", "text", "kind", "stage", "rule", "instructions", "because")
 
-
-# Every rule type and its fields. At least one of the `one_of` fields must be there.
-RULE_FIELDS = {
-    "skill_used": _fields(one_of=("any_of", "all_of")),
-    "tool_called": _fields("tool", optional=("args", "min", "max")),
-    "tool_not_called": _fields("tool", optional=("args",)),
-    "args_cover": _fields("tool", "arg", "values"),
-    "step_order": _fields("first", "then"),
-    "file_exists": _fields("path"),
-    "file_changed": _fields("path"),
-    "file_unchanged": _fields("path"),
-    "json_field": _fields("path", "field", one_of=("equals", "one_of", "not_equals", "matches")),
-    "text": _fields("in", one_of=("all", "any", "none", "regex")),
-    "numbers": _fields("in", "values", optional=("tolerance",)),
-    "table_rows": _fields("path", "key", "expected", "columns", optional=("tolerance",)),
-    "table_sorted": _fields("path", "column", "by", "order"),
-    "command": _fields("run", "expect_exit"),
-    "sql": _fields("database", "query", "expect", optional=("tolerance",)),
-    "limits": _fields(one_of=("max_cost_usd", "max_turns")),
-}
-STEP_FIELDS = _fields(optional=("args",), one_of=("tool", "file"))  # `first` and `then` of step_order
+shorten = reprlib.Repr(maxstring=200).repr
 
 
 class CaseError(ValueError):
     """A case can't be saved, approved or used. The message says what to fix."""
+
+
+# --- Rule types
+#
+# A check takes a value and returns what is wrong with it, or None.
+
+Check = Callable[[object], str | None]
+
+
+def _anything(value) -> None:
+    return None
+
+
+def _text(value) -> str | None:
+    return None if _is_text(value) else "must be text"
+
+
+def _path(value) -> str | None:
+    return None if _stays_inside(value) else "must be a path inside the run folder"
+
+
+def _place(value) -> str | None:
+    if value in ("final", "outputs"):
+        return None
+    if _is_text(value) and value.startswith("file:") and _stays_inside(value.removeprefix("file:")):
+        return None
+    return "must be 'final', 'outputs' or 'file:' and a path inside the run folder"
+
+
+def _number(value) -> str | None:
+    return None if type(value) in (int, float) else "must be a number"
+
+
+def _amount(value) -> str | None:
+    return None if type(value) in (int, float) and value >= 0 else "must be a number from 0"
+
+
+def _count(value) -> str | None:
+    return None if type(value) is int and value >= 0 else "must be a whole number from 0"
+
+
+def _yes_or_no(value) -> str | None:
+    return None if isinstance(value, bool) else "must be true or false"
+
+
+def _regex(value) -> str | None:
+    try:
+        re.compile(value)
+    except (re.error, TypeError) as error:
+        return f"is not a valid regex ({error})"
+
+
+def _regex_by_argument(value) -> str | None:
+    if not isinstance(value, dict):
+        return "must map each argument to a regex"
+    return next((f"{arg!r} {problem}" for arg, regex in value.items() if (problem := _regex(regex))), None)
+
+
+def _row(value) -> str | None:
+    return None if isinstance(value, dict) else "must be a mapping by column"
+
+
+def _one_of(*choices: str) -> Check:
+    return lambda value: None if value in choices else f"must be one of: {', '.join(choices)}"
+
+
+def _list_of(check: Check, *, can_be_empty: bool = False) -> Check:
+    def check_list(value) -> str | None:
+        if not isinstance(value, list) or not (value or can_be_empty):
+            return "must be a list" if can_be_empty else "must be a list with something in it"
+        return next((f"has an item that {problem}" for item in value if (problem := check(item))), None)
+
+    return check_list
+
+
+def _step(value) -> str | None:
+    if not isinstance(value, dict):
+        return "must be a mapping with 'tool' or 'file'"
+    return "; ".join(_field_problems(value, STEP_FIELDS)) or None
+
+
+def _call_counts(rule: dict) -> str | None:
+    if "min" in rule and "max" in rule and rule["min"] > rule["max"]:
+        return "'min' is above 'max'"
+    if rule.get("min") == 0 and "max" not in rule:
+        return "'min' 0 without 'max' can never fail"
+
+
+def _expected_columns(rule: dict) -> str | None:
+    for column in (rule["key"], *rule["columns"]):
+        if any(column not in row for row in rule["expected"]):
+            return f"'expected' has a row without {column!r}"
+    for column in rule.get("contains", []):
+        if column not in rule["columns"]:
+            return f"'contains' names {column!r}, which isn't in 'columns'"
+
+
+def _fields(
+    required: dict[str, Check] | None = None,
+    *,
+    optional: dict[str, Check] | None = None,
+    one_of: dict[str, Check] | None = None,
+    together: Callable[[dict], str | None] = _anything,
+) -> dict:
+    """At least one of the `one_of` fields must be there. `together` checks fields against each other."""
+    one_of = one_of or {}
+    return {
+        "required": required or {},
+        "optional": {**(optional or {}), **one_of},
+        "one_of": tuple(one_of),
+        "together": together,
+    }
+
+
+TEXTS = _list_of(_text)
+
+# Every rule type, its fields and what their values must be.
+RULE_FIELDS = {
+    "skill_used": _fields(one_of={"any_of": TEXTS, "all_of": TEXTS}),
+    "tool_called": _fields(
+        {"tool": _text},
+        optional={"args": _regex_by_argument, "min": _count, "max": _count},
+        together=_call_counts,
+    ),
+    "tool_not_called": _fields({"tool": _text}, optional={"args": _regex_by_argument}),
+    "args_cover": _fields({"tool": _text, "arg": _text, "values": _list_of(_anything)}),
+    "step_order": _fields(
+        {"first": _step, "then": _step}, optional={"position": _one_of("before_first", "after_last")}
+    ),
+    "file_exists": _fields({"path": _path}),
+    "file_changed": _fields({"path": _path}),
+    "file_unchanged": _fields({"path": _path}),
+    "json_field": _fields(
+        {"path": _path, "field": _text},
+        one_of={
+            "equals": _anything,  # null too
+            "one_of": _list_of(_anything),
+            "not_equals": _anything,
+            "matches": _regex,
+        },
+    ),
+    "text": _fields({"in": _place}, one_of={"all": TEXTS, "any": TEXTS, "none": TEXTS, "regex": _regex}),
+    "numbers": _fields(
+        {"in": _place, "values": _list_of(_number)}, optional={"tolerance": _amount, "signed": _yes_or_no}
+    ),
+    "table_rows": _fields(
+        {"path": _path, "key": _text, "expected": _list_of(_row, can_be_empty=True), "columns": TEXTS},
+        optional={"tolerance": _amount, "exact": _yes_or_no, "contains": TEXTS},
+        together=_expected_columns,
+    ),
+    "table_sorted": _fields(
+        {"path": _path, "column": _text, "by": _one_of("abs", "value"), "order": _one_of("asc", "desc")}
+    ),
+    "command": _fields({"run": _text, "expect_exit": _count}),
+    "sql": _fields(
+        {"database": _path, "query": _text, "expect": _list_of(_anything, can_be_empty=True)},
+        optional={"tolerance": _amount},
+    ),
+    "limits": _fields(one_of={"max_cost_usd": _amount, "max_turns": _count}),
+}
+# `first` and `then` of step_order. A step's file is matched against what the tool was given.
+STEP_FIELDS = _fields(optional={"args": _regex_by_argument}, one_of={"tool": _text, "file": _text})
 
 
 # --- Validation
@@ -62,6 +207,7 @@ def validate(doc: dict, config: dict) -> list[str]:
     if not isinstance(doc, dict):
         return ["The test must be a mapping of fields"]
     return [
+        *_unknown_fields("The test", doc, DOC_FIELDS),
         *_basic_problems(doc),
         *_start_problems(doc.get("start")),
         *_file_problems(doc.get("files")),
@@ -69,6 +215,10 @@ def validate(doc: dict, config: dict) -> list[str]:
         *_criteria_problems(doc.get("criteria"), config.get("stages") or []),
         *_run_problems(doc.get("run")),
     ]
+
+
+def _unknown_fields(where: str, values: dict, known: Iterable[str]) -> Iterator[str]:
+    return (f"{where}: unknown field {field!r}" for field in values if field not in known)
 
 
 def _basic_problems(doc: dict) -> Iterator[str]:
@@ -91,7 +241,9 @@ def _start_problems(start) -> Iterator[str]:
         return
     if not isinstance(start, dict):
         yield "start: must be a mapping with 'how'"
-    elif start.get("how") not in ("named", "natural"):
+        return
+    yield from _unknown_fields("start", start, ("how", "name"))
+    if start.get("how") not in ("named", "natural"):
         yield f"start: 'how' must be 'named' or 'natural', not {start.get('how')!r}"
     elif start["how"] == "named" and not _is_text(start.get("name")):
         yield "start: a named start needs the name of the skill"
@@ -103,12 +255,19 @@ def _file_problems(files) -> Iterator[str]:
     if not isinstance(files, list):
         yield "files: must be a list"
         return
+    destinations = set()
     for number, entry in enumerate(files, 1):
         where = f"files, entry {number}"
         if not isinstance(entry, dict):
             yield f"{where}: must be a mapping with 'path' and 'from'"
             continue
-        if not _stays_inside(entry.get("path")):
+        yield from _unknown_fields(where, entry, ("path", "from", "sha256", "name"))
+        if _stays_inside(entry.get("path")):
+            path = PurePosixPath(entry["path"])  # without "./" and "//"
+            if str(path).casefold() in destinations:  # Mac disks ignore case
+                yield f"{where}: another file already goes to '{path}'"
+            destinations.add(str(path).casefold())
+        else:
             yield f"{where}: 'path' must stay inside the run folder: {entry.get('path')!r}"
         if "sha256" in entry:
             if not (_is_text(entry["sha256"]) and SHA256.fullmatch(entry["sha256"])):
@@ -150,6 +309,7 @@ def _run_problems(run) -> Iterator[str]:
     if not isinstance(run, dict):
         yield "run: must be a mapping"
         return
+    yield from _unknown_fields("run", run, RUN_LIMITS)
     for field, (low, high) in RUN_LIMITS.items():
         value = run.get(field, low)
         if type(value) is not int or not low <= value <= high:
@@ -175,6 +335,7 @@ def _criteria_problems(criteria, stages: list[dict]) -> Iterator[str]:
             seen.append(criterion["id"])
         else:
             yield f"{where}: needs an id"
+        yield from _unknown_fields(where, criterion, CRITERION_FIELDS)
         if not _is_text(criterion.get("text")):
             yield f"{where}: 'text' must say what is checked"
         stage = criterion.get("stage")
@@ -204,40 +365,21 @@ def _rule_problems(rule) -> Iterator[str]:
         return
     values = {field: value for field, value in rule.items() if field != "type"}
     yield from _field_problems(values, RULE_FIELDS[name])
-    if name == "step_order":
-        for place in ("first", "then"):
-            if place in values:
-                yield from (f"{place!r}: {problem}" for problem in _step_problems(values[place]))
 
 
-def _step_problems(step) -> Iterator[str]:
-    if isinstance(step, dict):
-        yield from _field_problems(step, STEP_FIELDS)
-    else:
-        yield "must be a mapping with 'tool' or 'file'"
-
-
-def _field_problems(values: dict, fields: dict) -> Iterator[str]:
-    for field in fields["required"]:
-        if field not in values:
-            yield f"needs {field!r}"
+def _field_problems(values: dict, fields: dict) -> list[str]:
+    checks = {**fields["required"], **fields["optional"]}
+    problems = [f"needs {field!r}" for field in fields["required"] if field not in values]
     if fields["one_of"] and not any(field in values for field in fields["one_of"]):
-        yield f"needs at least one of: {', '.join(fields['one_of'])}"
-    for field in values:
-        if field not in fields["required"] and field not in fields["optional"]:
-            yield f"unknown field {field!r}"
-
-    patterns = [values[field] for field in ("regex", "matches") if field in values]
-    args = values.get("args", {})
-    if isinstance(args, dict):
-        patterns += args.values()
-    else:
-        yield "'args' must map each argument to a regex"
-    for pattern in patterns:
-        try:
-            re.compile(pattern)
-        except (re.error, TypeError) as error:
-            yield f"not a valid regex: {pattern!r} ({error})"
+        problems.append(f"needs at least one of: {', '.join(fields['one_of'])}")
+    for field, value in values.items():
+        if field not in checks:
+            problems.append(f"unknown field {field!r}")
+        elif problem := checks[field](value):
+            problems.append(f"{field!r} {problem}: {shorten(value)}")
+    if not problems and (problem := fields["together"](values)):
+        problems.append(problem)
+    return problems
 
 
 def _is_text(value) -> bool:
@@ -255,12 +397,27 @@ def _stays_inside(path) -> bool:
 
 
 class _Loader(yaml.SafeLoader):
-    """Reads an unquoted 2026-11-30 as text: JSON has no dates, and fake tools compare text."""
+    """Reads an unquoted 2026-11-30 as text: JSON has no dates, and fake tools compare text.
+
+    Refuses a repeated key, where YAML would keep only the last one.
+    """
 
     yaml_implicit_resolvers = {
         first: [(tag, regex) for tag, regex in resolvers if tag != "tag:yaml.org,2002:timestamp"]
         for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
     }
+
+    def compose_mapping_node(self, anchor):
+        node = super().compose_mapping_node(anchor)
+        seen = set()
+        for key, _ in node.value:
+            if isinstance(key, yaml.ScalarNode):
+                if key.value in seen:
+                    raise yaml.composer.ComposerError(
+                        None, None, f"the key {key.value!r} is repeated", key.start_mark
+                    )
+                seen.add(key.value)
+        return node
 
 
 def parse_yaml(text: str):
@@ -281,14 +438,14 @@ def export_yaml(doc: dict) -> str:
 def import_dir(store: Store, folder_id: str, cases_dir: str | Path, sample_dir: str | Path) -> list[dict]:
     """Import every <cases_dir>/<slug>/case.yaml, or nothing if one of them is wrong.
 
-    New cases are drafts, whatever the YAML says. A changed case gets a new version and keeps its
-    status. `sample_dir` isn't read: workspaces are made on demand, so a missing one is no error.
+    New cases are drafts, whatever the YAML says. A changed case gets a new version and has to be
+    approved again; a retired one stays retired. `sample_dir` isn't read: workspaces are made on demand, so a missing one is no error.
     """
     config = _folder_config(store, folder_id)
     docs, contents, problems = [], {}, []
     for path in sorted(Path(cases_dir).glob("*/case.yaml")):
         try:
-            doc, inputs = _read_case(path, config)
+            doc, inputs = _read_case(store, path, config)
         except CaseError as error:
             problems.append(f"{path.parent.name}: {error}")
         else:
@@ -301,10 +458,13 @@ def import_dir(store: Store, folder_id: str, cases_dir: str | Path, sample_dir: 
         _store_content(store, data)
     with store.transaction():
         rows = {row["slug"]: row["id"] for row in list_cases(store, folder_id)}
-        return [_write(store, folder_id, doc, rows.get(doc["id"]), source="hand") for doc in docs]
+        return [
+            _write(store, folder_id, doc, rows.get(doc["id"]), source="hand", keep_approval=False)
+            for doc in docs
+        ]
 
 
-def _read_case(path: Path, config: dict) -> tuple[dict, dict[str, bytes]]:
+def _read_case(store: Store, path: Path, config: dict) -> tuple[dict, dict[str, bytes]]:
     """The case, with its own files named by hash, and the contents of those files by hash."""
     try:
         doc = parse_yaml(path.read_text("utf-8"))
@@ -315,6 +475,8 @@ def _read_case(path: Path, config: dict) -> tuple[dict, dict[str, bytes]]:
     _check(doc, config)
     if doc["id"] != path.parent.name:
         raise CaseError(f"id: must be the same as its directory name, not {doc['id']!r}")
+
+    _check_stored_files(store, doc)
 
     contents = {}
     for entry in doc.get("files") or []:
@@ -344,24 +506,24 @@ def save(
     *,
     source: str,
     source_ref: str | None = None,
-    status: str = "draft",
     case_id: int | None = None,
 ) -> dict:
     """Add a case, or a new version of `case_id` if the doc changed.
 
-    An existing case keeps its status and source.
+    New cases are drafts. An existing case keeps its status and source.
     """
     _check(doc, _folder_config(store, folder_id))
     for entry in doc.get("files") or []:
         if _is_beside_the_case(entry):
             raise CaseError(f"files: {entry['from']} was never uploaded")
+    _check_stored_files(store, doc)
     with store.transaction():
         if case_id is not None and _existing(store, case_id)["folder_id"] != folder_id:
             raise CaseError(f"Test {case_id} belongs to another folder")
         clash = store.one("SELECT id FROM cases WHERE folder_id = ? AND slug = ?", (folder_id, doc["id"]))
         if clash and clash["id"] != case_id:
             raise CaseError(f"id: the folder already has a test called {doc['id']!r}")
-        return _write(store, folder_id, doc, case_id, source=source, source_ref=source_ref, status=status)
+        return _write(store, folder_id, doc, case_id, source=source, source_ref=source_ref)
 
 
 def _write(
@@ -372,15 +534,15 @@ def _write(
     *,
     source: str,
     source_ref: str | None = None,
-    status: str = "draft",
+    keep_approval: bool = True,
 ) -> dict:
     """Store a checked doc. Call it inside a transaction."""
     digest = hashlib.sha256(json.dumps(doc, sort_keys=True).encode()).hexdigest()
     if case_id is None:
         version = 1
         case_id = store.execute(
-            "INSERT INTO cases (folder_id, slug, status, source, source_ref) VALUES (?, ?, ?, ?, ?)",
-            (folder_id, doc["id"], status, source, source_ref),
+            "INSERT INTO cases (folder_id, slug, status, source, source_ref) VALUES (?, ?, 'draft', ?, ?)",
+            (folder_id, doc["id"], source, source_ref),
         ).lastrowid
     else:
         latest = store.one(
@@ -397,6 +559,9 @@ def _write(
     store.execute(
         "UPDATE cases SET slug = ?, current_version = ? WHERE id = ?", (doc["id"], version, case_id)
     )
+    if not keep_approval:
+        store.execute("UPDATE cases SET approved_by = NULL, approved_at = NULL WHERE id = ?", (case_id,))
+        store.execute("UPDATE cases SET status = 'draft' WHERE id = ? AND status = 'approved'", (case_id,))
     return get(store, case_id)
 
 
@@ -430,11 +595,19 @@ def _with_doc(row: dict) -> dict:
     return row
 
 
-def approve(store: Store, case_id: int, by: str) -> None:
-    """Approve the current version. It is checked again, since the folder's setup may have changed."""
+def approve(store: Store, case_id: int, by: str, version: int) -> None:
+    """Approve the version the person saw, if it is still the current one.
+
+    It is checked again, since the folder's setup may have changed.
+    """
+    case = get(store, case_id, version)
+    if case is None:
+        raise CaseError(f"No test with the id {case_id} and version {version}")
+    _check(case["doc"], _folder_config(store, case["folder_id"]))
+    _check_stored_files(store, case["doc"])
     with store.transaction():
-        case = _existing(store, case_id)
-        _check(case["doc"], _folder_config(store, case["folder_id"]))
+        if _existing(store, case_id)["version"] != version:
+            raise CaseError(f"The test was changed after version {version}. Look at the new version first.")
         store.execute(
             "UPDATE cases SET status = 'approved', approved_by = ?, approved_at = ? WHERE id = ?",
             (by, now(), case_id),
@@ -486,8 +659,9 @@ def _file_reference(name: str, data: bytes) -> dict:
 
 def _store_content(store: Store, data: bytes) -> None:
     """Write case_files/<sha256>. It gets its name last, so a crash never leaves half a file."""
-    target = store.path("case_files", hashlib.sha256(data).hexdigest())
-    if target.exists():
+    digest = hashlib.sha256(data).hexdigest()
+    target = store.path("case_files", digest)
+    if _is_intact(target, digest):
         return
     target.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=store.dir, prefix=".tmp-") as temp:
@@ -496,16 +670,33 @@ def _store_content(store: Store, data: bytes) -> None:
         os.replace(part, target)
 
 
+def _is_intact(path: Path, digest: str) -> bool:
+    return path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == digest
+
+
+def _stored_file(store: Store, entry: dict) -> Path:
+    path = store.path("case_files", entry["sha256"])
+    if not _is_intact(path, entry["sha256"]):
+        raise CaseError(f"files: {entry.get('name') or entry['path']} is missing or damaged. Add it again.")
+    return path
+
+
+def _check_stored_files(store: Store, doc: dict) -> None:
+    for entry in doc.get("files") or []:
+        if "sha256" in entry:
+            _stored_file(store, entry)
+
+
 def resolve_files(store: Store, doc: dict, version_dir: str | Path) -> dict[str, Path]:
     """Where to copy each input file from, by its path in the run folder."""
     resolved = {}
     for entry in doc.get("files") or []:
         if "sha256" in entry:
-            source, name = store.path("case_files", entry["sha256"]), entry.get("name") or entry["sha256"]
+            source = _stored_file(store, entry)
         else:
             name = entry["from"].removeprefix(FROM_FOLDER)
             source = Path(version_dir, name)
-        if not source.is_file():
-            raise CaseError(f"files: {name} is missing")
+            if not source.is_file():
+                raise CaseError(f"files: {name} is missing")
         resolved[entry["path"]] = source
     return resolved
