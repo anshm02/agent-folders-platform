@@ -171,10 +171,13 @@ def balances(rows: list[dict]) -> list[dict]:
     return list(found.values())
 
 
-def fx_rates() -> list[dict]:
+def fx_rates(case: str) -> list[dict]:
+    """One rate per currency, and a second one for the euro only where a break comes from it."""
     close = {"rate_date": TRADE_DATE, "source": "New York close"}
     rates = [{"currency": currency, "rate": rate, **close} for currency, rate in RATES.items()]
-    return [*rates, {"currency": "EUR", "rate": LONDON_EUR, "rate_date": TRADE_DATE, "source": "London 4 pm fixing"}]
+    if "BD-2011" in BREAKS[case]:
+        rates.append({"currency": "EUR", "rate": LONDON_EUR, "rate_date": TRADE_DATE, "source": "London 4 pm fixing"})
+    return rates
 
 
 def account_mapping() -> list[dict]:
@@ -196,7 +199,7 @@ def tools(case: str) -> dict:
         subledger = [NOT_RECEIVED, *(row for row in subledger if row["asset_class"] != EQUITY)]
         transactions = [row for row in transactions if row["security_id"].startswith("BD")]
     ledger = {"balances": balances(entries), "journal_entries": entries, "account_mapping": account_mapping()}
-    other = {"balances": subledger, "transactions": transactions, "fx_rates": fx_rates()}
+    other = {"balances": subledger, "transactions": transactions, "fx_rates": fx_rates(case)}
     return {"internal-gl": {"tables": ledger}, "subledger": {"tables": other}}
 
 

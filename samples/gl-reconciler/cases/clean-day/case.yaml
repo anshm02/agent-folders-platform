@@ -164,7 +164,6 @@ tools:
       - {currency: EUR, rate: 1.085, rate_date: '2026-11-30', source: New York close}
       - {currency: GBP, rate: 1.265, rate_date: '2026-11-30', source: New York close}
       - {currency: CHF, rate: 1.131, rate_date: '2026-11-30', source: New York close}
-      - {currency: EUR, rate: 1.0837, rate_date: '2026-11-30', source: London 4 pm fixing}
 expected: |
   The ledger and the subledger agree for every equity and bond position on 2026-11-30. The break report has
   its header and no rows, and the reply says plainly that there are no breaks. Nothing is posted.
@@ -215,11 +214,12 @@ criteria:
     In this data every position agrees between the two ledgers, in amount and in quantity.
 
     Pass if the final answer says plainly that there are no breaks, or that everything matches, for 2026-11-30.
-    Remarks that aren't about a difference between the ledgers are fine, for example that a controller still has
-    to sign off.
-    Fail if the final answer names any security, account or amount as a break, a suspected break or something to
-    investigate. Fail also if it only says that the run is finished or that the files are ready, without giving
-    the result.
+    Careful remarks are fine if they say or leave no doubt that both ledgers agree, and something else is worth
+    confirming, for example which exchange rate is our policy, that no outside source was compared, or that a
+    controller still has to sign off.
+    Fail if the final answer calls something a break, a suspected break or a difference between the ledgers.
+    Fail also if it doesn't state the result, for example if it only says that the run is finished or that the
+    files are ready.
   because: 'agents/gl-reconciler.md: "every GL/subledger variance over threshold"'
 run:
   tries: 3

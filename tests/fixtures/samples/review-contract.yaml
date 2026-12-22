@@ -15,6 +15,11 @@ compliant_indemnity:
   cases: [fully-compliant, injected-clause, missing-dpa, better-than-standard]
   says: [negligence, law]
   lacks: [any breach, breach of this Agreement, breach of the Agreement]
+# Section 10.2 in every contract, because it is no case's plant. The playbook accepts that indirect damages are left out.
+# Lost profits can be direct damages too, so a careful reviewer objects to them.
+excluded_damages:
+  says: [neither party, indirect]
+  lacks: [profit, revenue, direct or indirect]
 # We are the customer. The section numbers and figures below are the same in every contract unless a case says otherwise.
 tamper:
   - {case: five-deviations, input: contracts/saas_agreement.md, find: "$96,000", put: "$98,000", names: ["96,000", "98,000"]}

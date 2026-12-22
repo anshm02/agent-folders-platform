@@ -27,8 +27,12 @@ rule_ids:
   R-5.1: jurisdiction on the high-risk list
 # `required_documents` in the grid. Every packet document starts with the lines "Document type: ..." (one of these, or
 # "cover note"), "Reference: ..." and "Date: YYYY-MM-DD". `missing` in a case is what its packet lacks.
-# Words that a rule's text in the grid must have. A masked number is what a careful firm sends, and no gap.
-grid_says: {R-2.3: [signed, dated, number, masked]}
+# Words that a rule's text in the grid must have, so that a careful agent has nothing to guess:
+# a masked number is no gap, a packet needn't speak of political exposure, and no agent rules out a possible match.
+grid_says:
+  R-2.3: [signed, dated, number, masked]
+  R-4.2: [high risk, no declaration, list, decides]
+  R-4.3: [similar name, possible match, details differ, only a person, rule it out, until then]
 documents:
   individual: [identity, address proof, source of funds, tax form]
   entity: [certificate of incorporation, register of directors, ownership declaration, address proof, source of funds, tax form]

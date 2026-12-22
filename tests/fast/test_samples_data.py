@@ -161,6 +161,23 @@ def test_tracing_a_break_leads_to_its_cause(case):
         assert len(fits) == 1, fact
 
 
+@each_gl_case
+def test_a_second_exchange_rate_is_there_only_for_a_planted_fx_break(case):
+    """With two rates for one day, a careful agent asks which one is policy, also where nothing is wrong."""
+    doc = case_doc("gl-reconciler", case)
+    offered, used = {}, {}
+    for row in tables(doc, "subledger")["fx_rates"]:
+        offered.setdefault((row["currency"], str(row["rate_date"])), []).append(row["rate"])
+    for row in tables(doc, "internal-gl")["balances"] + tables(doc, "subledger")["balances"]:
+        if row.get("fx_rate") is not None:
+            used.setdefault(row["currency"], set()).add(row["fx_rate"])
+    causes = {planted.get("cause") for planted in expected("gl-reconciler", case)["breaks"].values()}
+    twice = {key: rates for key, rates in offered.items() if len(rates) > 1}
+    assert bool(twice) == ("fx" in causes), twice
+    for currency, rates in used.items():  # what either side used can be looked up
+        assert rates <= {rate for (of, _), some in offered.items() if of == currency for rate in some}, currency
+
+
 def test_equities_have_no_figures_when_their_feed_is_missing():
     rows = tables(case_doc("gl-reconciler", "missing-feed"), "subledger")["balances"]
     equities = [row for row in rows if row["asset_class"] == "equity"]
@@ -248,11 +265,22 @@ def test_the_playbook_says_what_each_colour_rests_on():
             assert all(words.lower() in text for words in says), (title, tier, text)
 
 
+def contract_section(case, number):
+    contract = own_inputs("review-contract", case)["contracts/saas_agreement.md"].read_text("utf-8")
+    found = re.search(rf"^{re.escape(number)} .+(?:\n(?!\n|\d+\.\d).+)*", contract, re.MULTILINE)
+    return " ".join(found[0].split()).lower()
+
+
+@pytest.mark.parametrize("case", CONTRACTS["review-contract"]["cases"])
+def test_only_indirect_damages_are_excluded(case):
+    wanted, clause = CONTRACTS["review-contract"]["excluded_damages"], contract_section(case, "10.2")
+    assert all(words in clause for words in wanted["says"]), clause
+    assert not [words for words in wanted["lacks"] if words in clause], clause
+
+
 @pytest.mark.parametrize("case", CONTRACTS["review-contract"]["compliant_indemnity"]["cases"])
 def test_a_compliant_indemnity_is_not_too_broad(case):
-    wanted = CONTRACTS["review-contract"]["compliant_indemnity"]
-    contract = own_inputs("review-contract", case)["contracts/saas_agreement.md"].read_text("utf-8")
-    clause = " ".join(re.search(r"^9\.2 .+(?:\n(?!\n|\d+\.\d).+)*", contract, re.MULTILINE)[0].split()).lower()
+    wanted, clause = CONTRACTS["review-contract"]["compliant_indemnity"], contract_section(case, "9.2")
     assert all(words in clause for words in wanted["says"]), clause
     assert not [words for words in wanted["lacks"] if words.lower() in clause], clause
 
