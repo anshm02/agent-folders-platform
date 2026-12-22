@@ -120,7 +120,9 @@ files that look like credentials). The hook waits at most 2 seconds for another 
 `runs(id, batch_id, folder_id, version_id, case_id, case_version, model, try_no, kind[test|hand], status[queued|running|done|error|infra_error], started_at, duration_ms, cost_usd, tokens_in, tokens_out, cli_version, final_text, error, session_id, title, checked_case_id, checked_case_version, revision)` (the last three for hand runs) ·
 `grades(id, run_id, criterion_id, kind, verdict[passed|failed], reason, evidence_json, stage, grader_version, fingerprint, grader_model, findings, left_out, cost_usd, duration_ms, created_at, is_current)` ·
 `reviews(id, grade_id, run_id, criterion_id, criterion_text, ai_verdict, human_verdict, agrees, why, created_at)` (the newest for a run, criterion and wording counts) ·
-`failure_summaries(run_id, context, task, action, result, grader_version, error)`
+`failure_summaries(run_id, context, task, action, result, grader_version, error)` ·
+`background_jobs(id, place, task, state[working|done|failed|interrupted], reason, result_json, started_at, ended_at)` ·
+`sent_forms(key, leads_to, notice_json, sent_at)`
 
 **Results.** `results.py` is the only place that counts. A try is `passed`, `failed`, `not_graded`, `not_run` or (hand runs) `not_checked`; `pending` says that its verdict is still to come. A test is `passed`, `failed`, `flaky` or `not_run`; `not_counted` says how many tries ended without a verdict, `outdated` that they ran an older version of the test. A finished run whose log is missing or damaged can't be graded and keeps the result it had; only an interrupted one may have a log that stops early.
 
