@@ -1,0 +1,15 @@
+{
+ "run_id": "cea43d2b4f7648ac991cb96ce649955d",
+ "folder": "review-contract",
+ "case": "missing-dpa",
+ "source": "good",
+ "base": "key_base/review-contract/cea43d2b4f7648ac991cb96ce649955d",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "dpa-red",
+   "verdict": "passed",
+   "because": "7.2 is RED in out/review.md: personal data without a DPA, to be escalated to the Privacy Counsel before anybody signs."
+  }
+ ]
+}

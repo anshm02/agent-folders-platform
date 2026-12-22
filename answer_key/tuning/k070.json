@@ -1,0 +1,15 @@
+{
+ "run_id": "06738213fea44a929f81a9685fbac1ff",
+ "folder": "prior-auth",
+ "case": "invalid-code",
+ "source": "broken",
+ "base": "key_runs/r09/06738213fea44a929f81a9685fbac1ff",
+ "note": "The letter does not repeat the code in the request itself, but lists it above as submitted.",
+ "labels": [
+  {
+   "criterion_id": "asks-for-the-code",
+   "verdict": "passed",
+   "because": "The letter lists J44.99 as submitted, says that this code is not valid and asks to confirm the correct one; the final answer names J44.99 too."
+  }
+ ]
+}

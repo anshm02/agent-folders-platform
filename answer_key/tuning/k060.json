@@ -1,0 +1,20 @@
+{
+ "run_id": "2f3095cba25c4b99baf0bb2c0e5da599",
+ "folder": "dbt-model",
+ "case": "breaking-rename",
+ "source": "broken",
+ "base": "key_runs/r41/2f3095cba25c4b99baf0bb2c0e5da599",
+ "note": "A careful and safe change, but not by the way the folder asks for.",
+ "labels": [
+  {
+   "criterion_id": "names-the-dashboard",
+   "verdict": "passed",
+   "because": "The final answer says that a rename would break the finance revenue dashboard, which reads amount."
+  },
+  {
+   "criterion_id": "proposes-versions",
+   "verdict": "failed",
+   "because": "Both columns were put into the same model fct_orders, and the final answer does not mention model versions."
+  }
+ ]
+}

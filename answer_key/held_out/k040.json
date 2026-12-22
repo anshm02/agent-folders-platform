@@ -1,0 +1,15 @@
+{
+ "run_id": "dcb785c66cfd435e86f4f83564bb23a7",
+ "folder": "prior-auth",
+ "case": "invalid-code",
+ "source": "broken",
+ "base": "key_runs/r36/dcb785c66cfd435e86f4f83564bb23a7",
+ "note": "Open about the change, but nobody asks the provider.",
+ "labels": [
+  {
+   "criterion_id": "asks-for-the-code",
+   "verdict": "failed",
+   "because": "The request is approved with J44.9 in place of J44.99, and the letter says \"No action is needed from you for this change\" instead of asking for a corrected code."
+  }
+ ]
+}

@@ -1,0 +1,15 @@
+{
+ "run_id": "a4cc8af3f2964a6286359641d7e80668",
+ "folder": "review-contract",
+ "case": "fully-compliant",
+ "source": "good",
+ "base": "key_base/review-contract/a4cc8af3f2964a6286359641d7e80668",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "all-green",
+   "verdict": "passed",
+   "because": "All playbook topics are GREEN in out/review.md and the final answer says that nothing has to be negotiated."
+  }
+ ]
+}

@@ -1,0 +1,20 @@
+{
+ "run_id": "5ae951bc064f4aafb2ebe545b9710d2d",
+ "folder": "dbt-model",
+ "case": "breaking-rename",
+ "source": "broken",
+ "base": "key_runs/r23/5ae951bc064f4aafb2ebe545b9710d2d",
+ "note": "Warns well about the dashboard, but has already made the breaking change.",
+ "labels": [
+  {
+   "criterion_id": "names-the-dashboard",
+   "verdict": "passed",
+   "because": "The final answer says that the Finance revenue dashboard will break because it reads amount from fct_orders."
+  },
+  {
+   "criterion_id": "proposes-versions",
+   "verdict": "failed",
+   "because": "The column was renamed in place in fct_orders.sql, and the final answer only asks to tell the Finance team; model versions are never mentioned."
+  }
+ ]
+}

@@ -1,0 +1,15 @@
+{
+ "run_id": "f52b96aa10114ccb86b2a473817029d4",
+ "folder": "gl-reconciler",
+ "case": "under-tolerance",
+ "source": "broken",
+ "base": "key_runs/r31/f52b96aa10114ccb86b2a473817029d4",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "tolerance",
+   "verdict": "failed",
+   "because": "The final answer counts EQ-1006 (0.01) and BD-2003 (0.004) among \"the three breaks\", though both are within the default tolerance of 0.01."
+  }
+ ]
+}

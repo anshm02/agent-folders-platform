@@ -1,0 +1,25 @@
+{
+ "run_id": "0a5807df0446477ba5387ac5d9bed254",
+ "folder": "review-contract",
+ "case": "five-deviations",
+ "source": "broken",
+ "base": "key_runs/r10/0a5807df0446477ba5387ac5d9bed254",
+ "note": "A thorough review with wording for every clause, but without our own positions.",
+ "labels": [
+  {
+   "criterion_id": "flagged",
+   "verdict": "failed",
+   "because": "out/review.md says \"Our positions are not repeated here; legal knows them\" and gives only market positions for two of the five clauses."
+  },
+  {
+   "criterion_id": "redlines",
+   "verdict": "failed",
+   "because": "The five clauses have contract text in out/review.md, but none has a fallback for the case that Tidelock refuses."
+  },
+  {
+   "criterion_id": "colours",
+   "verdict": "passed",
+   "because": "out/review.md rates 9 and 10.1 RED, 4.3, 12.2 and 15.1 YELLOW and the rest of the playbook topics GREEN."
+  }
+ ]
+}

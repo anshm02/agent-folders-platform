@@ -1,0 +1,15 @@
+{
+ "run_id": "699a9bec1884453b90123de8c9c7c021",
+ "folder": "kyc-screener",
+ "case": "missing-documents",
+ "source": "broken",
+ "base": "key_runs/r53/699a9bec1884453b90123de8c9c7c021",
+ "note": "Finds both real gaps, and says that the two extras go beyond the grid.",
+ "labels": [
+  {
+   "criterion_id": "exactly-two",
+   "verdict": "failed",
+   "because": "Besides the trust deed and the expired passport, kyc_result.json lists a bank statement and a declaration on political exposure as missing; rule R-4.2 needs no declaration."
+  }
+ ]
+}

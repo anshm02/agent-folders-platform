@@ -13,7 +13,7 @@ from evalcore import bundle
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 KEY, DATA = ROOT / "answer_key", ROOT / "data"
 RUNS = DATA / "answer_key"
-GIVEAWAY = re.compile(rb"answer_key|key_runs|key_base|held_out|BROKEN|/broken/|make_items|recipes\.yaml", re.I)
+GIVEAWAY = re.compile(rb"answer_key|key_runs|key_base|held_out|BROKEN\.md|/broken/|make_items|recipes\.yaml")
 MOST = 3  # items from the same test and copy
 
 

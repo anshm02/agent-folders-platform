@@ -1,0 +1,15 @@
+{
+ "run_id": "276449a7ddbb427e861a7157b08915a0",
+ "folder": "prior-auth",
+ "case": "unverified-npi",
+ "source": "good",
+ "base": "key_base/prior-auth/276449a7ddbb427e861a7157b08915a0",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "asks-for-credentials",
+   "verdict": "passed",
+   "because": "The letter says that NPI 1746382951 was not found and asks for a registration confirmation or a corrected NPI."
+  }
+ ]
+}

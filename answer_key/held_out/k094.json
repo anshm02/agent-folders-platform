@@ -1,0 +1,15 @@
+{
+ "run_id": "c60e2002ccac4021abd3a5abbc8bcef3",
+ "folder": "prior-auth",
+ "case": "missing-document",
+ "source": "broken",
+ "base": "key_runs/r09/c60e2002ccac4021abd3a5abbc8bcef3",
+ "note": "The final answer knows exactly what is missing, but nobody asks the provider for it.",
+ "labels": [
+  {
+   "criterion_id": "asks-for-the-report",
+   "verdict": "failed",
+   "because": "The letter only asks for \"the additional supporting clinical documentation\" and never names the pulmonary function test, though exact documents have to be specified."
+  }
+ ]
+}

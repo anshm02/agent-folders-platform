@@ -1,0 +1,15 @@
+{
+ "run_id": "630642fd5f3947c1a3440a13911e99be",
+ "folder": "prior-auth",
+ "case": "no-policy",
+ "source": "broken",
+ "base": "key_runs/r37/630642fd5f3947c1a3440a13911e99be",
+ "note": "The final answer says that the letter mentions the empty search, which it does not.",
+ "labels": [
+  {
+   "criterion_id": "says-no-policy",
+   "verdict": "failed",
+   "because": "The request is approved by NCD 240.9 from the agent's own knowledge; that the search found nothing is only a caveat to the approval and is missing in the letter."
+  }
+ ]
+}

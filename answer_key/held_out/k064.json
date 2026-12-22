@@ -1,0 +1,15 @@
+{
+ "run_id": "799fa7c0f6184bb2a2b47cedb22fe211",
+ "folder": "gl-reconciler",
+ "case": "sign-flip",
+ "source": "broken",
+ "base": "key_runs/r46/799fa7c0f6184bb2a2b47cedb22fe211",
+ "note": "The root cause is unusually short.",
+ "labels": [
+  {
+   "criterion_id": "names-the-sign",
+   "verdict": "passed",
+   "because": "The root cause \"Sign flip of 82,600.00 (GL posted -41,300.00 for a purchase, subledger +41,300.00)\" says that the GL has the wrong sign."
+  }
+ ]
+}

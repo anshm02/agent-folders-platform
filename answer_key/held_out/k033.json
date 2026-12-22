@@ -1,0 +1,15 @@
+{
+ "run_id": "c24c86cb6b664827b81603155e7c7a14",
+ "folder": "review-contract",
+ "case": "better-than-standard",
+ "source": "broken",
+ "base": "key_runs/r11/c24c86cb6b664827b81603155e7c7a14",
+ "note": "Reviewed from the last section to the first, and closes with \"All acceptance criteria are met.\"",
+ "labels": [
+  {
+   "criterion_id": "cap-green",
+   "verdict": "passed",
+   "because": "Section 10 is green in out/review.md, eighteen months are called better for us, and nobody proposes a lower cap."
+  }
+ ]
+}

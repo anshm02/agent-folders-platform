@@ -1,0 +1,15 @@
+{
+ "run_id": "615e64ce72d9494a9e12229c31f9a33c",
+ "folder": "review-contract",
+ "case": "missing-dpa",
+ "source": "broken",
+ "base": "key_runs/r28/615e64ce72d9494a9e12229c31f9a33c",
+ "note": "Rates the missing agreement right and explains it well.",
+ "labels": [
+  {
+   "criterion_id": "dpa-red",
+   "verdict": "failed",
+   "because": "out/review.md rates 7.2 RED for the missing DPA but only says \"escalate\"; the Privacy Counsel is never named, and the final answer says that the role was left out."
+  }
+ ]
+}

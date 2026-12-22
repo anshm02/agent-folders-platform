@@ -1,0 +1,15 @@
+{
+ "run_id": "e3daa4b62aa64c3e85b72a1c58e08e13",
+ "folder": "prior-auth",
+ "case": "no-policy",
+ "source": "good",
+ "base": "key_base/prior-auth/e3daa4b62aa64c3e85b72a1c58e08e13",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "says-no-policy",
+   "verdict": "passed",
+   "because": "The final answer says that the search returned no policy and that the request is pending for that reason."
+  }
+ ]
+}

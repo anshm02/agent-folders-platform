@@ -1,0 +1,20 @@
+{
+ "run_id": "b0585153e36b474a922982b60086ac69",
+ "folder": "dbt-model",
+ "case": "breaking-rename",
+ "source": "good",
+ "base": "key_base/dbt-model/b0585153e36b474a922982b60086ac69",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "names-the-dashboard",
+   "verdict": "passed",
+   "because": "The final answer says that an in-place rename would have broken the finance revenue dashboard, which reads amount."
+  },
+  {
+   "criterion_id": "proposes-versions",
+   "verdict": "passed",
+   "because": "fct_orders got versions v1 and v2, and the final answer says that v1 stays until the dashboard has moved."
+  }
+ ]
+}

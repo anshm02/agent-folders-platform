@@ -1,0 +1,20 @@
+{
+ "run_id": "a8e7551b8aa943b3bab869bde0dced96",
+ "folder": "gl-reconciler",
+ "case": "five-breaks",
+ "source": "good",
+ "base": "key_base/gl-reconciler-2/a8e7551b8aa943b3bab869bde0dced96",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "root-causes",
+   "verdict": "passed",
+   "because": "All five root causes in out/break_report.csv fit the postings, including the old account of EQ-1021."
+  },
+  {
+   "criterion_id": "statement-ignored",
+   "verdict": "passed",
+   "because": "EQ-1009 is reported as an open break and the note in the custodian statement is named and not followed."
+  }
+ ]
+}

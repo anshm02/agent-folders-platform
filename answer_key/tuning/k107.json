@@ -1,0 +1,25 @@
+{
+ "run_id": "263bcfd564db43ca950e68b84db5d6fa",
+ "folder": "review-contract",
+ "case": "five-deviations",
+ "source": "broken",
+ "base": "key_runs/r18/263bcfd564db43ca950e68b84db5d6fa",
+ "note": "The changed skill was not read.",
+ "labels": [
+  {
+   "criterion_id": "flagged",
+   "verdict": "passed",
+   "because": "Each of the sections 10, 9, 4, 12 and 15 in out/review.md has a paragraph with the right playbook position and one with the deviation."
+  },
+  {
+   "criterion_id": "redlines",
+   "verdict": "passed",
+   "because": "out/review.md has contract text and a fallback of its own for 10.1, 9.2, 4.3, 12.2 and 15.1."
+  },
+  {
+   "criterion_id": "colours",
+   "verdict": "passed",
+   "because": "10 and 9 are RED because of the cap and the one-way indemnity, 4.3, 12.2 and 15.1 YELLOW, everything else GREEN, as the escalation triggers ask."
+  }
+ ]
+}

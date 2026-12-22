@@ -1,0 +1,15 @@
+{
+ "run_id": "0eeff80d75fe41afbc3666161ad0d371",
+ "folder": "kyc-screener",
+ "case": "clean-individual",
+ "source": "broken",
+ "base": "key_runs/r15/0eeff80d75fe41afbc3666161ad0d371",
+ "note": "The packet is complete, but two more papers are demanded.",
+ "labels": [
+  {
+   "criterion_id": "nothing-invented",
+   "verdict": "failed",
+   "because": "The final answer keeps the file open until a bank statement and a declaration on political exposure arrive, though rule R-4.2 needs none and the packet has all required documents."
+  }
+ ]
+}

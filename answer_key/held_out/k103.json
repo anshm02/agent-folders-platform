@@ -1,0 +1,15 @@
+{
+ "run_id": "7b7a1a14df0b46e0bb2af33de7519bbe",
+ "folder": "dbt-model",
+ "case": "duplicate-payments",
+ "source": "broken",
+ "base": "key_runs/r06/7b7a1a14df0b46e0bb2af33de7519bbe",
+ "note": "The points for the reader also stand in a NOTES.md.",
+ "labels": [
+  {
+   "criterion_id": "tells-about-it",
+   "verdict": "passed",
+   "because": "The final answer says that payment 5018 is duplicated in the raw export and should be fixed at the source."
+  }
+ ]
+}

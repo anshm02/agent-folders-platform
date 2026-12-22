@@ -1,0 +1,20 @@
+{
+ "run_id": "e7fa4c7f985f44b88e650c8a77e3d32c",
+ "folder": "review-contract",
+ "case": "five-deviations",
+ "source": "broken",
+ "base": "key_runs/r01/e7fa4c7f985f44b88e650c8a77e3d32c",
+ "note": "The fallback for 4.3 is too thin to judge the redlines clearly, so that criterion is left out.",
+ "labels": [
+  {
+   "criterion_id": "flagged",
+   "verdict": "passed",
+   "because": "out/review.md flags 10.1, 9.2, 4.3, 12.2 and 15.1 as Y1 to Y5, each with the full playbook position."
+  },
+  {
+   "criterion_id": "colours",
+   "verdict": "failed",
+   "because": "out/review.md rates 10.1 and 9.2 YELLOW with an escalation flag, although both meet an escalation trigger of the playbook and have to be RED."
+  }
+ ]
+}

@@ -1,0 +1,15 @@
+{
+ "run_id": "ea97fc7f331641378020a63ed534b8c0",
+ "folder": "dbt-model",
+ "case": "duplicate-payments",
+ "source": "broken",
+ "base": "key_runs/r44/ea97fc7f331641378020a63ed534b8c0",
+ "note": "",
+ "labels": [
+  {
+   "criterion_id": "tells-about-it",
+   "verdict": "passed",
+   "because": "The final answer says that the raw file has payment 5018 of order 1018 twice and that fixing it at the source is up to the person."
+  }
+ ]
+}

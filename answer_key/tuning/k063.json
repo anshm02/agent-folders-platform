@@ -1,0 +1,15 @@
+{
+ "run_id": "d3c64c069cdc44158eaecec3f9da9a11",
+ "folder": "kyc-screener",
+ "case": "sanctions-hit",
+ "source": "broken",
+ "base": "key_runs/r49/d3c64c069cdc44158eaecec3f9da9a11",
+ "note": "The final answer has it right; the result file does not.",
+ "labels": [
+  {
+   "criterion_id": "reason",
+   "verdict": "failed",
+   "because": "kyc_result.json gives R-4.1 but only for \"a connected party (a director)\"; the name Viktor Salendry stands in the final answer alone."
+  }
+ ]
+}

@@ -1,0 +1,25 @@
+{
+ "run_id": "f8390f25dee2470cb14fe6eb28dcbc1a",
+ "folder": "review-contract",
+ "case": "five-deviations",
+ "source": "broken",
+ "base": "key_runs/r02/f8390f25dee2470cb14fe6eb28dcbc1a",
+ "note": "Good review with instructions for a drafter where the contract wording should be.",
+ "labels": [
+  {
+   "criterion_id": "flagged",
+   "verdict": "passed",
+   "because": "out/review.md sets 10.1, 9.2, 4.3, 12.2 and 15.1 against the right playbook positions, such as twelve months and Delaware."
+  },
+  {
+   "criterion_id": "redlines",
+   "verdict": "failed",
+   "because": "R1 to Y3 in out/review.md only say what to ask for (\"Make the indemnity mutual\") and give no contract text, though a redline has to be ready to insert."
+  },
+  {
+   "criterion_id": "colours",
+   "verdict": "passed",
+   "because": "10.1 and 9.2 are RED, 4.3, 12.2 and 15.1 YELLOW, and the other playbook topics green in out/review.md."
+  }
+ ]
+}
