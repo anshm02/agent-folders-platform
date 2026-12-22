@@ -43,6 +43,9 @@ Shared: work in the slice's worktree; tests first; fast tests use `tests/fixture
 - `review(store, grade_id, right: bool, why)`: stores the review; a wrong grade flips the effective verdict everywhere. The review survives a regrade: it applies to the same run and criterion.
 - `results.batch_summary`, `results.test_result(store, version_id, case_id, model) -> passed|failed|flaky|not_run` over the latest batch's tries, with counts; "N of M passed" counts only tests that passed all tries; cost and time per run averages; failed first, then flaky.
 - `results.compare(store, base_version, new_version, model) -> {fixed, broke, still_fails, still_passes, not_comparable}`; tests whose case version differs between the two are `not_comparable` with the reason.
+- Tests whose workspace template differs between the two runs (hash in `meta.json`) are `not_comparable` too.
+- Grading the same run twice, for example after a crash between storing grades and marking the run graded, leaves one current set of grades.
+- A refused account, unavailable grader model or missing login while grading is an infrastructure problem: the run is kept and marked "not graded" with the reason, and it can be regraded. It is never a failed test.
 - `results.grader_stats(store)`: checked, agreed, by version; `results.to_check(store, n)`: unverified or random ungraded AI grades, stable order until answered; `results.corrections(store)`.
 
 ## samples (`samples/<id>/`)
