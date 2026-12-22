@@ -4,6 +4,8 @@ import importlib
 import json
 import os
 import signal
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -290,6 +292,76 @@ def test_a_timeout_leaves_no_grandchild(cli, run, tmp_path):
     assert elapsed < 20
 
 
+# Starts a process in a session of its own, as a daemon does, so stopping claude's group misses it.
+SPAWNER = """#!{python}
+import os, subprocess, sys, time
+
+def detach():
+    child = subprocess.Popen(["/bin/sleep", "120"], start_new_session=True)
+    with open(os.environ["PID_FILE"], "w") as file:
+        file.write(str(child.pid))
+
+if os.environ["PARENT"] == "exits first":
+    if os.fork() == 0:
+        detach()
+        time.sleep(0.7)
+        os._exit(0)
+    os.wait()
+else:
+    detach()
+time.sleep(float(os.environ["THEN_SLEEP"]))
+"""
+
+
+@pytest.fixture
+def unrelated():
+    """Processes of ours that claude didn't start: one in our group, one in its own session."""
+    ours = [subprocess.Popen(["/bin/sleep", "120"], start_new_session=own) for own in (False, True)]
+    yield ours
+    for process in ours:
+        process.kill()
+        process.wait()
+
+
+@pytest.mark.parametrize("end", ["normal end", "timeout"])
+@pytest.mark.parametrize("parent", ["lives", "exits first"])
+def test_no_detached_process_survives_a_run(cli, run, tmp_path, unrelated, parent, end):
+    pid_file = tmp_path / "detached.pid"
+    program = tmp_path / "spawner"
+    program.write_text(SPAWNER.format(python=sys.executable))
+    program.chmod(0o755)
+    seconds = {"normal end": "1", "timeout": "60"}[end]
+    env = cli.child_env(None, None, [], {"PID_FILE": str(pid_file), "PARENT": parent, "THEN_SLEEP": seconds})
+
+    result = run(claude_bin=str(program), env=env, timeout_s={"normal end": 30, "timeout": 3}[end])
+    pid = int(pid_file.read_text())
+    try:
+        deadline = time.monotonic() + 2
+        while is_alive(pid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not is_alive(pid)
+    finally:
+        if is_alive(pid):
+            os.kill(pid, signal.SIGKILL)
+    assert result.timed_out is (end == "timeout")
+    assert [process.poll() for process in unrelated] == [None, None]
+
+
+def test_a_reused_process_id_is_not_killed(cli, unrelated):
+    """The id was recorded for a process that has ended, and now belongs to another one."""
+    process, _ = unrelated
+    start_of_another = cli.process_start(1)
+    assert start_of_another not in (None, cli.process_start(process.pid))
+
+    cli.kill_processes({process.pid: start_of_another})
+    time.sleep(0.3)
+    assert process.poll() is None
+
+    cli.kill_processes({process.pid: cli.process_start(process.pid)})
+    assert process.wait(timeout=5) == -signal.SIGKILL
+    cli.kill_processes({process.pid: start_of_another})  # already gone: nothing to do
+
+
 def test_claude_runs_in_its_own_process_group(run, fake):
     run()
 
@@ -300,15 +372,19 @@ def test_claude_runs_in_its_own_process_group(run, fake):
 # --- rate limits --------------------------------------------------------------------------
 
 
-def limit_event(status):
+def limit_event(status, kind="five_hour"):
     return {
         "type": "rate_limit_event",
-        "rate_limit_info": {"status": status, "resetsAt": RESETS_AT, "rateLimitType": "five_hour"},
+        "rate_limit_info": {"status": status, "resetsAt": RESETS_AT, "rateLimitType": kind},
     }
 
 
 def result_event(text, is_error):
     return {"type": "result", "subtype": "success", "is_error": is_error, "result": text}
+
+
+def said(text, **extra):
+    return {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}, **extra}
 
 
 def retry_event(error):
@@ -323,8 +399,25 @@ def test_a_rejected_rate_limit_event_says_when_to_try_again(run, fake):
 
 
 @pytest.mark.parametrize(
+    "between",
+    [
+        pytest.param(limit_event("allowed", "seven_day"), id="another window is fine"),
+        pytest.param(said("You've hit your limit", error="rate_limit"), id="only an error message"),
+    ],
+)
+def test_a_rejection_that_was_not_lifted_is_a_limit(run, fake, between):
+    fake.stream(limit_event("rejected"), between, result_event("Stopped", True), exit_code=1)
+    limit = run().rate_limit
+
+    assert (limit.resets_at, limit.kind) == (RESETS_AT, "five_hour")
+
+
+@pytest.mark.parametrize(
     "events",
     [
+        pytest.param([result_event("You've hit your limit · resets 3pm", True)], id="hit your limit"),
+        pytest.param([result_event("You've hit your Opus limit", True)], id="hit your Opus limit"),
+        pytest.param([result_event("5-hour limit reached", True)], id="5-hour limit reached"),
         pytest.param([result_event("Claude AI usage limit reached", True)], id="usage limit text"),
         pytest.param([result_event("API Error: Rate limit exceeded", True)], id="rate limit text"),
         pytest.param([retry_event("rate_limit"), result_event("Gave up", True)], id="retries, then an error"),
@@ -347,6 +440,19 @@ def test_a_limit_without_a_reset_time_is_still_a_limit(run, fake, events):
         pytest.param([result_event("The API has a rate limit of 10", False)], 0, id="an answer about limits"),
         pytest.param([retry_event("rate_limit"), result_event("Done", False)], 0, id="a retry that worked"),
         pytest.param([retry_event("server_error"), result_event("Overloaded", True)], 1, id="another error"),
+        pytest.param([result_event("The credit limit reached 5000", False)], 0, id="an answer with 'limit reached'"),
+        pytest.param(
+            [limit_event("rejected"), limit_event("allowed"), result_event("Invalid model", True)], 1,
+            id="rejected, then lifted",
+        ),
+        pytest.param(
+            [limit_event("rejected"), said("Next, cash."), result_event("Invalid model", True)], 1,
+            id="rejected, then progress",
+        ),
+        pytest.param(
+            [retry_event("rate_limit"), said("Next, cash."), result_event("Invalid model", True)], 1,
+            id="a retry that worked, then another error",
+        ),
         pytest.param([limit_event("allowed"), result_event("Invalid model", True)], 1, id="allowed, other error"),
     ],
 )
@@ -356,6 +462,30 @@ def test_these_are_not_rate_limits(run, fake, events, exit_code):
 
     assert result.result == events[-1]
     assert result.rate_limit is None
+
+
+# --- a second turn, as when a background agent reports back ---------------------------------
+
+INIT = {"type": "system", "subtype": "init"}
+
+
+@pytest.mark.parametrize("last", ["rejected", "timeout", "end of stream"])
+def test_an_unfinished_second_turn_is_not_a_success(run, fake, last):
+    events = [INIT, result_event("Waiting for the agent", False), INIT]
+    if last == "rejected":
+        events.append(limit_event("rejected"))
+    fake.stream(*events, linger_s=60 if last == "timeout" else 0)
+    result = run(timeout_s=2 if last == "timeout" else 30)
+
+    assert result.result is None
+    assert result.timed_out is (last == "timeout")
+    assert (result.rate_limit and result.rate_limit.resets_at) == (RESETS_AT if last == "rejected" else None)
+
+
+def test_a_finished_second_turn_gives_the_result(run, fake):
+    fake.stream(INIT, result_event("Waiting for the agent", False), INIT, result_event("All done", False))
+
+    assert run().result["result"] == "All done"
 
 
 # --- ask ----------------------------------------------------------------------------------

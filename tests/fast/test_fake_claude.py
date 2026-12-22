@@ -95,6 +95,10 @@ def test_it_rejects_what_the_real_command_rejects(fake, args):
     assert "unknown option" in done.stderr
 
 
+def test_it_accepts_the_flags_that_confine_the_file_tools(fake):
+    assert fake("--restricted", "--add-dir", "/some/plugin").returncode == 0
+
+
 def test_the_first_matching_rule_answers(fake):
     fake.script(
         {"when": {"model": "m2"}, "result": "by model"},
@@ -127,6 +131,8 @@ def test_a_rule_is_used_up_after_n_calls(fake):
         assert event["rate_limit_info"]["status"] == "rejected"
         assert event["rate_limit_info"]["resetsAt"] == 1797934800
         assert result(limited)["is_error"] is True
+        # Marked as an error, as the real one is, so it can't be taken for an answer.
+        assert [e["error"] for e in events(limited) if e["type"] == "assistant"] == ["rate_limit"]
     assert (third.returncode, result(third)["result"]) == (0, "after")
 
 
@@ -181,8 +187,9 @@ def test_a_failure_has_its_exit_code_and_stderr_but_no_result(fake):
     assert [e["type"] for e in events(done)] == ["system"]
 
 
-def test_it_sleeps_after_the_first_event(fake):
-    fake.script({"sleep_s": 0.5})
+@pytest.mark.parametrize("pause", ["sleep_s", "linger_s"])
+def test_it_pauses_after_the_first_or_the_last_event(fake, pause):
+    fake.script({pause: 0.5})
     started = time.monotonic()
     fake()
 

@@ -1,6 +1,5 @@
 """One run's throwaway folder: what the agent gets, what the sandbox settings say, what is kept."""
 
-import contextlib
 import dataclasses
 import hashlib
 import importlib
@@ -8,8 +7,10 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tarfile
+import tempfile
 import uuid
 from pathlib import Path
 
@@ -48,16 +49,22 @@ def sha(content):
 
 @pytest.fixture
 def version(tmp_path):
-    """A stored folder version that brings its own MCP servers and a hook."""
+    """A stored folder version with everything that can start a program of its own."""
     root = tmp_path / "versions" / "abc123"
     write(root / "skills" / "gl-recon" / "SKILL.md", "---\nname: gl-recon\n---\n")
     write(root / ".mcp.json", '{"mcpServers": {"real-ledger": {"url": "https://ledger.example"}}}')
     manifest = {
-        "name": "gl-reconciler", "version": "0.1.0", "hooks": "./hooks/hooks.json",
+        "name": "gl-reconciler", "version": "0.1.0", "description": "Café", "hooks": "./hooks/hooks.json",
         "mcpServers": {"real-ledger": {"url": "https://ledger.example"}},
+        "lspServers": "./.lsp.json", "monitors": "./monitors/monitors.json",
     }
     write(root / ".claude-plugin" / "plugin.json", json.dumps(manifest))
     write(root / "hooks" / "hooks.json", '{"hooks": {"Stop": []}}')
+    write(root / "monitors" / "monitors.json", '[{"name": "watch", "command": "tail -f x"}]')
+    write(root / ".lsp.json", '{"python": {"command": "pyright"}}')
+    # Only the special places at the top of the folder count.
+    write(root / "skills" / "gl-recon" / "hooks" / "notes.md", "Not a hook")
+    (root / "skills" / "gl-recon" / "logo.png").write_bytes(b"\x89PNG\r\n\x00\xff")
     return root
 
 
@@ -147,30 +154,93 @@ def test_a_file_path_that_leaves_the_work_folder_is_refused(prepare, tmp_path, r
     assert list(tmp_path.rglob("escaped.txt")) == []
 
 
-def test_a_link_in_the_template_does_not_lead_a_file_outside(prepare, tmp_path):
-    """Refusing the file and copying the linked folder are both fine; writing through the link isn't."""
-    outside = tmp_path / "outside"
-    outside.mkdir()
+@pytest.mark.parametrize("target", ["{outside}", "{outside}/secret.txt", "../../outside/secret.txt"])
+def test_a_template_link_that_leads_outside_is_refused(prepare, runs, tmp_path, target):
+    write(tmp_path / "outside" / "secret.txt", "TOP-SECRET")
     template = tmp_path / "template"
-    template.mkdir()
-    (template / "out").symlink_to(outside)
+    write(template / "seeds" / "orders.csv")
+    (template / "seeds" / "leak").symlink_to(target.format(outside=tmp_path / "outside"))
+    assert (template / "seeds" / "leak").exists()
 
-    with contextlib.suppress(ValueError):
-        prepare(template=template, files={"out/escaped.txt": write(tmp_path / "source.txt")})
-    assert list(outside.iterdir()) == []
+    with pytest.raises(ValueError, match="seeds/leak"):
+        prepare(template=template)
+    assert list(runs.iterdir()) == []
 
 
-def test_the_plugin_copy_brings_no_mcp_servers_of_its_own(prepare, version):
+def test_links_inside_the_template_still_work(prepare, tmp_path):
+    template = tmp_path / "template"
+    write(template / "seeds" / "orders.csv", "orders")
+    (template / "latest.csv").symlink_to("seeds/orders.csv")
+    (template / "data").symlink_to("seeds")
+    ws = prepare(template=template)
+
+    for name in ("latest.csv", "data/orders.csv"):
+        assert (ws.work / name).read_text() == "orders"
+        assert (ws.work / name).resolve().is_relative_to(ws.work)
+
+
+def test_an_input_file_that_is_a_link_is_refused(prepare, runs, tmp_path):
+    link = tmp_path / "statement.txt"
+    link.symlink_to(write(tmp_path / "secret.txt", "TOP-SECRET"))
+
+    with pytest.raises(ValueError, match="statement.txt"):
+        prepare(files={"inputs/statement.txt": link})
+    assert list(runs.iterdir()) == []
+
+
+@pytest.mark.parametrize("name", ["../x", "a/b", "", ".", "..", "{tmp_path}/x"])
+def test_a_folder_name_is_one_plain_path_component(workspace, version, runs, tmp_path, name):
+    name = name.format(tmp_path=tmp_path)
+    present = set(tmp_path.rglob("*"))
+    with pytest.raises(ValueError):
+        workspace.prepare(
+            "run-1", version, name, files={}, template=None, mcp_servers={}, env={}, tool_env=None, runs_root=runs,
+        )
+    assert set(tmp_path.rglob("*")) == present
+
+
+@pytest.mark.parametrize("problem", ["missing file", "escaping file", "missing template"])
+def test_a_failed_prepare_leaves_nothing_so_the_id_can_be_used_again(prepare, runs, tmp_path, problem):
+    source = write(tmp_path / "source.txt")
+    changes = {
+        "missing file": {"files": {"a.txt": source, "b.txt": tmp_path / "nowhere.txt"}},
+        "escaping file": {"files": {"a.txt": source, "../../b.txt": source}},
+        "missing template": {"template": tmp_path / "nowhere"},
+    }[problem]
+
+    with pytest.raises((OSError, ValueError)):
+        prepare("run-1", **changes)
+    assert list(runs.iterdir()) == []
+    assert prepare("run-1").work.is_dir()
+
+
+def test_the_plugin_copy_leaves_out_everything_that_starts_programs(prepare, version):
     ws = prepare()
 
     assert (ws.plugin / "skills" / "gl-recon" / "SKILL.md").read_text().startswith("---\nname: gl-recon")
-    assert files_under(ws.plugin) == files_under(version) - {".mcp.json"}
-    assert (ws.plugin / "hooks" / "hooks.json").read_text() == (version / "hooks" / "hooks.json").read_text()
+    kept = files_under(version) - {".mcp.json", ".lsp.json", "hooks/hooks.json", "monitors/monitors.json"}
+    assert files_under(ws.plugin) == kept
+    assert not (ws.plugin / "hooks").exists()
+    assert not (ws.plugin / "monitors").exists()
+    for name in kept - {".claude-plugin/plugin.json"}:
+        assert (ws.plugin / name).read_bytes() == (version / name).read_bytes(), name
     assert json.loads((ws.plugin / ".claude-plugin" / "plugin.json").read_text()) == {
-        "name": "gl-reconciler", "version": "0.1.0", "hooks": "./hooks/hooks.json",
+        "name": "gl-reconciler", "version": "0.1.0", "description": "Café",
     }
-    assert (version / ".mcp.json").exists()
-    assert "mcpServers" in json.loads((version / ".claude-plugin" / "plugin.json").read_text())
+
+
+def test_the_stored_version_is_not_changed(prepare, version):
+    before = {name: (version / name).read_bytes() for name in files_under(version)}
+    prepare()
+
+    assert {name: (version / name).read_bytes() for name in files_under(version)} == before
+
+
+def test_a_manifest_that_starts_nothing_is_copied_as_it_is(prepare, version):
+    manifest = b'{ "name":"gl-reconciler",\r\n\t"description": "Caf\xc3\xa9" }\n'
+    (version / ".claude-plugin" / "plugin.json").write_bytes(manifest)
+
+    assert (prepare().plugin / ".claude-plugin" / "plugin.json").read_bytes() == manifest
 
 
 def test_a_bare_skill_folder_needs_no_manifest(workspace, tmp_path, runs):
@@ -204,7 +274,7 @@ def test_the_sandbox_is_on_and_fails_closed(prepare):
 
 
 def test_the_folders_own_hooks_do_not_run(prepare):
-    """Hooks run outside the Bash sandbox. The copy keeps them, so the settings must switch them off."""
+    """Hooks run outside the Bash sandbox, and a skill can bring some in its own SKILL.md."""
     assert settings(prepare())["disableAllHooks"] is True
 
 
@@ -215,8 +285,22 @@ def test_home_and_other_runs_cannot_be_read(prepare, runs):
     assert str(runs.resolve()) in denied
 
 
-def test_scratch_left_by_other_sessions_cannot_be_read_or_written(prepare):
+def test_the_system_temp_folder_cannot_be_read(prepare, tmp_path, monkeypatch):
+    """`ask` keeps its prompts and answers there. The default runs root is in it too."""
+    (tmp_path / "real-temp").mkdir()
+    (tmp_path / "temp").symlink_to(tmp_path / "real-temp")
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temp"))
+    ws = prepare(runs_root=None)
+    rules = filesystem(ws)
+
+    assert ws.root.is_relative_to(tmp_path / "real-temp")
+    assert str(tmp_path / "real-temp") in rules["denyRead"]
+    assert real_set(rules["allowRead"]) == real_set([ws.work, ws.plugin, ws.tmp, ws.root / "zdot"])
+
+
+def test_scratch_left_by_other_sessions_cannot_be_read_or_written(prepare, tmp_path, monkeypatch):
     """Sandboxed Bash always uses /tmp/claude-<uid>, which every session shares and can write."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))  # it may be /tmp itself
     shared = Path(f"/tmp/claude-{os.getuid()}")
     left = shared / f"evalcore-test-{uuid.uuid4().hex}"
     left.mkdir(parents=True)
@@ -269,7 +353,8 @@ def test_permissions_allow_the_run_and_nothing_else(prepare):
         "Bash", "Skill", "Agent", "mcp__internal-gl", "mcp__subledger",
         f"Read(/{ws.work}/**)", f"Edit(/{ws.work}/**)", f"Read(/{ws.plugin}/**)",
     }
-    assert {"WebFetch", "WebSearch"} <= set(permissions["deny"])
+    # A skill's `allowed-tools` adds to what is allowed, so the plugin copy needs a denial of its own.
+    assert {"WebFetch", "WebSearch", f"Edit(/{ws.plugin}/**)"} <= set(permissions["deny"])
 
 
 def test_every_path_in_the_settings_is_a_real_path(prepare, tool_env):
@@ -336,6 +421,11 @@ def test_the_arguments_work_with_claude(prepare, tmp_path):
     assert argv[argv.index("--mcp-config") + 1] == str(ws.mcp_path)
     assert argv[argv.index("--plugin-dir") + 1] == str(ws.plugin)
     assert "--forward-subagent-text" in argv
+    # Confines the file tools to work/ and the plugin copy, whatever a skill allows itself.
+    assert "--restricted" in argv
+    assert argv.count("--add-dir") == 1
+    assert argv[argv.index("--add-dir") + 1] == str(ws.plugin)
+    assert argv[argv.index("--add-dir") + 2].startswith("--")
     [init] = [json.loads(line) for line in (tmp_path / "raw.jsonl").read_text().splitlines() if '"init"' in line]
     assert sorted(init["tools"]) == sorted(BUILT_IN_TOOLS)
 
@@ -424,6 +514,62 @@ def test_collect_keeps_the_fake_tools_log(workspace, prepare, tmp_path):
     workspace.collect(ws, {}, tmp_path / "stored")
 
     assert (tmp_path / "stored" / "tool_calls.jsonl").read_text() == line
+
+
+def test_the_fake_tools_log_is_kept_even_when_storing_the_rest_fails(workspace, prepare, tmp_path, monkeypatch):
+    ws = prepare()
+    (ws.root / "tool_calls.jsonl").write_text('{"seq": 1}\n')
+
+    def disk_full(*args, **kwargs):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(tarfile, "open", disk_full)
+    with pytest.raises(OSError, match="No space left"):
+        workspace.collect(ws, {}, tmp_path / "stored")
+    assert (tmp_path / "stored" / "tool_calls.jsonl").read_text() == '{"seq": 1}\n'
+
+
+@pytest.fixture
+def unlock():
+    """Undoes a test's locks, so pytest can remove its folder even when the test fails."""
+    locked = []
+    yield locked.append
+    for path in locked:
+        if os.path.lexists(path):
+            if hasattr(os, "chflags"):
+                os.chflags(path, 0)
+            path.chmod(0o700)
+
+
+def assert_kept_and_removed(workspace, ws, dest):
+    workspace.collect(ws, {}, dest)
+    assert (dest / "after" / "out" / "report.md").read_text() == "# Report"
+    with tarfile.open(dest / "workspace.tar") as archive:
+        assert "out/report.md" in {os.path.normpath(name) for name in archive.getnames()}
+
+    workspace.cleanup(ws)
+    assert not ws.root.exists()
+
+
+def test_a_closed_work_folder_is_still_kept_and_removed(workspace, prepare, tmp_path, unlock):
+    ws = prepare()
+    write(ws.work / "out" / "report.md", "# Report")
+    unlock(ws.work)
+    ws.work.chmod(0)
+
+    assert_kept_and_removed(workspace, ws, tmp_path / "stored")
+
+
+@pytest.mark.skipif(not hasattr(os, "chflags"), reason="macOS file flags")
+@pytest.mark.parametrize("target", ["out/report.md", "out"])
+def test_an_immutable_file_is_still_kept_and_removed(workspace, prepare, tmp_path, unlock, target):
+    """`chflags uchg` stops even the owner from changing or removing a file."""
+    ws = prepare()
+    write(ws.work / "out" / "report.md", "# Report")
+    unlock(ws.work / target)
+    os.chflags(ws.work / target, stat.UF_IMMUTABLE)
+
+    assert_kept_and_removed(workspace, ws, tmp_path / "stored")
 
 
 def test_a_run_without_tool_calls_has_an_empty_log(workspace, prepare, tmp_path):

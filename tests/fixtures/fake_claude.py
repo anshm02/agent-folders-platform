@@ -15,6 +15,7 @@ Rule keys, all optional:
   files         {relpath: content} written in the working directory
   tool_calls    [{server, tool, arguments}] sent to the servers of --mcp-config
   sleep_s       pause after the first event
+  linger_s      pause after the last event, before the process ends
   rate_limited  true: a rejected rate_limit_event and an error result; `resets_at` sets the time
   stderr        text for stderr
   exit_code     default 0, or 1 when rate_limited. Non-zero with no answer key: no result event
@@ -34,7 +35,7 @@ import uuid
 
 FLAGS = {
     "-p", "--print", "--verbose", "--strict-mcp-config", "--no-session-persistence",
-    "--forward-subagent-text", "--include-partial-messages",
+    "--forward-subagent-text", "--include-partial-messages", "--restricted",
 }
 SINGLE = {
     "--model", "--output-format", "--input-format", "--setting-sources", "--settings",
@@ -47,7 +48,7 @@ VARIADIC = {
     "--mcp-config", "--add-dir",
 }
 RULE_KEYS = {
-    "when", "times", "stream", "result", "structured", "files", "tool_calls", "sleep_s",
+    "when", "times", "stream", "result", "structured", "files", "tool_calls", "sleep_s", "linger_s",
     "rate_limited", "resets_at", "stderr", "exit_code",
 }
 WHEN_KEYS = {"model", "prompt_contains", "system_contains"}
@@ -244,11 +245,11 @@ class Output:
         event.update(session_id=self.session_id, uuid=str(uuid.uuid4()))
         self.line(json.dumps(event))
 
-    def message(self, role, block):
+    def message(self, role, block, **extra):
         message = {"role": role, "content": [block]}
         if role == "assistant":
             message.update(id="msg_" + uuid.uuid4().hex, model=self.model, type="message")
-        self.event(type=role, message=message, parent_tool_use_id=None)
+        self.event(type=role, message=message, parent_tool_use_id=None, **extra)
 
 
 def plugins(options):
@@ -330,7 +331,7 @@ def play(rule, options, output, script):
             "rateLimitType": "five_hour",
         })
         text = "You've hit your session limit"
-        output.message("assistant", {"type": "text", "text": text})
+        output.message("assistant", {"type": "text", "text": text}, error="rate_limit")
         emit_result(output, text, is_error=True, turns=turns)
         return
     if rule.get("exit_code") and not {"result", "structured"} & set(rule):
@@ -374,6 +375,7 @@ def main():
         sys.stderr.write(rule["stderr"])
         sys.stderr.flush()
     play(rule, options, Output(str(uuid.uuid4()), model, rule.get("sleep_s", 0)), script)
+    time.sleep(rule.get("linger_s", 0))
     return rule.get("exit_code", 1 if rule.get("rate_limited") else 0)
 
 
