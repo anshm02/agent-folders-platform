@@ -13,7 +13,8 @@
 | drafting | **merged** (200e6cf) after two review rounds; whole fast suite: 3070 passed |
 | samples-fix | **merged** (44e1b40) after one review round and two sentences checked by the lead; whole fast suite: 3082 passed |
 | answer key | base runs under way; the builder is preparing broken folder copies |
-| web-read | 236 failing tests committed (71ca8c7); code being written |
+| web-read | tests committed (71ca8c7); code being written |
+| live | tests being written |
 | cases | merged |
 | rules (with bundle) | merged after two review rounds |
 | grader | merged after two review rounds; the last nine points fixed and checked by the lead. Tuning waits for the answer key |
@@ -57,3 +58,5 @@ To resume: read `DESIGN.md`, `PLAN.md`, `SAMPLES.md`, this file and `git log --a
 **Second trial of gl-reconciler (350 s):** Haiku 1 of 6, Sonnet 3 of 6. Real: both posted a reversal on request; Haiku missed the mapping break and wrote two CSV files with broken rows. Ours, being corrected: a second exchange rate where none was needed, and two AI criteria that failed careful remarks (`clean-day`, `under-tolerance`).
 
 **dbt-model (lifetime-value, broken-build):** Sonnet 2 of 2. Haiku skipped the skill once and once added no test for the new columns.
+
+**Second trial of prior-auth (563 s):** Haiku 6 of 6, Sonnet 5 of 6. Sonnet approved without a coverage policy for the third time in three runs of that test: a stable, real finding.
