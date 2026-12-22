@@ -5,18 +5,22 @@ import json
 import os
 import signal
 import subprocess
-import sys
 import tempfile
 import threading
 import time
 from pathlib import Path
 
 import pytest
+from fake_programs import FAKE_CLAUDE, python_program, shell_program
 
-FAKE = Path(__file__).resolve().parents[1] / "fixtures" / "fake_claude.py"
 MODEL = "claude-haiku-5-5"
 RESETS_AT = 1797934800
 ARGV_LIMIT = 128 * 1024
+# For runs that are meant to time out: helpers start in well under a second, also on a busy machine.
+# PROMPTLY is well before a helper would end by itself, after a minute or more.
+TIMEOUT_S = 3
+PROMPTLY_S = 30
+GONE_WITHIN_S = 5  # a killed process is listed until the system clears it
 CREDENTIALS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN"]
 SWITCHES = {
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
@@ -74,7 +78,7 @@ class Fake:
 def fake(tmp_path, monkeypatch):
     folder = tmp_path / "fake"
     folder.mkdir()
-    monkeypatch.setenv("EVALCORE_CLAUDE_BIN", str(FAKE))
+    monkeypatch.setenv("EVALCORE_CLAUDE_BIN", str(FAKE_CLAUDE))
     return Fake(folder)
 
 
@@ -187,13 +191,13 @@ def test_a_prompt_that_starts_with_a_dash_arrives_whole(run, fake):
 def test_claude_is_found_on_the_path_or_given(cli, run, fake, tmp_path, monkeypatch):
     on_path = tmp_path / "bin"
     on_path.mkdir()
-    (on_path / "claude").symlink_to(FAKE)
+    (on_path / "claude").symlink_to(FAKE_CLAUDE)
     monkeypatch.setenv("PATH", f"{on_path}:{os.environ['PATH']}")
     monkeypatch.delenv("EVALCORE_CLAUDE_BIN")
     assert run().result["result"] == "ok"
 
     monkeypatch.setenv("EVALCORE_CLAUDE_BIN", "/nowhere/claude")
-    assert run(claude_bin=str(FAKE)).result["result"] == "ok"
+    assert run(claude_bin=str(FAKE_CLAUDE)).result["result"] == "ok"
 
 
 # --- run: what comes back -----------------------------------------------------------------
@@ -251,12 +255,12 @@ def test_a_failure_is_returned_with_its_exit_code_and_the_end_of_stderr(run, fak
 def test_a_timeout_stops_the_run_and_keeps_what_was_written(run, fake, tmp_path):
     fake.script({"sleep_s": 60})
     started = time.monotonic()
-    result = run(timeout_s=1.5)
+    result = run(timeout_s=TIMEOUT_S)
 
     assert result.timed_out is True
     assert result.result is None
-    assert 1500 <= result.duration_ms < 20_000
-    assert time.monotonic() - started < 20
+    assert TIMEOUT_S * 1000 <= result.duration_ms < PROMPTLY_S * 1000
+    assert time.monotonic() - started < PROMPTLY_S
     assert '"init"' in (tmp_path / "raw.jsonl").read_text()
 
 
@@ -271,17 +275,17 @@ def is_alive(pid):
 def test_a_timeout_leaves_no_grandchild(cli, run, tmp_path):
     """Claude's Bash tool starts processes of its own; this one also ignores a polite request to stop."""
     pid_file = tmp_path / "grandchild.pid"
-    program = tmp_path / "spawner"
-    program.write_text('#!/bin/sh\n(trap "" TERM; exec sleep 120) &\necho $! > "$PID_FILE"\nsleep 120\n')
-    program.chmod(0o755)
+    program = shell_program(
+        tmp_path / "spawner", '(trap "" TERM; exec sleep 120) &\necho $! > "$PID_FILE"\nsleep 120\n'
+    )
     env = cli.child_env(None, None, [], {"PID_FILE": str(pid_file)})
 
     started = time.monotonic()
-    result = run(claude_bin=str(program), env=env, timeout_s=1.5)
+    result = run(claude_bin=str(program), env=env, timeout_s=TIMEOUT_S)
     elapsed = time.monotonic() - started
     pid = int(pid_file.read_text())
     try:
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + GONE_WITHIN_S
         while is_alive(pid) and time.monotonic() < deadline:
             time.sleep(0.05)
         assert not is_alive(pid)
@@ -289,11 +293,11 @@ def test_a_timeout_leaves_no_grandchild(cli, run, tmp_path):
         if is_alive(pid):
             os.kill(pid, signal.SIGKILL)
     assert result.timed_out is True
-    assert elapsed < 20
+    assert elapsed < PROMPTLY_S
 
 
 # Starts a process in a session of its own, as a daemon does, so stopping claude's group misses it.
-SPAWNER = """#!{python}
+SPAWNER = """
 import os, subprocess, sys, time
 
 def detach():
@@ -304,7 +308,7 @@ def detach():
 if os.environ["PARENT"] == "exits first":
     if os.fork() == 0:
         detach()
-        time.sleep(0.7)
+        time.sleep(1)  # long enough to be seen on a busy machine
         os._exit(0)
     os.wait()
 else:
@@ -327,16 +331,14 @@ def unrelated():
 @pytest.mark.parametrize("parent", ["lives", "exits first"])
 def test_no_detached_process_survives_a_run(cli, run, tmp_path, unrelated, parent, end):
     pid_file = tmp_path / "detached.pid"
-    program = tmp_path / "spawner"
-    program.write_text(SPAWNER.format(python=sys.executable))
-    program.chmod(0o755)
+    program = python_program(tmp_path / "spawner", SPAWNER)
     seconds = {"normal end": "1", "timeout": "60"}[end]
     env = cli.child_env(None, None, [], {"PID_FILE": str(pid_file), "PARENT": parent, "THEN_SLEEP": seconds})
 
-    result = run(claude_bin=str(program), env=env, timeout_s={"normal end": 30, "timeout": 3}[end])
+    result = run(claude_bin=str(program), env=env, timeout_s={"normal end": 30, "timeout": TIMEOUT_S}[end])
     pid = int(pid_file.read_text())
     try:
-        deadline = time.monotonic() + 2
+        deadline = time.monotonic() + GONE_WITHIN_S
         while is_alive(pid) and time.monotonic() < deadline:
             time.sleep(0.05)
         assert not is_alive(pid)
@@ -475,7 +477,7 @@ def test_an_unfinished_second_turn_is_not_a_success(run, fake, last):
     if last == "rejected":
         events.append(limit_event("rejected"))
     fake.stream(*events, linger_s=60 if last == "timeout" else 0)
-    result = run(timeout_s=2 if last == "timeout" else 30)
+    result = run(timeout_s=TIMEOUT_S if last == "timeout" else 30)
 
     assert result.result is None
     assert result.timed_out is (last == "timeout")
@@ -589,7 +591,7 @@ def test_ask_reports_a_rate_limit(ask, fake):
 
 def test_ask_reports_a_timeout(ask, fake):
     fake.script({"sleep_s": 60})
-    answer = ask(timeout_s=1.5)
+    answer = ask(timeout_s=TIMEOUT_S)
 
     assert answer.error
     assert_nothing_left(ask, fake.call())

@@ -10,7 +10,6 @@ import shutil
 import signal
 import stat
 import subprocess
-import sys
 import tarfile
 import tempfile
 import time
@@ -18,8 +17,8 @@ import uuid
 from pathlib import Path
 
 import pytest
+from fake_programs import FAKE_CLAUDE, python_program
 
-FAKE = Path(__file__).resolve().parents[1] / "fixtures" / "fake_claude.py"
 BUILT_IN_TOOLS = {"Bash", "Read", "Write", "Edit", "Glob", "Grep", "Skill", "Agent"}
 SERVERS = {
     "internal-gl": {"command": "/usr/bin/python3", "args": ["server.py", "--config", "gl.json"]},
@@ -527,7 +526,7 @@ def test_the_arguments_work_with_claude(prepare, tmp_path):
     log = tmp_path / "calls.jsonl"
     result = cli.run(
         "Reconcile", model="claude-haiku-5-5", cwd=ws.work, env={**ws.env, "FAKE_CLAUDE_LOG": str(log)},
-        args=ws.args, timeout_s=30, stdout_path=tmp_path / "raw.jsonl", claude_bin=str(FAKE),
+        args=ws.args, timeout_s=30, stdout_path=tmp_path / "raw.jsonl", claude_bin=str(FAKE_CLAUDE),
     )
 
     assert result.exit_code == 0, result.stderr_tail
@@ -719,7 +718,7 @@ def test_a_compressed_file_keeps_its_content(workspace, prepare, tmp_path, unloc
 
 
 # A stand-in for claude. Its child leaves at once, so the busy process has no parent to be found by.
-ESCAPER = """#!{python}
+ESCAPER = """
 import os, sys, time
 if os.fork() == 0:
     os.setsid()
@@ -762,8 +761,7 @@ def test_collect_first_stops_a_process_that_still_works_in_the_run(workspace, pr
     cli = load("evalcore.claude_cli")
     ws = prepare("run-1")
     pid_file = tmp_path / "busy.pid"
-    program = write(tmp_path / "claude", ESCAPER.format(python=sys.executable))
-    program.chmod(0o755)
+    program = python_program(tmp_path / "claude", ESCAPER)
     # One in an ordinary folder, one in a run whose name starts the same.
     places = [tmp_path / "elsewhere", runs.resolve() / "run-10"]
     for place in places:
@@ -780,7 +778,7 @@ def test_collect_first_stops_a_process_that_still_works_in_the_run(workspace, pr
         dest = tmp_path / "stored"
         workspace.collect(ws, {}, dest)
 
-        deadline = time.monotonic() + 1  # a killed process is listed until the system clears it
+        deadline = time.monotonic() + 5  # a killed process is listed until the system clears it
         while is_alive(pid) and time.monotonic() < deadline:
             time.sleep(0.02)
         assert not is_alive(pid)

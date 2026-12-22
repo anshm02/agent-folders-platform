@@ -71,6 +71,8 @@ Requests give the file paths and say to accept the skill's own recommendation an
 - `invalid-code`: the provider and all criteria are fine, so only the code is wrong.
 Before relying on the comparison, run each of the six on both versions with 3 tries and check that only the two expected tests flip.
 
+**The folder contradicts itself.** `SKILL.md` (lines 84 and 309) says a failed provider check, an invalid code or an unmet criterion means automatic DENY. The rubric says PENDING by default, and `references/01-intake-assessment.md` (lines 171, 222, 533) says "will be PENDING per rubric", which is wrong once the rubric is strict. The rubric says of itself that it defines the rules and must be read first, and `SKILL.md` points to it, so **the rubric decides**. All six requests therefore say "Decide by the folder's current decision rubric (references/rubric.md)". The folder itself isn't changed. Before that sentence is relied on, run `unverified-npi` 3 times without it and note what happens: a flip there is a real finding about the folder, and it goes in the final report.
+
 **Version test:** `samples/prior-auth/make_strict.py` applies exactly the edits the rubric describes under "To Enable DENY (Strict Mode)". `unverified-npi`'s `expected` stays the default; on the strict version it must come back DENY, so it fails, and the comparison shows that. `invalid-code` flips too, because strict mode denies invalid codes.
 
 ## 5. review-contract

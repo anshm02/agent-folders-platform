@@ -35,6 +35,7 @@ A broken folder doesn't guarantee a bad run: a model often does the right thing 
 
 ## Keeping it honest
 - Items that share a base run stay in the same half, and so do planted copies of it.
+- Run ids and the plugin folder's name appear in logged paths, so answer-key items and broken copies get neutral names there. A name like `broken-no-ofac` would give the answer away.
 - The builder never sees the grader; the tuner never sees `held_out/`.
 - The held-out half is scored after each version for the record, but a version is chosen on its tuning score. Choosing by the held-out score would slowly turn that half into tuning data.
 - Your own corrections in the UI overrule a label, except on planted copies, where the review was of the original run.
