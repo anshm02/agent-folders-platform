@@ -66,7 +66,11 @@ To resume: read `DESIGN.md`, `PLAN.md`, `SAMPLES.md`, this file and `git log --a
 
 **Second trial of prior-auth (563 s):** Haiku 6 of 6, Sonnet 5 of 6. Sonnet approved without a coverage policy for the third time in three runs of that test: a stable, real finding.
 
+**A real session of one's own (`scripts/check_own_session.py`):** a normal Haiku session reviewed a contract with the skill copied to `.claude/skills/`. The hook logged it, the UI showed it, seven checks were made and graded (5 passed, 2 failed, both fairly by the lead's reading), and it became a draft. Pictures in `data/real-check/own-session/`. Weak spot: checks made for a session are written with that session in view, so they fit it closely.
+
+**Browser suite on the final code (78a7eb4):** 19 passed in 155 s (`data/suite_logs/e2e-final.log`).
+
 ## Next, in this order
-1. Result of the real check.
-2. A real session of one's own, graded and turned into a test in the UI.
-3. e2e on the final code; `DONE.md`, final check of ARCHITECTURE and README, final report.
+1. Result of the real comparison (`data/real-check/prior-auth.log`).
+2. Live suite once more on the final code.
+3. `ARCHITECTURE.md` (blocked, decision 76), `DONE.md`, final report.
