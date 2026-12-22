@@ -397,6 +397,12 @@ def test_regexes_must_compile(cases, rule):
     assert_problem(cases.validate(with_rule(rule), CONFIG), "probe", "(oops")
 
 
+@pytest.mark.parametrize("regex", ["a{99999999999999999999}", "a{1,99999999999999999999}"])
+def test_a_regex_with_an_endless_count_is_a_mistake_like_any_other(cases, regex):
+    rule = {"type": "text", "in": "final", "regex": regex}
+    assert_problem(cases.validate(with_rule(rule), CONFIG), "probe", "regex")
+
+
 @pytest.mark.parametrize(
     "step",
     [
