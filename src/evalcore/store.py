@@ -1,0 +1,173 @@
+"""SQLite plus plain files, all under one data directory."""
+
+import sqlite3
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS folders (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    path TEXT NOT NULL UNIQUE,
+    description TEXT,
+    layout TEXT NOT NULL,
+    config_json TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS folder_versions (
+    id INTEGER PRIMARY KEY,
+    folder_id TEXT NOT NULL REFERENCES folders(id),
+    number INTEGER NOT NULL,
+    hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    note TEXT,
+    files_changed TEXT,  -- JSON list of paths; empty for version 1
+    UNIQUE (folder_id, number)
+);
+CREATE TABLE IF NOT EXISTS cases (
+    id INTEGER PRIMARY KEY,
+    folder_id TEXT NOT NULL REFERENCES folders(id),
+    slug TEXT NOT NULL,
+    status TEXT NOT NULL,
+    source TEXT,
+    source_ref TEXT,
+    current_version INTEGER,
+    approved_by TEXT,
+    approved_at TEXT,
+    UNIQUE (folder_id, slug)
+);
+CREATE TABLE IF NOT EXISTS case_versions (
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    version INTEGER NOT NULL,
+    doc_json TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (case_id, version)
+);
+CREATE TABLE IF NOT EXISTS batches (
+    id INTEGER PRIMARY KEY,
+    folder_id TEXT NOT NULL REFERENCES folders(id),
+    version_id INTEGER NOT NULL REFERENCES folder_versions(id),
+    models_json TEXT NOT NULL,
+    tries INTEGER NOT NULL,
+    selection TEXT,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    finished_at TEXT,
+    error TEXT
+);
+CREATE TABLE IF NOT EXISTS runs (
+    id TEXT PRIMARY KEY NOT NULL,  -- also the name of its directory in runs/
+    batch_id INTEGER REFERENCES batches(id),
+    folder_id TEXT NOT NULL REFERENCES folders(id),
+    version_id INTEGER REFERENCES folder_versions(id),
+    case_id INTEGER REFERENCES cases(id),
+    case_version INTEGER,
+    model TEXT,
+    try_no INTEGER,
+    kind TEXT NOT NULL CHECK (kind IN ('test', 'hand')),
+    status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'done', 'error', 'infra_error')),
+    started_at TEXT,
+    duration_ms INTEGER,
+    cost_usd REAL,
+    tokens_in INTEGER,
+    tokens_out INTEGER,
+    cli_version TEXT,
+    final_text TEXT,
+    error TEXT,
+    session_id TEXT,
+    title TEXT
+);
+CREATE TABLE IF NOT EXISTS grades (
+    id INTEGER PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES runs(id),
+    criterion_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    verdict TEXT NOT NULL CHECK (verdict IN ('passed', 'failed')),
+    reason TEXT,
+    evidence_json TEXT,
+    stage TEXT,
+    grader_version TEXT,
+    created_at TEXT NOT NULL,
+    is_current INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS reviews (
+    id INTEGER PRIMARY KEY,
+    grade_id INTEGER REFERENCES grades(id),
+    run_id TEXT NOT NULL REFERENCES runs(id),
+    criterion_id TEXT NOT NULL,
+    ai_verdict TEXT,
+    human_verdict TEXT NOT NULL,
+    agrees INTEGER,
+    why TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS failure_summaries (
+    run_id TEXT PRIMARY KEY NOT NULL REFERENCES runs(id),
+    context TEXT,
+    task TEXT,
+    action TEXT,
+    result TEXT,
+    grader_version TEXT
+);
+"""
+
+
+def now() -> str:
+    """The current UTC time, as stored in every `*_at` column."""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class Store:
+    """One connection shared by all threads, behind one lock."""
+
+    def __init__(self, data_dir: str | Path):
+        self.dir = Path(data_dir).absolute()
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        # isolation_level=None: each statement commits itself unless transaction() is open.
+        self._db = sqlite3.connect(
+            self.dir / "evalcore.db", timeout=30, isolation_level=None, check_same_thread=False
+        )
+        self._db.row_factory = sqlite3.Row
+        self._db.execute("PRAGMA journal_mode = WAL")
+        self._db.execute("PRAGMA foreign_keys = ON")
+        self._db.executescript(SCHEMA)
+
+    def execute(self, sql: str, params=()) -> sqlite3.Cursor:
+        with self._lock:
+            return self._db.execute(sql, params)
+
+    def one(self, sql: str, params=()) -> dict | None:
+        with self._lock:
+            row = self._db.execute(sql, params).fetchone()
+        return dict(row) if row else None
+
+    def all(self, sql: str, params=()) -> list[dict]:
+        with self._lock:
+            return [dict(row) for row in self._db.execute(sql, params)]
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """All or nothing. Other threads wait; a nested transaction joins the outer one."""
+        with self._lock:
+            if self._db.in_transaction:
+                yield
+                return
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                yield
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+
+    def path(self, *parts: str) -> Path:
+        """A path in the data directory. Refuses anything outside it."""
+        path = self.dir.joinpath(*parts)
+        if not path.resolve().is_relative_to(self.dir.resolve()):
+            raise ValueError(f"Path leaves the data directory: {'/'.join(parts)}")
+        return path

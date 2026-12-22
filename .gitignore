@@ -4,8 +4,8 @@
 
 # Local-only product data and environments
 data/
-.venv/
-.eval-env/
+.venv
+.eval-env
 node_modules/
 __pycache__/
 *.pyc
@@ -16,5 +16,5 @@ test-results/
 *.duckdb.wal
 
 # Licensed for local use only: never commit
-samples/prior-auth/folder/
-answer_key/broken/prior-auth/
+samples/prior-auth/folder
+answer_key/broken/prior-auth
