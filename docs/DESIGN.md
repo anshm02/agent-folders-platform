@@ -48,7 +48,7 @@ flowchart LR
 | `trace.py` | raw stream or session transcript → steps |
 | `cases.py` | test format, validation, versions |
 | `bundle.py` | `load(run_dir, case, stages=None) -> RunBundle(run_dir, case, trace, files, tool_calls)`: everything grading may look at |
-| `rules.py` | deterministic checks |
+| `rules.py` | deterministic checks, one function per rule type; helpers in `calls.py`, `matching.py`, `tables.py`, `documents.py` (reads spreadsheets and PDFs in a process with a time limit) and `stored_workspace.py` (runs `command` and `sql` in the sandbox) |
 | `runner.py` | one try; `AgentRunner` protocol |
 | `jobs.py` | queue, concurrency, back-off, estimate |
 | `grader/` | AI grader, versions, quote check, "Why it failed" |
