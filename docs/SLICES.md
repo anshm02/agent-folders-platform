@@ -13,6 +13,7 @@ Shared: work in the slice's worktree; tests first; fast tests use `tests/fixture
 - `ingest(store)`: turns each inbox entry into a `runs` row (kind `hand`, title = first prompt, model, tokens, cost, matching folder version, registering the version if the contents are new and available) and `data/runs/<id>/`; the same session again updates the same run; a bad entry is reported once and skipped.
 
 ## runner-jobs (`runner.py`, `jobs.py`)
+- Two runs at once never see each other's files (fast: settings; live: one pair with decoys).
 - `AgentRunner` protocol: `run(RunRequest) -> RunOutcome`; `ClaudeCodeRunner(claude_bin=None, tool_env=None, runs_root=None)` is the only one. `RunRequest(run_id, case_doc, folder, version_dir, model, dest)`.
 - One try: prepare workspace (template from the folder's `workspaces/<name>`, built on demand by an optional `build.py` there and cached by content), fake tools, run, collect, `meta.json`, clean up, even when something fails. Status `done`, `error` (the agent failed or timed out), or `infra_error` (rate limit, no start, sandbox missing). Infrastructure errors are retried once and never count as failed tests.
 - `jobs.estimate(store, folder_id, version_id, case_ids, models, tries) -> {runs, minutes, tokens, cost_usd, basis}`: from past runs of the same case and model, then the same folder and model, then defaults per model; basis says which.
@@ -44,6 +45,7 @@ Shared: work in the slice's worktree; tests first; fast tests use `tests/fixture
 ## web (`evalcore/web/`)
 - `create_app(data_dir, start_worker=True)`; `evalcore serve` binds 127.0.0.1 only; posts need a same-origin check; all run content is escaped, Markdown sanitised.
 - Pages: folders; per folder Overview, Files (tree, rendered Markdown and code view, read-only), Tests (results per model, failed first; drafts; add tests), Runs (All, People → "By hand", Tests, Errors), History (versions, compare); test page (expected/got, why it failed, criteria with reason, evidence, "Grade is wrong?", tries, steps by stage, full log); draft page and editor; Run dialog with live estimate; Grader page.
+- When a folder has hooks, language servers, monitors or its own MCP servers, its Overview and every test page say in one line that they are left out of test runs, and which. `workspace.left_out(version_dir) -> list[str]` is the single source; `meta.json` stores the list for each run.
 - Works without JavaScript except the live estimate, step toggles and progress refresh.
 
 ## live (`tests/live/`)
