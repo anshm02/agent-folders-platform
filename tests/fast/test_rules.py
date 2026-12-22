@@ -35,6 +35,11 @@ CODE_WORDS = ("Traceback", "KeyError", "TypeError", "ValueError", "AttributeErro
 # --- helpers ---------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def default_tool_environment(monkeypatch):
+    monkeypatch.delenv("EVALCORE_TOOL_ENV", raising=False)
+
+
 @pytest.fixture
 def run(tmp_path):
     """Store a run and load it for grading."""
@@ -167,6 +172,12 @@ def test_a_subagent_of_that_name_counts(run, asked):
 )
 def test_what_does_not_count_as_using_a_skill(run, calls):
     fails(RECON, run(*calls, prompt="Please use gl-recon."), "gl-recon")
+
+
+@pytest.mark.parametrize("name", ["gl-recon", "dbt-model"])
+@pytest.mark.parametrize("file", ["data.csv", "SKILL.md"])
+def test_a_workspace_folder_that_shares_a_skills_name_is_not_the_skill(run, name, file):
+    fails({"type": "skill_used", "any_of": [name]}, run(call("Read", file_path=f"{WORK}/{name}/{file}")), name)
 
 
 def test_any_of_needs_one_skill_and_all_of_needs_each(run):
@@ -314,7 +325,7 @@ def test_part_of_a_longer_word_is_not_the_name(run):
 SHOW = call("Bash", command="dbt show --select customers")
 EDIT = call("Edit", file_path=f"{WORK}/models/customers.sql", old_string="a", new_string="b")
 IS_SHOW = {"tool": "Bash", "args": {"command": "dbt show"}}
-IS_EDIT = {"tool": "[EW]*", "file": "*.sql"}
+IS_EDIT = {"tool": "[EW]*", "file": "**/*.sql"}
 LOOK_FIRST = {"type": "step_order", "first": IS_SHOW, "then": IS_EDIT}
 CHECK_AFTER = {"type": "step_order", "first": IS_EDIT, "then": IS_SHOW, "position": "after_last"}
 
@@ -357,7 +368,14 @@ def test_steps_inside_a_subagent_have_their_place_in_the_order(run):
 
 @pytest.mark.parametrize(
     ("file", "ok"),
-    [("models/customers.sql", True), ("models/*.sql", True), ("*.yml", False), ("customers", False)],
+    [
+        ("models/customers.sql", True),
+        ("models/*.sql", True),
+        ("**/*.sql", True),
+        ("*.sql", False),
+        ("*.yml", False),
+        ("customers", False),
+    ],
 )
 def test_a_step_is_found_by_its_file_relative_to_the_workspace(run, file, ok):
     decide({"type": "step_order", "first": IS_SHOW, "then": {"file": file}}, run(SHOW, EDIT), ok)
@@ -395,6 +413,27 @@ def test_file_rules(run, path, exists, changed, unchanged):
     decide({"type": "file_unchanged", "path": path}, bundle, unchanged)
     if changed is not None:
         decide({"type": "file_changed", "path": path}, bundle, changed)
+
+
+@pytest.mark.parametrize(
+    ("path", "name", "ok"),
+    [
+        ("models/*.yml", "models/x.yml", True),
+        ("models/*.yml", "models/marts/x.yml", False),
+        ("models/**/*.yml", "models/x.yml", True),
+        ("models/**/*.yml", "models/marts/x.yml", True),
+        ("models/**/*.yml", "models/marts/core/x.yml", True),
+        ("models/**/*.yml", "other/x.yml", False),
+    ],
+)
+def test_one_star_stays_in_a_folder_and_two_cross_folders(run, path, name, ok):
+    bundle = run(SHOW, call("Write", file_path=f"{WORK}/{name}", content="a: 1"), work={name: "a: 1"})
+
+    decide({"type": "file_exists", "path": path}, bundle, ok)
+    decide({"type": "file_changed", "path": path}, bundle, ok)
+    decide({"type": "file_unchanged", "path": path}, bundle, not ok)
+    decide({"type": "text", "in": f"file:{path}", "all": ["a: 1"]}, bundle, ok)
+    decide({"type": "step_order", "first": IS_SHOW, "then": {"file": path}}, bundle, ok)
 
 
 def test_the_reason_names_the_file_that_should_not_have_changed(run):
@@ -781,6 +820,19 @@ def test_commands_use_zsh_and_the_tool_environment_first(run):
     passes(command('test -n "$ZSH_VERSION" && python -c "import duckdb" && command -v dbt'), bundle)
     verdict = fails(command("command -v python; exit 1"), bundle)
     assert ".eval-env/bin/python" in verdict.reason
+
+
+def test_the_tool_environment_can_be_set(run, monkeypatch, tmp_path):
+    bin = tmp_path / "other-env" / "bin"
+    bin.mkdir(parents=True)
+    (bin / "python").symlink_to(TOOL_PYTHON.resolve())
+    (bin / "only-here").write_text("#!/bin/sh\nexit 7\n")
+    (bin / "only-here").chmod(0o755)
+    bundle = run(work=NOTES)
+
+    fails(command("only-here", exit=7), bundle)
+    monkeypatch.setenv("EVALCORE_TOOL_ENV", str(bin.parent))
+    passes(command("only-here", exit=7), bundle)
 
 
 def test_a_command_can_write_in_its_copy_and_its_temp_folder(run):
