@@ -75,3 +75,5 @@
 | 71 | Scoring grades four items at a time; eval runs stay at two | A grading is one short call without tools. On a usage limit it backs off and goes on. |
 | 72 | Folders are added with a command, `evalcore folder add <path>`; `evalcore samples` adds the five samples with their tests | Found by the end-to-end writer: nothing in the product registered a folder, so a fresh start was empty. A command is the smallest way; the empty start page names both. A form with a file picker can come later. |
 | 73 | The samples' tests arrive as drafts | You decide what counts. "Approve all" is one click. |
+| 74 | Grader v1 stays; no tuning round was run | It had no miss on the tuning half and met all targets on the held-out half (98.0% agreement, 0 of 35 false passes). Tuning on held-out misses would spoil the only honest measurement. |
+| 75 | The two held-out labels that the grader judged differently were not changed | The grader has a point in both, but changing labels after seeing its answers would flatter it. |

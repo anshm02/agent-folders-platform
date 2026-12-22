@@ -9,7 +9,7 @@ import threading
 import pytest
 from sample_folder import wait_for
 
-from evalcore import background
+from evalcore import background, web
 from evalcore.store import Store
 
 PLACE, TASK = "a page", "Counting"
@@ -53,3 +53,37 @@ def test_work_whose_row_was_rolled_back_never_starts(store):
     assert background.latest(store, PLACE) is None
     again = background.start(store, PLACE, TASK, lambda: {"n": 2})
     assert ended(store, again)["result"] == {"n": 2}, "the place is free for the next one"
+
+
+@pytest.fixture
+def opens_again(store):
+    """Whatever comes of the test: the others of this process need the work in the background."""
+    yield
+    web.create_app(store)
+
+
+def test_after_the_end_nothing_starts_until_the_app_is_opened_again(store, opens_again):
+    has_begun = threading.Event()
+    background.stop()
+    threads = set(threading.enumerate())
+
+    late = background.start(store, PLACE, TASK, has_begun.set)
+
+    assert not has_begun.wait(A_WHILE_S) and set(threading.enumerate()) <= threads
+    assert background.get(store, late)["state"] == "interrupted"
+    assert background.latest(Store(store.dir), PLACE)["state"] == "interrupted", "another process sees it too"
+    web.create_app(store)
+    again = background.start(store, PLACE, TASK, lambda: {"n": 3})
+    assert ended(store, again)["result"] == {"n": 3}
+    assert not has_begun.is_set()
+
+
+def test_the_end_comes_before_the_commit(store, opens_again):
+    has_begun = threading.Event()
+
+    with store.transaction():
+        late = background.start(store, PLACE, TASK, has_begun.set)
+        background.stop()
+
+    assert not has_begun.wait(A_WHILE_S)
+    assert background.get(store, late)["state"] == "interrupted"

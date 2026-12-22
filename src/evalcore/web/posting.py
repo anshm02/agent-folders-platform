@@ -62,12 +62,12 @@ class Fields:
 
 class SentBefore(Refused):
     """Its key was used already, for something else. A page that can hold what was typed shows it again with this
-    message. For all others there is `sent_before.html`."""
+    message. For all others there is `sent_before.html`, with a link to `page` to fill it in again."""
 
-    def __init__(self, fields: Fields):
+    def __init__(self, page: str):
         super().__init__("This form was already sent, with something else in it. This time nothing was done. "
                          "To do this too, send it again.")  # fmt: skip
-        self.fields = fields
+        self.page = page
 
 
 def as_lines(text: str) -> str:
@@ -115,12 +115,12 @@ def new_key() -> str:
     return uuid.uuid4().hex
 
 
-def once(store: Store, fields: Fields, work: Callable[[], Landing | Response]) -> Response:
+def once(store: Store, fields: Fields, page: str, work: Callable[[], Landing | Response]) -> Response:
     """Do the work of a form and go to the page that shows it. Sent again, the same form only leads there again.
 
     `work` does nothing and returns a page if something in the form is wrong. All or nothing: what it stored before it
     raised is taken back. A ValueError becomes Refused, and so does a form that was sent before with something else in
-    it, which is what the browser's Back leads to.
+    it, which is what the browser's Back leads to. `page` is the address of the page that has the form.
     """
     key = fields.one("key")
     if not KEY.fullmatch(key):
@@ -134,7 +134,7 @@ def once(store: Store, fields: Fields, work: Callable[[], Landing | Response]) -
     except (ValueError, DraftingError) as error:
         raise Refused(str(error)) from error
     if sent["content_hash"] != fields.content_hash():
-        raise SentBefore(fields)
+        raise SentBefore(page)
     return go_to(sent["leads_to"])
 
 

@@ -358,6 +358,29 @@ def test_the_later_of_two_edits_is_refused_with_both_shown(site):
     assert [doc["title"] for doc in versions_of(site)] == ["Reconcile November", "Their title", "My title"]
 
 
+def test_the_same_edit_by_two_people_is_told(site):
+    """Nothing is lost, but the second person has to know what became of their click."""
+    site.lab.case("november")
+    forms = [edit_form(site).fill(title="The same title") for _ in range(2)]
+    forms[0].submit()
+
+    page = forms[1].outcome()
+
+    if not words(r"nothing (was|has been|has) changed").search(page.text):
+        told(page, forms[1].page)
+    assert [doc["title"] for doc in versions_of(site)] == ["Reconcile November", "The same title"]
+
+
+def test_another_order_of_the_checks_is_a_change_too(site):
+    site.lab.case("november", [USED, WROTE_REPORT, CAUSE])
+    mine = edit_form(site)
+    edited(site, criteria=[CAUSE, USED, WROTE_REPORT])
+
+    told(mine.refused().page, mine.page)
+
+    assert [one["id"] for one in stored(site)["doc"]["criteria"]] == ["cause", "used", "report"]
+
+
 def test_after_a_refusal_a_third_edit_is_noticed_too(site):
     site.lab.case("november")
     mine = edit_form(site).fill(title="My title")
@@ -431,6 +454,43 @@ def test_what_was_typed_outlives_the_deletion_of_the_test(site, is_retired):
     cases.delete(site.store, case_id)
 
     told(form.refused().page, before)
+
+
+@pytest.mark.parametrize("has", [["workspace", "start"], ["workspace"], ["start"], []], ids=" and ".join)
+def test_what_a_deleted_test_can_not_pass_on_is_named(site, has):
+    """The form doesn't show how a test starts, so nobody would notice that the new one starts differently."""
+    parts = {"workspace": "shop", "start": {"how": "named", "name": "gl:gl-recon"}}
+    case_id = site.lab.sample.add_case("november", approved=False, **{name: parts[name] for name in has})
+    form = edit_form(site).fill(title="My title")
+    cases.delete_draft(site.store, case_id)
+
+    page = form.refused().page
+
+    said = " ".join(one.text for one in page.hooks("problem"))
+    says(said, "deleted")
+    for name, pattern in {"workspace": r"\bworkspace\b", "start": r"\bstart(s|ed)?\b"}.items():
+        (says if name in has else says_not)(said, words(pattern))
+
+
+def test_a_refusal_without_a_reason_is_a_refusal(site, monkeypatch):
+    """Such as an error without a text. The form must not be stored on the way to showing it again."""
+    site.lab.case("november")
+    form = edit_form(site).fill(title="My title")
+    save, asked = cases.save, []
+
+    def fails_once(*args, **options):
+        asked.append(args)
+        if len(asked) == 1:
+            raise ValueError
+        return save(*args, **options)
+
+    monkeypatch.setattr(cases, "save", fails_once)
+
+    page = form.refused().page
+
+    assert asked, "this test proves nothing: saving goes another way"
+    says(page, words(r"(nothing|not|n't) (was |been |be )?(yet )?saved"))
+    assert len(versions_of(site)) == 1
 
 
 def test_of_edits_at_the_same_moment_one_is_saved(site):

@@ -53,7 +53,8 @@ def overview(store: StoreOf, folder_id: str, notice: NoticeOf):
 @router.post("/folders/{folder_id}/look-for-changes")
 def look_for_changes(store: StoreOf, folder_id: str, fields: SentFields):
     lookup.folder(store, folder_id)
-    return once(store, fields, lambda: Landing(addresses.folder(folder_id), _what_changed(store, folder_id)))
+    page = addresses.folder(folder_id)
+    return once(store, fields, page, lambda: Landing(page, _what_changed(store, folder_id)))
 
 
 def _what_changed(store: Store, folder_id: str) -> Notice:
