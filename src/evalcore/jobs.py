@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from evalcore import cases, claude_cli, folders, runqueue
+from evalcore import cases, claude_cli, folders, runqueue, templates
 from evalcore.estimates import check_selection, estimate
 from evalcore.runner import AgentRunner, RunOutcome, RunRequest
 from evalcore.store import Store, now
@@ -17,6 +17,7 @@ __all__ = ["Worker", "estimate", "failed_cases", "progress", "start_batch"]
 
 POLL_S = 0.2
 ABANDONED_CHECK_S = 30
+BUSY = {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}
 log = logging.getLogger(__name__)
 
 
@@ -32,10 +33,11 @@ def start_batch(
     """Queue every test, model and try. Only approved tests can run, at their current version."""
     check_selection(case_ids, models, tries)
     case_ids, models = list(dict.fromkeys(case_ids)), list(dict.fromkeys(models))
+    if not store.one("SELECT 1 FROM folder_versions WHERE id = ? AND folder_id = ?", (version_id, folder_id)):
+        raise ValueError(f"The folder {folder_id!r} has no version with the id {version_id}")
+    chosen = [_approved(store, folder_id, case_id) for case_id in case_ids]
+    pinned = _template_hashes(folders.get(store, folder_id), chosen)
     with store.transaction():
-        if not store.one("SELECT 1 FROM folder_versions WHERE id = ? AND folder_id = ?", (version_id, folder_id)):
-            raise ValueError(f"The folder {folder_id!r} has no version with the id {version_id}")
-        chosen = [_approved(store, folder_id, case_id) for case_id in case_ids]
         batch_id = store.execute(
             "INSERT INTO batches (folder_id, version_id, models_json, tries, selection, status, created_at) "
             "VALUES (?, ?, ?, ?, ?, 'queued', ?)",
@@ -46,10 +48,10 @@ def start_batch(
                 for try_no in range(1, tries + 1):
                     store.execute(
                         "INSERT INTO runs (id, batch_id, folder_id, version_id, case_id, case_version, model, "
-                        "try_no, kind, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'test', 'queued')",
+                        "try_no, template_hash, kind, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'test', 'queued')",
                         (
                             runqueue.new_run_id(), batch_id, folder_id, version_id, case["id"], case["version"],
-                            model, try_no,
+                            model, try_no, pinned.get(case["doc"].get("workspace")),
                         ),
                     )  # fmt: skip
     return batch_id
@@ -62,6 +64,19 @@ def _approved(store: Store, folder_id: str, case_id: int) -> dict:
     if case["status"] != "approved":
         raise ValueError(f"The test {case['slug']!r} is not approved (it is {case['status']})")
     return case
+
+
+def _template_hashes(folder: dict, chosen: list[dict]) -> dict[str, str]:
+    """By name. Every run of the batch must start from these files."""
+    hashes = {}
+    for case in chosen:
+        name = case["doc"].get("workspace")
+        if name and name not in hashes:
+            try:
+                _, hashes[name] = templates.find(folder, name)
+            except ValueError as error:
+                raise ValueError(f"The test {case['slug']!r} can't run. {error}") from error
+    return hashes
 
 
 def progress(store: Store, batch_id: int) -> dict:
@@ -234,10 +249,17 @@ class Worker:
 
     def _work(self, run: dict) -> None:
         if run["status"] == "running":
-            outcome = self._run_agent(run)
-            if not self._insist(lambda: self._queue.record(run, outcome, stopping=self._stopping.is_set())):
+            if not self._record(run, self._run_agent(run)):
                 return
         self._grade_run(run)
+
+    def _record(self, run: dict, outcome: RunOutcome) -> bool:
+        """True if the run should be graded now."""
+        try:
+            return self._insist(lambda: self._queue.record(run, outcome, stopping=self._stopping.is_set()))
+        except Exception as error:
+            problem = RunOutcome("infra_error", f"The result could not be stored: {error}")
+            return self._insist(lambda: self._queue.record(run, problem, stopping=self._stopping.is_set()))
 
     def _run_agent(self, run: dict) -> RunOutcome:
         try:
@@ -257,6 +279,8 @@ class Worker:
             model=run["model"],
             dest=self._store.path("runs", run["id"]),
             files=cases.resolve_files(self._store, doc, version_dir),
+            case_version=run["case_version"],
+            template_hash=run["template_hash"],
         )
 
     def _grade_run(self, run: dict) -> None:
@@ -272,12 +296,13 @@ class Worker:
             self._insist(lambda: self._queue.graded(run))
 
     def _insist[T](self, note: Callable[[], T]) -> T:
-        """Keep trying to store a result: with a full disk or a locked database, it would be lost."""
+        """Keep trying to store a result while another program writes to the database: that passes."""
         while True:
             try:
                 return note()
-            except sqlite3.Error:
-                if self._stopping.is_set():
-                    raise  # the next process finds the run and takes it back
+            except sqlite3.OperationalError as error:
+                busy = (getattr(error, "sqlite_errorcode", None) or 0) & 0xFF in BUSY  # the low byte is the kind
+                if not busy or self._stopping.is_set():
+                    raise  # the run is found and taken back later
                 log.exception("Could not store a result; trying again")
                 self._sleep(POLL_S)

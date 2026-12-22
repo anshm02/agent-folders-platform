@@ -21,7 +21,7 @@ def estimate(
     tries: int,
     concurrency: int = 2,
 ) -> dict:
-    """`minutes` is the time you wait. `basis` is the weakest source used. Grading isn't included."""
+    """`minutes` is the time you wait. `basis` is the weakest source used."""
     check_selection(case_ids, models, tries)
     seconds = tokens = cost = longest = 0
     basis = BASES[0]
@@ -39,6 +39,7 @@ def estimate(
         "tokens": round(tokens),
         "cost_usd": cost,
         "basis": basis,
+        "includes_grading": False,
     }
 
 
@@ -48,13 +49,14 @@ def check_selection(case_ids: list[int], models: list[str], tries: int) -> None:
 
 
 def _per_run(store: Store, folder_id: str, case_id: int, model: str) -> tuple[tuple, str]:
+    # A run without a cost was cut off, so its length and tokens say nothing.
     for basis, column, value in (("case", "case_id", case_id), ("folder", "folder_id", folder_id)):
         mean = store.one(
             "SELECT avg(duration_ms) / 1000 AS seconds, avg(tokens_in + tokens_out) AS tokens, "
             f"avg(cost_usd) AS cost FROM runs WHERE {column} = ? AND model = ? "
-            "AND kind = 'test' AND status IN ('done', 'error') AND duration_ms IS NOT NULL",
+            "AND kind = 'test' AND status IN ('done', 'error') AND duration_ms IS NOT NULL AND cost_usd IS NOT NULL",
             (value, model),
         )
         if mean["seconds"] is not None:
-            return (mean["seconds"], mean["tokens"] or 0, mean["cost"] or 0), basis
+            return (mean["seconds"], mean["tokens"] or 0, mean["cost"]), basis
     return next((usual for name, usual in DEFAULTS.items() if name in model), UNKNOWN_MODEL), "default"

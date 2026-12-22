@@ -10,11 +10,14 @@ Every method is one short transaction. Nothing slow happens in here.
 import os
 import uuid
 from collections.abc import Callable
+from dataclasses import replace
 
 from evalcore import claude_cli
 from evalcore.runner import RunOutcome
 from evalcore.store import Store, now
 
+MAX_ATTEMPTS = 3  # of one try, whatever goes wrong; those that hit a rate limit don't count
+MAX_GRADINGS_LOST = 3
 FIRST_WAIT_S, LONGEST_WAIT_S = 60, 900
 GRADING_FAILED = "Grading failed: "
 # The rows for one batch that count: the newest attempt of every try.
@@ -34,10 +37,12 @@ def cancel(store: Store, batch_id: int) -> None:
             _finish_batch(store, batch_id)
 
 
-def _close_queued(store: Store, batch_id: int, reason: str) -> None:
+def _close_queued(store: Store, batch_id: int, reason: str, model: str | None = None) -> None:
+    """Of the whole batch, or of one model."""
     store.execute(
-        "UPDATE runs SET status = 'infra_error', error = ? WHERE batch_id = ? AND status = 'queued'",
-        (reason, batch_id),
+        "UPDATE runs SET status = 'infra_error', error = ? "
+        "WHERE batch_id = ? AND status = 'queued' AND model = coalesce(?, model)",
+        (reason, batch_id, model),
     )
 
 
@@ -106,6 +111,7 @@ class Queue:
 
         `stopping` means that this worker is about to end, and may have stopped the run itself.
         """
+        outcome = replace(outcome, error=_clean(outcome.error), final_text=_clean(outcome.final_text))
         with self._store.transaction():
             if outcome.status != "infra_error":
                 self._set_result(run, outcome, owner=None if stopping else self._owner)
@@ -115,13 +121,18 @@ class Queue:
             self._set_result(run, outcome, owner=None)
             if outcome.rate_limit:
                 self._note_limit(run["batch_id"], outcome.rate_limit.resets_at)
-            if outcome.login_required:
+            if outcome.login_required or outcome.refused == "account":
                 self._store.execute(
                     "UPDATE batches SET error = ? WHERE id = ?", (outcome.error, run["batch_id"])
                 )
                 _close_queued(self._store, run["batch_id"], outcome.error)
-            free = stopping or outcome.rate_limit is not None
-            self._try_again(run, retried=run["retried"] if free else run["retried"] + 1)
+            if outcome.refused == "model":
+                _close_queued(self._store, run["batch_id"], outcome.error, run["model"])
+                _finish_batch(self._store, run["batch_id"])
+            elif outcome.rate_limit:
+                self._try_again(run, run["retried"], run["attempt"])
+            else:
+                self._try_again(run, run["retried"] + (not stopping), run["attempt"] + 1)
             return False
 
     def graded(self, run: dict, problem: str | None = None) -> None:
@@ -131,7 +142,7 @@ class Queue:
             if problem is None:
                 self._note_success()
             else:
-                problem = GRADING_FAILED + problem
+                problem = GRADING_FAILED + _clean(problem)
                 error = f"{error}. {problem}" if error else problem
             self._store.execute(
                 "UPDATE runs SET graded_at = ?, owner = NULL, error = ? WHERE id = ?", (now(), error, run["id"])
@@ -154,17 +165,24 @@ class Queue:
             ),
         )  # fmt: skip
 
-    def _try_again(self, run: dict, retried: int) -> None:
-        """Queue a new attempt, unless the batch was stopped or this was already the retry."""
+    def _try_again(self, run: dict, retried: int, attempt: int) -> None:
+        """Queue a new attempt with these counts, unless the batch was stopped or a count is too high."""
         batch = self._store.one("SELECT status, error FROM batches WHERE id = ?", (run["batch_id"],))
         if batch["status"] == "cancelled":
             self._store.execute("UPDATE runs SET error = 'Cancelled while it was running' WHERE id = ?", (run["id"],))
-        elif batch["error"] is None and retried <= 1:
+        elif batch["error"] is not None or retried > 1:
+            pass
+        elif attempt > MAX_ATTEMPTS:
+            self._store.execute(
+                "UPDATE runs SET error = error || ? WHERE id = ?",
+                (f". Given up after {MAX_ATTEMPTS} attempts", run["id"]),
+            )
+        else:
             self._store.execute(
                 "INSERT INTO runs (id, batch_id, folder_id, version_id, case_id, case_version, model, try_no, kind, "
-                "status, retried) SELECT ?, batch_id, folder_id, version_id, case_id, case_version, model, try_no, "
-                "kind, 'queued', ? FROM runs WHERE id = ?",
-                (new_run_id(), retried, run["id"]),
+                "template_hash, status, retried, attempt) SELECT ?, batch_id, folder_id, version_id, case_id, "
+                "case_version, model, try_no, kind, template_hash, 'queued', ?, ? FROM runs WHERE id = ?",
+                (new_run_id(), retried, attempt, run["id"]),
             )
         _finish_batch(self._store, run["batch_id"])
 
@@ -203,19 +221,28 @@ class Queue:
         return lost
 
     def take_back(self, run: dict, note: str = "") -> None:
-        """Put abandoned work back in the queue: the run, or only its grading."""
+        """Put abandoned work back in the queue: the run, or only its grading. Not without end."""
         with self._store.transaction():
-            same = "id = ? AND owner = ?"  # another worker may have been faster
-            key = (run["id"], run["owner"])
-            if run["status"] != "running":
-                self._store.execute(f"UPDATE runs SET owner = NULL WHERE {same}", key)
+            same = "SELECT 1 FROM runs WHERE id = ? AND owner = ? AND status = ?"
+            if not self._store.one(same, (run["id"], run["owner"], run["status"])):
+                return  # another worker was faster
+            if run["status"] == "running":
+                self._store.execute(
+                    "UPDATE runs SET owner = NULL, status = 'infra_error', error = ? WHERE id = ?",
+                    (_clean("evalcore stopped during this run" + note), run["id"]),
+                )
+                by_us = run["owner"] == self._owner  # then it's a failure like any other
+                self._try_again(run, run["retried"] + by_us, run["attempt"] + 1)
                 return
-            changed = self._store.execute(
-                f"UPDATE runs SET owner = NULL, status = 'infra_error', error = ? WHERE {same}",
-                ("evalcore stopped during this run" + note, *key),
-            ).rowcount
-            if changed:
-                self._try_again(run, retried=run["retried"])
+            lost = run["gradings_lost"] + 1
+            self._store.execute("UPDATE runs SET owner = NULL, gradings_lost = ? WHERE id = ?", (lost, run["id"]))
+            if lost >= MAX_GRADINGS_LOST:
+                self.graded(run, f"the run could not be graded, {lost} times without a result")
+
+
+def _clean(text: str | None) -> str | None:
+    """Models can write half an emoji, which isn't valid text, so SQLite refuses it."""
+    return text and text.encode(errors="replace").decode()
 
 
 def new_run_id() -> str:

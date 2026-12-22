@@ -83,7 +83,10 @@ CREATE TABLE IF NOT EXISTS runs (
     session_id TEXT,
     title TEXT,
     owner TEXT,  -- the worker and process that are running or grading it now
+    template_hash TEXT,  -- of the test's workspace template when the batch was started
     retried INTEGER NOT NULL DEFAULT 0,  -- this attempt is the retry after an infrastructure error
+    attempt INTEGER NOT NULL DEFAULT 1,  -- of this try, not counting those that hit a rate limit
+    gradings_lost INTEGER NOT NULL DEFAULT 0,  -- how often a grading ended without a result
     graded_at TEXT  -- when grading ended, also if it failed
 );
 -- One row, because the subscription's limit holds for every batch.

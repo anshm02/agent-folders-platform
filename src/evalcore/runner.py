@@ -18,6 +18,9 @@ NO_LOGIN = re.compile(
     r"not logged in|run /login|invalid api key|failed to authenticate|api error: 401|oauth token has",
     re.IGNORECASE,
 )
+# What Claude refuses for this account, and for this model only.
+NO_ACCESS = re.compile(r"^API Error: 40[23]\b|credit balance is too low", re.IGNORECASE)
+NO_MODEL = re.compile(r"^API Error: 404\b|issue with the selected model", re.IGNORECASE)
 SERVICE_DOWN = re.compile(r"^(API Error: (5\d\d|Connection|Request timed out)|Unable to connect)", re.IGNORECASE)
 
 
@@ -30,6 +33,8 @@ class RunRequest:
     model: str
     dest: Path  # where everything is kept
     files: dict[str, Path] = field(default_factory=dict)  # path in the run folder → source
+    case_version: int | None = None
+    template_hash: str | None = None  # what the workspace template must still be, if given
 
 
 @dataclass(frozen=True)
@@ -44,6 +49,7 @@ class RunOutcome:
     final_text: str | None = None
     rate_limit: RateLimit | None = None
     login_required: bool = False
+    refused: str | None = None  # "account" or "model": what Claude refuses, now and for later runs
 
 
 class AgentRunner(Protocol):
@@ -64,10 +70,14 @@ class ClaudeCodeRunner:
         claude_bin: str | None = None,
         tool_env: str | Path | None = None,
         runs_root: str | Path | None = None,
+        trusted_roots: list[str | Path] | None = None,
     ):
+        """`trusted_roots`: where workspace templates may have a build script. By default our own samples."""
         self._claude_bin = claude_bin
         self._tool_env = Path(tool_env).absolute() if tool_env else None
         self._runs_root = workspace.real_runs_root(runs_root)
+        roots = [templates.SAMPLES] if trusted_roots is None else trusted_roots
+        self._trusted_roots = [Path(root).resolve() for root in roots]
         self._lock = threading.Lock()
         self._ended: dict[str, threading.Event] = {}  # by run id, for the runs that are going on
         self._discarded: set[str] = set()
@@ -105,6 +115,8 @@ class ClaudeCodeRunner:
         meta = {
             "run_id": request.run_id,
             "case": request.case_doc["id"],
+            "case_version": request.case_version,
+            "template": None,
             "prompt": _prompt(request.case_doc),
             "model": request.model,
             "folder": request.folder["id"],
@@ -129,7 +141,7 @@ class ClaudeCodeRunner:
 
     def _try(self, request: RunRequest, dest: Path, meta: dict) -> RunOutcome:
         timeout_s = (request.case_doc.get("run") or {}).get("timeout_s", DEFAULT_TIMEOUT_S)
-        ws = self._prepare(request)
+        ws = self._prepare(request, meta)
         try:
             before = workspace.snapshot(ws)
             self._check_wanted(request.run_id)
@@ -138,9 +150,14 @@ class ClaudeCodeRunner:
                 stdout_path=dest / "raw.jsonl", claude_bin=self._claude_bin,
             )  # fmt: skip
             meta |= {"argv": done.argv, "exit_code": done.exit_code, "duration_ms": done.duration_ms}
-            outcome = _judge(done, dest, timeout_s)
+            servers = set((request.folder.get("config") or {}).get("tools") or {})
+            outcome = _judge(done, dest, timeout_s, servers)
             try:
                 workspace.collect(ws, before, dest)
+            except workspace.WorkFolderLost as error:
+                if outcome.status != "infra_error":
+                    reason = f"{outcome.error}. {error}" if outcome.error else str(error)
+                    outcome = replace(outcome, status="error", error=reason)
             except Exception as error:
                 if outcome.status != "infra_error":  # without its files, a run can't be graded fairly
                     reason = f"The run's files could not be kept: {error}"
@@ -152,21 +169,28 @@ class ClaudeCodeRunner:
             except Exception as error:  # no reason to lose the run
                 meta["cleanup_error"] = str(error)
 
-    def _prepare(self, request: RunRequest) -> workspace.Workspace:
+    def _template(self, request: RunRequest, env: dict[str, str], meta: dict) -> Path | None:
+        name = request.case_doc.get("workspace")
+        if not name:
+            return None
+        source, digest = templates.find(request.folder, name)
+        if request.template_hash not in (None, digest):
+            raise ValueError(f"The workspace {name!r} was changed after this batch was started. Start a new batch.")
+        meta["template"] = {"name": name, "hash": digest}
+        return templates.ready(
+            source, digest, runs_root=self._runs_root, env=env, tool_env=self._tool_env,
+            trusted_roots=self._trusted_roots, check_stop=lambda: self._check_wanted(request.run_id),
+        )  # fmt: skip
+
+    def _prepare(self, request: RunRequest, meta: dict) -> workspace.Workspace:
         doc, config = request.case_doc, request.folder.get("config") or {}
         env = {name: str(value) for name, value in (config.get("env") or {}).items()}
-        template = None
-        if doc.get("workspace"):
-            template = templates.find(
-                request.folder, doc["workspace"], runs_root=self._runs_root, env=env, tool_env=self._tool_env,
-                check_stop=lambda: self._check_wanted(request.run_id),
-            )  # fmt: skip
         ws = workspace.prepare(
             request.run_id,
             request.version_dir,
             _plugin_name(request),
             files=request.files,
-            template=template,
+            template=self._template(request, env, meta),
             mcp_servers=dict.fromkeys(config.get("tools") or {}, {}),  # filled in below: they need the folder
             env={**env, "EVALCORE_RUN": "1"},  # tells the hook for hand runs to ignore this one
             tool_env=self._tool_env,
@@ -201,8 +225,11 @@ def _infra_error(error: Exception) -> RunOutcome:
     return RunOutcome("infra_error", str(error) or type(error).__name__)
 
 
-def _judge(done: RunResult, dest: Path, timeout_s: float) -> RunOutcome:
-    """Whose fault a failure is. An infrastructure problem must never look like a failed test."""
+def _judge(done: RunResult, dest: Path, timeout_s: float, servers: set[str]) -> RunOutcome:
+    """Whose fault a failure is. An infrastructure problem must never look like a failed test.
+
+    `servers` are the names of our fake tool servers.
+    """
     rows, _ = trace.read_rows(dest / "raw.jsonl")
     parsed = trace.parse(dest)
     outcome = RunOutcome(
@@ -229,11 +256,19 @@ def _judge(done: RunResult, dest: Path, timeout_s: float) -> RunOutcome:
     if api_status == 401 or NO_LOGIN.search(reported):
         advice = f"Claude Code has no valid login. Start `claude` in a terminal and log in. ({reported})"
         return failed("infra_error", advice, login_required=True)
+    if api_status in (402, 403) or NO_ACCESS.search(reported):
+        return failed("infra_error", f"Claude refused this account: {reported}", refused="account")
+    if api_status == 404 or NO_MODEL.search(reported):
+        return failed("infra_error", f"Claude refused this model: {reported}", refused="model")
     if api_status >= 500 or SERVICE_DOWN.search(reported):
         return failed("infra_error", f"Claude could not be reached: {reported}")
     if not started:
         reason = stderr or reported or f"exit code {done.exit_code}, without a message"
         return failed("infra_error", f"claude did not start: {reason}")
+    failed_servers = {s["name"] for s in parsed.loaded["mcp_servers"] if s["status"] == "failed"}
+    broken = sorted(failed_servers & servers)
+    if broken:
+        return failed("infra_error", f"Fake tool server did not start: {', '.join(broken)}")
     if parsed.error is None:
         return outcome
     if done.timed_out and rows[-1].get("subtype") == "api_retry":

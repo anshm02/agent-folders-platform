@@ -39,6 +39,13 @@ PROGRAM_STARTERS = [
 ]
 
 
+class WorkFolderLost(Exception):
+    """The agent's doing, unlike any other problem with keeping the files."""
+
+    def __init__(self):
+        super().__init__("The agent removed or replaced its work folder")
+
+
 @dataclass(frozen=True)
 class Workspace:
     runs_root: Path
@@ -265,15 +272,20 @@ def snapshot(ws: Workspace) -> dict[str, str]:
 
 
 def collect(ws: Workspace, before: dict[str, str], dest: str | Path) -> None:
-    """Keep the outcome of a run in `dest`: the changed files, the whole work folder and the tool log."""
+    """Keep the outcome of a run in `dest`: the changed files, the whole work folder and the tool log.
+
+    If the work folder is gone, an empty one is kept, so the run can be graded, and WorkFolderLost is raised.
+    """
     dest = Path(dest)
     (dest / "after").mkdir(parents=True, exist_ok=True)
     log = ws.root / TOOL_LOG  # first, so it is kept even if storing the rest fails
     (dest / TOOL_LOG).write_bytes(log.read_bytes() if log.exists() else b"")
     claude_cli.kill_processes_in(ws.root)  # so nothing changes the files while they are read
-    if ws.work.is_symlink():
-        raise ValueError(f"The agent replaced its work folder with a link: {ws.work}")
-    _make_accessible(ws.work)
+    _make_accessible(ws.root)
+    lost = ws.work.is_symlink() or not ws.work.is_dir()
+    if lost:
+        ws.work.unlink(missing_ok=True)
+        ws.work.mkdir()
 
     skipped = []
     for rel, digest in snapshot(ws).items():
@@ -291,6 +303,8 @@ def collect(ws: Workspace, before: dict[str, str], dest: str | Path) -> None:
 
     with tarfile.open(dest / "workspace.tar", "w") as archive:
         archive.add(ws.work, arcname=".")  # links are stored as links
+    if lost:
+        raise WorkFolderLost
 
 
 def cleanup(ws: Workspace) -> None:
