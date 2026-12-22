@@ -198,15 +198,28 @@ def kill_processes(processes: dict[int, str]) -> None:
 
 
 def kill_processes_in(folder: Path) -> None:
-    """Kill every process of ours whose working directory is inside `folder`, a real path."""
+    """Kill every process of ours whose working directory is inside `folder`, a real path.
+
+    A process that works elsewhere and writes into the folder by absolute path is not caught.
+    """
+    for _ in range(10):  # again until none is left: a kill takes a moment, and one may just have started another
+        found = _processes_in(folder)
+        if not found:
+            return
+        for pid in found:
+            _kill(pid)
+
+
+def _processes_in(folder: Path) -> list[int]:
     command = ["/usr/sbin/lsof", "-w", "-a", "-u", str(os.getuid()), "-d", "cwd", "-Fpn"]
     listing = subprocess.run(command, capture_output=True, text=True, errors="replace").stdout
-    pid = 0
+    found, pid = [], 0
     for line in listing.splitlines():  # "p<id>", then "n<working directory>"
         if line.startswith("p"):
             pid = int(line[1:])
         elif line.startswith("n") and Path(line[1:]).is_relative_to(folder) and pid != os.getpid():
-            _kill(pid)
+            found.append(pid)
+    return found
 
 
 def _kill(pid: int) -> None:

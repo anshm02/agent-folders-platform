@@ -25,6 +25,8 @@ from pathlib import Path
 from evalcore import claude_cli
 
 BUILT_IN_TOOLS = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "Skill", "Agent"]
+# macOS file flags that stop even the owner. Others must stay: without its flag, a compressed file is empty.
+LOCKS = stat.UF_IMMUTABLE | stat.UF_APPEND
 MANIFEST = ".claude-plugin/plugin.json"
 MAX_KEPT_BYTES = 20 * 1024 * 1024
 TOOL_LOG = "tool_calls.jsonl"
@@ -70,9 +72,13 @@ def prepare(
         if part in ("", "..") or Path(part).name != part:
             raise ValueError(f"Not a plain name: {part!r}")
     # Real paths throughout: the sandbox compares real paths, and /var is a link on macOS.
-    runs_root = Path(runs_root or Path(tempfile.gettempdir(), "agent-evals"))
+    runs_root = Path(runs_root or Path(tempfile.gettempdir(), "agent-evals")).resolve()
+    if runs_root.is_relative_to(_shared_scratch()):
+        raise ValueError(
+            f"Runs can't be kept in {_shared_scratch()}, the temp folder that Claude sessions share: "
+            f"what is in there is closed to every run. Choose another runs root than {runs_root}."
+        )
     runs_root.mkdir(parents=True, exist_ok=True)
-    runs_root = runs_root.resolve()
     root = runs_root / run_id
     root.mkdir()
     try:
@@ -150,7 +156,9 @@ def left_out(version_dir: str | Path) -> list[str]:
     """What this folder has that a run leaves out, because it starts programs outside the sandbox."""
     folder = Path(version_dir)
     manifest = _manifest(folder)
-    return [name for name, place, key in PROGRAM_STARTERS if (folder / place).exists() or key in manifest]
+    experimental = manifest.get("experimental")
+    keys = {*manifest, *(experimental if isinstance(experimental, dict) else {})}
+    return [name for name, place, key in PROGRAM_STARTERS if (folder / place).exists() or key in keys]
 
 
 def _manifest(folder: Path) -> dict:
@@ -172,9 +180,16 @@ def _copy_plugin(version_dir: Path, plugin: Path) -> None:
 
     shutil.copytree(version_dir, plugin, ignore=ignore)
     manifest = _manifest(plugin)
-    kept = {key: value for key, value in manifest.items() if key not in {key for _, _, key in PROGRAM_STARTERS}}
+    kept = _without_starters(manifest)
+    if isinstance(kept.get("experimental"), dict):
+        kept["experimental"] = _without_starters(kept["experimental"])
     if kept != manifest:
         (plugin / MANIFEST).write_text(json.dumps(kept, indent=2))
+
+
+def _without_starters(manifest: dict) -> dict:
+    keys = {key for _, _, key in PROGRAM_STARTERS}
+    return {key: value for key, value in manifest.items() if key not in keys}
 
 
 def _write_shell_files(zdot: Path, env: dict[str, str]) -> None:
@@ -219,9 +234,13 @@ def _settings(
     }  # fmt: skip
 
 
+def _shared_scratch() -> Path:
+    """The temp folder that sandboxed Bash shares between all sessions of this user."""
+    return Path(f"/tmp/claude-{os.getuid()}").resolve()
+
+
 def _other_sessions_scratch() -> list[str]:
-    """What is in the temp folder that sandboxed Bash shares between all sessions of this user."""
-    shared = Path(f"/tmp/claude-{os.getuid()}").resolve()
+    shared = _shared_scratch()
     if not shared.is_dir():
         return []
     return sorted(str(path) for path in shared.iterdir() if not path.is_symlink())
@@ -243,6 +262,7 @@ def collect(ws: Workspace, before: dict[str, str], dest: str | Path) -> None:
     (dest / "after").mkdir(parents=True, exist_ok=True)
     log = ws.root / TOOL_LOG  # first, so it is kept even if storing the rest fails
     (dest / TOOL_LOG).write_bytes(log.read_bytes() if log.exists() else b"")
+    claude_cli.kill_processes_in(ws.root)  # so nothing changes the files while they are read
     if ws.work.is_symlink():
         raise ValueError(f"The agent replaced its work folder with a link: {ws.work}")
     _make_accessible(ws.work)
@@ -290,7 +310,8 @@ def _make_accessible(folder: Path) -> None:
 
 def _unlock(path: Path, mode: int) -> None:
     info = path.lstat()
-    if getattr(info, "st_flags", 0):  # macOS file flags, such as "immutable"
-        os.lchflags(path, 0)
+    flags = getattr(info, "st_flags", 0)
+    if flags & LOCKS:
+        os.lchflags(path, flags & ~LOCKS)
     if not stat.S_ISLNK(info.st_mode):
         path.chmod(info.st_mode | mode)
