@@ -26,4 +26,6 @@
 - `gl-reconciler`, Haiku, 2 tries at once: 13 s in total, about $0.005 each (API-equivalent). Both found exactly the two planted breaks; output, tool calls and trace were stored, and a rule judged them.
 - Haiku used the `gl-recon` skill in one try and not in the other, so sample tests must not assume a skill is always used.
 
+**All five real folders start in the merged runner (f924abd):** one tiny Haiku run each, 7 s in all. Each session lists only its own folder's skills and Claude's built-in `plugin-authoring`, none of the owner's skills.
+
 To resume: read `DESIGN.md`, `PLAN.md`, `SAMPLES.md`, this file and `git log --all --oneline`.
