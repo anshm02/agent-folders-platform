@@ -5,9 +5,9 @@
 | store-folders | merged |
 | faketools | merged |
 | trace | merged |
-| claude-cli (with workspace) | built; live isolation test passes with both gaps closed; in review |
-| cases | review round 1 findings being fixed |
-| rules (with bundle) | tests ready (34aedbc); implementer starts when claude-cli is done |
+| claude-cli (with workspace) | review round 1: 9 findings; probing fixes live before the tests are written |
+| cases | merged |
+| rules (with bundle) | last tests being added, then implementer |
 | everything after | see `PLAN.md` and `SLICES.md` |
 
 **How the lead works**
