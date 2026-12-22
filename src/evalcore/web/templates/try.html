@@ -1,5 +1,6 @@
 {# One run in detail. Needs `view`, `criteria`, `doc` and `setup`; a test that never ran has no `view`. #}
 {% import "parts.html" as parts %}
+{% import "forms.html" as forms %}
 {% macro as_is(text) %}{{ text }}{% endmacro %}
 {% set short = view.short if view else as_is %}
 
@@ -71,7 +72,7 @@
 {% for title, grades in criteria|by_stage %}
 {% if title or not loop.first %}<h3>{{ title or "In general" }}</h3>{% endif %}
 {% for grade in grades %}
-<article class="criterion" data-test="criterion">
+<article class="criterion" data-test="criterion"{% if grade.id %} id="grade-{{ grade.id }}"{% endif %}>
 <header>
 <h4>{{ grade.text }}</h4>
 <span class="result {{ grade.verdict or missing }}" data-test="verdict">{{ RESULTS[grade.verdict or missing] }}</span>
@@ -80,8 +81,8 @@
 {% if grade.reason %}<p>{{ short(grade.reason)|tool_names }}</p>{% endif %}
 {% if grade.review %}
 <p class="note">A person graded this as {{ RESULTS[grade.review.human_verdict]|lower }}, and that counts.
-{% if grade.graded_as != grade.review.human_verdict %}The grade before was {{ RESULTS[grade.graded_as]|lower }}.{% endif %}
-{% if grade.review.why %}Why: {{ grade.review.why }}{% endif %}</p>
+ {%+ if grade.graded_as != grade.review.human_verdict %}The grade before was {{ RESULTS[grade.graded_as]|lower }}.{% endif %}
+ {%+ if grade.review.why %}Why: {{ grade.review.why }}{% endif %}</p>
 {% endif %}
 {% if grade.evidence %}
 {% set unproven = grade.evidence|rejectattr("verified", "undefined")|rejectattr("verified")|list %}
@@ -94,6 +95,32 @@
 <details>
 <summary>What the grader didn't see</summary>
 <ul>{% for one in grade.left_out %}<li>{{ one }}</li>{% endfor %}</ul>
+</details>
+{% endif %}
+{% if grade.id %}
+{% set typed = review if review and review.grade_id == grade.id else none %}
+{% set problems = {"why": [typed.problem]} if typed else {} %}
+{% set suggested = typed.verdict if typed else ("failed" if grade.verdict == "passed" else "passed") %}
+<details class="review"{% if typed %} open{% endif %}>
+<summary>Grade is wrong?</summary>
+<form method="post" action="{{ to.grade(grade.id, 'review') }}" data-test="review-form">
+{{ forms.key() }}
+<input type="hidden" name="from" value="{{ 'run' if is_run_page else 'test' }}">
+<fieldset>
+<legend>Your grade</legend>
+{% for value, words in [("passed", "It passes"), ("failed", "It doesn't pass")] %}
+<label class="tick"><input type="radio" name="verdict" value="{{ value }}"{% if value == suggested %} checked{% endif %}> {{ words }}</label>
+{% endfor %}
+</fieldset>
+<div class="field">
+<label for="why-{{ grade.id }}">Why</label>
+<textarea id="why-{{ grade.id }}" name="why" rows="2"{{ forms.described(problems, "why") }}>
+{{ typed.why if typed else "" }}</textarea>
+{{ forms.problem(problems, "why") }}
+</div>
+<p class="help">Your grade counts instead, here and on every other page.</p>
+<button>Save my grade</button>
+</form>
 </details>
 {% endif %}
 </article>

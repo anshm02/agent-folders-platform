@@ -260,6 +260,17 @@ def scan(store: Store, folder_id: str) -> dict | None:
         return _add_version(store, folder_id, _snapshot(store, source))
 
 
+def look_for_changes(store: Store, folder_id: str) -> dict | None:
+    """What `scan` finds. Raises ValueError if the folder can't be read, which `scan` takes for no change."""
+    path = get(store, folder_id)["path"]
+    if not Path(path).is_dir():
+        raise ValueError(f"The folder can't be found any more. It was at {path}.")
+    try:
+        return scan(store, folder_id)
+    except OSError as error:
+        raise ValueError(f"The folder can't be read: {error.strerror}.") from error
+
+
 def current_version(store: Store, folder_id: str) -> dict | None:
     """The registered folder's own newest version. Installed copies that a session used don't count."""
     return store.one(

@@ -1,10 +1,15 @@
 {% extends "folder.html" %}
 {% set tab = "Overview" %}
+{% import "forms.html" as forms %}
 {% block page %}
 <dl class="summary">
 <div>
 <dt>Live version</dt>
-<dd><strong>v{{ folder.live.number }}</strong><br><span class="quiet">{{ folder.live.created_at|when }}</span></dd>
+<dd><strong>v{{ folder.live.number }}</strong><br><span class="quiet">{{ folder.live.created_at|when }}</span>
+<form method="post" action="{{ to.folder(folder.id, 'look-for-changes') }}" data-test="look-for-changes">
+{{ forms.key() }}
+<button>Look for changes</button>
+</form></dd>
 </div>
 <div>
 <dt>Tests</dt>

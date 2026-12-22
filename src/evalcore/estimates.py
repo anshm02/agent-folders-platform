@@ -1,5 +1,7 @@
 """What a batch will probably take, from past runs."""
 
+import json
+
 from evalcore.store import Store
 
 # Per run: seconds, tokens, dollars. Rough guesses, used only until there are runs to go by.
@@ -60,3 +62,11 @@ def _per_run(store: Store, folder_id: str, case_id: int, model: str) -> tuple[tu
         if mean["seconds"] is not None:
             return (mean["seconds"], mean["tokens"] or 0, mean["cost"]), basis
     return next((usual for name, usual in DEFAULTS.items() if name in model), UNKNOWN_MODEL), "default"
+
+
+def last_grading_cost(store: Store, run_ids: list[str]) -> float | None:
+    """What the AI grader's current grades of these runs cost: a basis for grading them again. None if unknown."""
+    return store.one(
+        "SELECT sum(cost_usd) AS cost FROM grades WHERE is_current AND run_id IN (SELECT value FROM json_each(?))",
+        (json.dumps(run_ids),),
+    )["cost"]

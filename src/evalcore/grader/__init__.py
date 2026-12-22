@@ -5,7 +5,15 @@ from evalcore.grader.judge import AIGrade, grade
 from evalcore.grader.quotes import check_quotes
 from evalcore.grader.render import render_run
 from evalcore.grader.summary import summarise_failure
-from evalcore.grader.version_store import SHARED_CODE, GraderError, current, new_version, set_current, versions
+from evalcore.grader.version_store import (
+    SHARED_CODE,
+    GraderError,
+    current,
+    new_version,
+    set_current,
+    usable_versions,
+    versions,
+)
 
 __all__ = [
     "SHARED_CODE",
@@ -19,5 +27,6 @@ __all__ = [
     "render_run",
     "set_current",
     "summarise_failure",
+    "usable_versions",
     "versions",
 ]

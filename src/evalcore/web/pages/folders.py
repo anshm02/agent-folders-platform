@@ -8,8 +8,9 @@ from fastapi import APIRouter, Depends
 
 from evalcore import folders, results, workspace
 from evalcore.store import Store
-from evalcore.web import lookup, rendering
+from evalcore.web import addresses, lookup, rendering
 from evalcore.web.pages import StoreOf, read_inbox
+from evalcore.web.posting import Landing, Notice, NoticeOf, SentFields, once
 
 RECENT_VERSIONS = 5
 SOURCE_LINE = re.compile(r"- (Repo|Path|Commit|License): *(.+)")
@@ -32,13 +33,14 @@ def _in_short(store: Store, folder: dict) -> dict:
 
 
 @router.get("/folders/{folder_id}")
-def overview(store: StoreOf, folder_id: str):
+def overview(store: StoreOf, folder_id: str, notice: NoticeOf):
     folder = lookup.folder(store, folder_id)
     live = lookup.version(store, folder_id, None)
     root = lookup.version_root(store, live)
     own_versions = [version for version in folders.versions(store, folder_id) if not version["from_copy"]]
     return rendering.page(
         "overview.html",
+        notice=notice,
         folder=_in_short(store, folder),
         about=folders.describe(root),
         source=_source(folder),
@@ -46,6 +48,22 @@ def overview(store: StoreOf, folder_id: str):
         left_out=workspace.left_out(root),
         versions=own_versions[:RECENT_VERSIONS],
     )
+
+
+@router.post("/folders/{folder_id}/look-for-changes")
+def look_for_changes(store: StoreOf, folder_id: str, fields: SentFields):
+    lookup.folder(store, folder_id)
+    return once(store, fields, lambda: Landing(addresses.folder(folder_id), _what_changed(store, folder_id)))
+
+
+def _what_changed(store: Store, folder_id: str) -> Notice:
+    try:
+        version = folders.look_for_changes(store, folder_id)
+    except ValueError as error:
+        return Notice(str(error))
+    if version is None:
+        return Notice("Nothing changed since the live version.")
+    return Notice(f"v{version['number']} is now the live version. Changed:", json.loads(version["files_changed"]))
 
 
 def _source(folder: dict) -> dict[str, str]:

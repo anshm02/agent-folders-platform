@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% import "forms.html" as forms %}
+{% block title %}Run tests · {{ folder.name }}{% endblock %}
+{% block content %}
+<p class="way"><a href="/">Folders</a> / <a href="{{ to.folder(folder.id) }}">{{ folder.name }}</a> / <a href="{{ to.tests(folder.id) }}">Tests</a></p>
+<h1>Run tests</h1>
+<form class="form" method="post" action="{{ to.run_tests(folder.id) }}" data-test="run-form">
+{{ forms.key() }}
+{{ forms.problem(problems, "") }}
+<div class="beside">
+{{ forms.choice("Version", "version", form.version, version_choices, problems) }}
+{{ forms.choice("Also run on", "also", form.also, [("", "No other version")] + version_choices, problems, "To compare the two.") }}
+</div>
+{{ forms.models(model_choices, form.models, problems) }}
+<fieldset{{ forms.described(problems, "tests") }}>
+<legend>Tests</legend>
+{% for value, words in [("all", "All " ~ tests|length if tests|length != 1 else "The only one"), ("failed", "Only those that failed last time"), ("one", "One test")] %}
+<label class="tick"><input type="radio" name="tests" value="{{ value }}"{% if value == form.tests %} checked{% endif %}> {{ words }}</label>
+{% endfor %}
+<div class="which">
+{{ forms.choice("Which one", "test", form.test, [("", "Choose a test")] + tests, problems) }}
+</div>
+{{ forms.problem(problems, "tests") }}
+</fieldset>
+{{ forms.number("Tries per test", "tries", form.tries, problems, "Agents vary, so one try says little. From 1 to 10.") }}
+<section class="sheet estimate" data-test="estimate" id="estimate" aria-live="polite">
+<h2>What it will take</h2>
+{% if estimate is none %}
+<p>There is no estimate for these choices yet.</p>
+{% else %}
+<dl class="summary">
+<div><dt>Runs</dt><dd>{{ count(estimate.runs, "run") }}</dd></div>
+<div><dt>Time</dt><dd>{% if estimate.basis %}{{ estimate.minutes|minutes }}{% else %}unknown{% endif %}</dd></div>
+<div><dt>Tokens</dt><dd>{% if estimate.basis %}{{ "{:,}".format(estimate.tokens) }}{% else %}unknown{% endif %}</dd></div>
+<div><dt>Cost</dt><dd>{% if estimate.basis %}{{ estimate.cost_usd|cost }}{% else %}unknown{% endif %}</dd></div>
+</dl>
+{% if estimate.basis == "case" %}
+<p class="quiet">From earlier runs of the same test{{ "" if form.tests == "one" else "s" }}. The cost is an estimate, at API prices.</p>
+{% elif estimate.basis == "folder" %}
+<p class="quiet">From earlier runs of this folder's tests on the same model. The cost is an estimate, at API prices.</p>
+{% else %}
+<p class="quiet">Not every chosen model has run this folder's tests before, so there is nothing to go by.</p>
+{% endif %}
+{% endif %}
+<p class="quiet">Grading comes on top.</p>
+</section>
+<div class="actions">
+<button formmethod="get" data-test="update-estimate">Update the estimate</button>
+<button class="main">Start the tests</button>
+<a href="{{ to.tests(folder.id) }}">Cancel</a>
+</div>
+<p class="help">Runs and grading use your Claude subscription. You can stop them on the Tests page.</p>
+</form>
+{% endblock %}

@@ -1,19 +1,17 @@
 """Tests for a folder that the model writes from the folder's own text."""
 
-import re
 import time
 from collections.abc import Iterator
 
 from evalcore import cases
 from evalcore.drafting.answers import MODEL, DraftingError, Question, ask, check_and_repair, fill
-from evalcore.drafting.folder import Folder, read_folder, show_files, show_stages, show_tools
+from evalcore.drafting.folder import DRAFTED, Folder, read_folder, show_files, show_stages, show_tools
 from evalcore.faketools import check_server
 from evalcore.grader.tags import label
 from evalcore.store import Store
 
 REPEATED = "The folder already has a test with this title"
 TOO_MANY = "More tests than asked for"
-SLUG_LENGTH = 60
 MOST_TESTS = 10  # in one answer
 
 
@@ -101,16 +99,11 @@ def dropped_draft(draft, reason: str) -> dict:
 
 def as_doc(draft: dict, folder: Folder) -> dict:
     """The test, except that its files still hold their text."""
-    doc = {**draft, "id": slug_of(draft.get("id"), title_of(draft))}
+    doc = {**draft, "id": cases.slug_of(draft.get("id"), title_of(draft))}
     criteria = draft.get("criteria")
-    if isinstance(criteria, list) and not any(map(is_skill_rule, criteria)):
+    if isinstance(criteria, list) and not any(map(cases.is_skill_rule, criteria)):
         doc["criteria"] = [folder.skill_rule(), *criteria]
     return doc
-
-
-def is_skill_rule(criterion) -> bool:
-    rule = criterion.get("rule") if isinstance(criterion, dict) else None
-    return isinstance(rule, dict) and rule.get("type") == "skill_used"
 
 
 def problems_with(draft, folder: Folder) -> list[str]:
@@ -129,7 +122,7 @@ def problems_with(draft, folder: Folder) -> list[str]:
 
 def skill_problems(criteria, folder: Folder) -> Iterator[str]:
     """A misspelt skill would never be found."""
-    for criterion in filter(is_skill_rule, criteria if isinstance(criteria, list) else []):
+    for criterion in filter(cases.is_skill_rule, criteria if isinstance(criteria, list) else []):
         for field in ("any_of", "all_of"):
             asked = criterion["rule"].get(field)
             for name in folder.unknown(asked) if isinstance(asked, list) else []:
@@ -168,25 +161,4 @@ def store_draft(store: Store, folder: Folder, draft: dict) -> dict:
             {"path": file["path"], **cases.add_file(store, file["path"], file["text"].encode())}
             for file in draft["files"] or []
         ]
-    return save(store, folder, doc, source="drafted", source_ref=str(folder.version_id))
-
-
-def save(store: Store, folder: Folder, doc: dict, *, source: str, source_ref: str) -> dict:
-    """As a draft, under a name that no other test of the folder has."""
-    with store.transaction():
-        taken = [case["slug"] for case in cases.list_cases(store, folder.id)]
-        doc = {**doc, "id": free_name(doc["id"], taken)}
-        return cases.save(store, folder.id, doc, source=source, source_ref=source_ref)
-
-
-def slug_of(*names) -> str:
-    """From the first name that has a letter or digit in it."""
-    slugs = (re.sub(r"[^a-z0-9]+", "-", str(name or "").lower())[:SLUG_LENGTH].strip("-") for name in names)
-    return next(filter(None, slugs), "test")
-
-
-def free_name(name: str, taken: list[str]) -> str:
-    free, number = name, 2
-    while free in taken:
-        free, number = f"{name}-{number}", number + 1
-    return free
+    return cases.add(store, folder.id, doc, source=DRAFTED, source_ref=str(folder.version_id))
