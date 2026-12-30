@@ -323,7 +323,7 @@ def test_the_model_knows_every_rule_with_its_fields(drafting, lab, ai):
         nearby = [told[found.start() : found.start() + 800] for found in re.finditer(rf"\b{name}\b", told)]
         assert any(all(re.search(rf"\b{field}\b", text) for field in fields) for text in nearby), (name, fields)
     for field in cases.DOC_FIELDS:
-        if field != "workspace":  # the model can't make one
+        if field not in ("workspace", "shown"):  # it can't make the first, and only suite.py asks for the second
             assert re.search(rf"\b{field}\b", told), field
 
 

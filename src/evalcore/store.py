@@ -165,6 +165,53 @@ CREATE TABLE IF NOT EXISTS sent_forms (
     notice_json TEXT,  -- what that page says about it
     sent_at TEXT NOT NULL
 );
+-- What a folder does, in plain words, as the AI read it. See guide.py.
+CREATE TABLE IF NOT EXISTS guides (
+    folder_id TEXT PRIMARY KEY NOT NULL REFERENCES folders(id),
+    version_id INTEGER NOT NULL REFERENCES folder_versions(id),
+    guide_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+-- Tests that were asked for: each is one situation, which becomes a test when it is written. See suite.py.
+CREATE TABLE IF NOT EXISTS briefs (
+    id INTEGER PRIMARY KEY,
+    folder_id TEXT NOT NULL REFERENCES folders(id),
+    job_id INTEGER,  -- of the background job that writes it
+    group_id TEXT,
+    title TEXT NOT NULL,
+    situation TEXT NOT NULL,
+    rule_json TEXT,  -- the sentence of the folder that it is about: {path, quote}
+    case_id INTEGER,  -- the test that it became
+    problem TEXT,  -- why it did not become one
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS briefs_by_folder ON briefs (folder_id);
+-- Everything that people said about tests, for good. See approvals.py.
+CREATE TABLE IF NOT EXISTS test_reviews (
+    id INTEGER PRIMARY KEY,
+    folder_id TEXT NOT NULL REFERENCES folders(id),
+    case_id INTEGER NOT NULL,
+    case_version INTEGER NOT NULL,
+    person TEXT NOT NULL,
+    verdict TEXT NOT NULL CHECK (verdict IN ('approved', 'rewrite', 'removed', 'mark')),
+    why TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS test_reviews_by_case ON test_reviews (case_id);
+-- Somebody was asked to review tests, and opens them with a link that has the token.
+CREATE TABLE IF NOT EXISTS review_requests (
+    token TEXT PRIMARY KEY NOT NULL,
+    folder_id TEXT NOT NULL REFERENCES folders(id),
+    person TEXT NOT NULL,
+    note TEXT,
+    case_ids_json TEXT NOT NULL,
+    asked_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (
+    name TEXT PRIMARY KEY NOT NULL,
+    value TEXT NOT NULL
+);
 """
 
 

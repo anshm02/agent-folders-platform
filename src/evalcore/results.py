@@ -15,6 +15,7 @@ from evalcore.reviews import corrections, grader_stats, to_check
 from evalcore.store import Store
 
 __all__ = [
+    "all_tries",
     "approved_tests",
     "batch_summary",
     "compare",
@@ -233,6 +234,22 @@ def _tried_versions(store: Store, folder_id: str, case_id: int | None = None) ->
         "WHERE kind = 'test' AND status IN ('done', 'error') AND case_id = coalesce(?, case_id)) ORDER BY number DESC",
         (folder_id, case_id),
     )
+
+
+def all_tries(store: Store, version_id: int, model: str) -> dict[int, list[dict]]:
+    """By case id, every try of the test as it is now with this folder version, whichever batch it was in, the oldest
+    first. Of a try that was started more than once, the newest attempt. Tries that a person stopped are left out."""
+    runs = store.all(
+        "SELECT r.* FROM runs r JOIN cases c ON c.id = r.case_id WHERE r.rowid IN (SELECT max(rowid) FROM runs "
+        "WHERE version_id = ? AND model = ? AND kind = 'test' GROUP BY batch_id, case_id, try_no) "
+        "AND r.case_version = c.current_version AND c.status = 'approved' AND NOT (r.status = 'infra_error' "
+        "AND r.batch_id IN (SELECT id FROM batches WHERE status = 'cancelled')) ORDER BY r.rowid",
+        (version_id, model),
+    )
+    tries = defaultdict(list)
+    for run, found in zip(runs, _with_results(store, runs), strict=True):
+        tries[run["case_id"]].append(found)
+    return dict(tries)
 
 
 def gradable_runs(store: Store, version_id: int, case_id: int | None = None, model: str | None = None) -> list[str]:

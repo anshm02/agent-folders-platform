@@ -12,6 +12,7 @@ TAGS = {
     "strong", "table", "tbody", "td", "th", "thead", "tr", "ul",
 }  # fmt: skip
 ATTRIBUTES = {"a": {"href", "title"}, "ol": {"start"}}
+CLASSES = {"td": {"right"}, "th": {"right"}}
 SCHEMES = {"http", "https", "mailto"}
 
 
@@ -27,18 +28,23 @@ _reader = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethro
 _reader.add_render_rule("image", _picture)
 
 
-def to_html(text: str, link_to: Callable[[str], str | None] = no_link) -> Markup:
+def to_html(text: str, link_to: Callable[[str], str | None] = no_link, *, under: int = 0) -> Markup:
     """`link_to` gives the address for a link to a file beside this one, or None if there is nothing to open.
 
-    Pictures are named, never loaded.
+    Pictures are named, never loaded. `under` is the level of the page's heading above the text: its own come below.
     """
     tokens = _reader.parse(text.encode(errors="replace").decode())  # half an emoji would stop the cleaning
     for token in (inner for outer in tokens for inner in outer.children or []):
         if token.type == "link_open":
             address = _address(str(token.attrGet("href") or ""), link_to)
             token.attrs = {**token.attrs, "href": address} if address else {}
+    for token in tokens:
+        if under and token.type in ("heading_open", "heading_close"):
+            token.tag = f"h{min(6, int(token.tag[1]) + under)}"
+        if token.type in ("th_open", "td_open"):  # amounts; a style would not be allowed on the page
+            token.attrs = {"class": "right"} if token.attrGet("style") == "text-align:right" else {}
     html = _reader.renderer.render(tokens, _reader.options, {})
-    return Markup(nh3.clean(html, tags=TAGS, attributes=ATTRIBUTES, url_schemes=SCHEMES))
+    return Markup(nh3.clean(html, tags=TAGS, attributes=ATTRIBUTES, allowed_classes=CLASSES, url_schemes=SCHEMES))
 
 
 def _address(href: str, link_to: Callable[[str], str | None]) -> str | None:

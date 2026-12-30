@@ -51,6 +51,7 @@ class Question:
     system: str
     prompt: str
     model: str
+    schema: dict | None = None  # another one than SCHEMAS has for what is wanted
 
 
 @dataclass
@@ -76,7 +77,7 @@ def ask(question: Question) -> tuple[list, float]:
 
     answer, cost = asking.ask(
         who="Drafting", error=DraftingError, model=question.model, effort=EFFORT, system=question.system,
-        prompt=question.prompt, schema=SCHEMAS[question.wanted], problem_with=problem_with,
+        prompt=question.prompt, schema=question.schema or SCHEMAS[question.wanted], problem_with=problem_with,
         timeout_s=TIMEOUT_S,
     )  # fmt: skip
     return without_broken_characters(answer[question.wanted]), cost
@@ -115,4 +116,4 @@ def repair_of(question: Question, broken: list[Item]) -> Question:
         for item in broken
     )
     request = fill("repair", wanted=question.wanted, rejected=block("output", rejected))
-    return Question(question.wanted, question.system, f"{question.prompt}\n\n{request}", question.model)
+    return Question(question.wanted, question.system, f"{question.prompt}\n\n{request}", question.model, question.schema)

@@ -271,6 +271,13 @@ def absolute(path: str | Path) -> Path:
     return Path(os.path.abspath(Path(path).expanduser()))
 
 
+def change_config(store: Store, folder_id: str, **parts) -> None:
+    """Set these parts of the folder's setup, such as its tools."""
+    with store.transaction():
+        config = {**get(store, folder_id)["config"], **parts}
+        store.execute("UPDATE folders SET config_json = ? WHERE id = ?", (json.dumps(config), folder_id))
+
+
 def _free_id(store: Store, name: str) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "folder"
     candidate, n = base, 2

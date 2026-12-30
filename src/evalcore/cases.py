@@ -17,7 +17,7 @@ from typing import NamedTuple
 
 import yaml
 
-from evalcore import folders
+from evalcore import folders, shown
 from evalcore.store import Store, now
 from evalcore.trace import AGENT_TOOLS
 from evalcore.workspace import BUILT_IN_TOOLS
@@ -33,9 +33,9 @@ SLUG_LENGTH = 60
 MOST_TYPED = 1_000_000  # characters of YAML in one field of a form
 
 DOC_FIELDS = (
-    "id", "title", "prompt", "start", "workspace", "files", "tools", "expected", "criteria", "run",
+    "id", "title", "prompt", "start", "workspace", "files", "tools", "expected", "criteria", "run", "shown",
 )  # fmt: skip
-CRITERION_FIELDS = ("id", "text", "kind", "stage", "rule", "instructions", "because")
+CRITERION_FIELDS = ("id", "text", "kind", "stage", "rule", "instructions", "because", "says", "avoid")
 
 shorten = reprlib.Repr(maxstring=200).repr
 
@@ -237,6 +237,7 @@ def find_problems(doc: dict, config: dict) -> list[Problem]:
         *_tool_problems(doc.get("tools"), config.get("tools") or {}),
         *_criteria_problems(doc.get("criteria"), config),
         *_run_problems(doc.get("run")),
+        *(Problem(("shown",), "shown", text) for text in shown.problems(doc)),
     ]
 
 
@@ -370,6 +371,7 @@ def _criterion_problems(criterion: dict, config: dict) -> Iterator[tuple[str, st
         yield "", problem.text
     if not _is_text(criterion.get("text")):
         yield "text", "'text' must say what is checked"
+    yield from shown.check_problems(criterion)
     stage = criterion.get("stage")
     if stage is not None and stage not in [stage["id"] for stage in config.get("stages") or []]:
         yield "stage", f"the folder has no stage {stage!r}"
@@ -814,6 +816,28 @@ def check_unchanged(case: dict | None, digest: str) -> None:
         raise CaseError("This test was deleted meanwhile.")
     if case["hash"] != digest:
         raise CaseError("This test was changed meanwhile, so nothing was done with it. Look at it again first.")
+
+
+def send_back(store: Store, case_id: int) -> None:
+    """The test has to be approved again before it counts."""
+    store.execute(
+        "UPDATE cases SET status = 'draft', approved_by = NULL, approved_at = NULL WHERE id = ? AND status = 'approved'",
+        (case_id,),
+    )
+
+
+def replace(store: Store, case_id: int, doc: dict) -> dict:
+    """A new version of a test, which has to be approved again. It keeps its name, because its address has it."""
+    with store.transaction():
+        case = _existing(store, case_id)
+        saved = save(store, case["folder_id"], {**doc, "id": case["slug"]}, source=case["source"], case_id=case_id)
+        send_back(store, case_id)
+        return get(store, saved["id"])
+
+
+def retire(store: Store, case_id: int) -> None:
+    """Take a test out of use. It stays on record with what people said about it."""
+    store.execute("UPDATE cases SET status = 'retired', approved_by = NULL, approved_at = NULL WHERE id = ?", (case_id,))
 
 
 def delete_draft(store: Store, case_id: int) -> None:

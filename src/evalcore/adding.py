@@ -110,13 +110,17 @@ def _one_line(error: Exception | str) -> str:
 def _check_setup(setup) -> None:
     _check_parts("The setup", setup, SETUP)
     _check_stages(setup.get("stages", []))
-    servers = setup.get("tools", {})
+    check_tools(setup.get("tools", {}))
+    variables.check(setup.get("env", {}))
+    _check_can_be_stored("The setup", setup)
+
+
+def check_tools(servers: dict) -> None:
+    """Raise ValueError if these practice tools could not work."""
     _check_parts("'tools'", servers, dict.fromkeys(servers, dict))
     for server, tools in servers.items():
         _check_server(server, tools)
     _check_server_names(list(servers))
-    variables.check(setup.get("env", {}))
-    _check_can_be_stored("The setup", setup)
 
 
 def _check_can_be_stored(where: str, value) -> None:

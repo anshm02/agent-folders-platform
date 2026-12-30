@@ -62,7 +62,7 @@ def existing_titles(store: Store, folder_id: str) -> list[str]:
 
 
 def tests_system() -> str:
-    return fill("tests_system", criteria=fill("criteria"), example=fill("example"))
+    return fill("tests_system", which=fill("which_kinds"), criteria=fill("criteria"), example=fill("example"), more="")
 
 
 def tests_prompt(folder: Folder, known: list[str], n: int) -> str:
@@ -155,10 +155,15 @@ def is_table(rows) -> bool:
 
 
 def store_draft(store: Store, folder: Folder, draft: dict) -> dict:
+    return cases.add(store, folder.id, stored_doc(store, folder, draft), source=DRAFTED, source_ref=str(folder.version_id))
+
+
+def stored_doc(store: Store, folder: Folder, draft: dict) -> dict:
+    """The test, with its files in the store."""
     doc = as_doc(draft, folder)
     if "files" in draft:
         doc["files"] = [
             {"path": file["path"], **cases.add_file(store, file["path"], file["text"].encode())}
             for file in draft["files"] or []
         ]
-    return cases.add(store, folder.id, doc, source=DRAFTED, source_ref=str(folder.version_id))
+    return doc

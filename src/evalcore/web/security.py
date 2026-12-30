@@ -1,6 +1,7 @@
 """Who may ask, who may send a form and how large it may be, and the headers of every answer."""
 
 import re
+from collections.abc import Callable
 from urllib.parse import urlsplit
 
 from starlette.datastructures import Headers, MutableHeaders
@@ -14,7 +15,7 @@ ONLY_READS = ("GET", "HEAD")
 MOST_BYTES = 20_000_000  # of a form
 HEADERS = {
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
-    "connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    "font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
     # Not `no-referrer`: browsers then send `Origin: null` with our own forms.
     "Referrer-Policy": "same-origin",
@@ -24,10 +25,12 @@ HEADERS = {
 
 class Guard:
     """Answers only requests to this computer's own name. A website can point its name at 127.0.0.1 and would then
-    read the pages; the `Host` header gives it away. A form counts only if one of our own pages sent it."""
+    read the pages; the `Host` header gives it away. A form counts only if one of our own pages sent it.
 
-    def __init__(self, app: ASGIApp):
-        self.app = app
+    `refusal(status, message)` makes the page that says no."""
+
+    def __init__(self, app: ASGIApp, refusal: Callable[[int, str], ASGIApp] | None = None):
+        self.app, self.refusal = app, refusal or _refusal
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -45,9 +48,9 @@ class Guard:
             app = PlainTextResponse("This app answers only on this computer.", 400)
         elif scope["method"] not in ONLY_READS:
             if not _is_from_our_page(headers, hosts[0]):
-                app = _refusal(403, "This was not sent from a page of this app, so nothing was done.")
+                app = self.refusal(403, "This was not sent from a page of this app, so nothing was done.")
             elif (body := await _read(receive)) is None:
-                app = _refusal(413, "This is too large to be saved.")
+                app = self.refusal(413, "This is too large to be saved.")
             else:
                 receive = _again(body, receive)
         await app(scope, receive, send_with_headers)
