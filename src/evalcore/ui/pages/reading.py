@@ -11,7 +11,6 @@ from evalcore.store import Store
 from evalcore.ui import addresses as to
 from evalcore.ui import papers, rendering, uploads
 from evalcore.ui.pages import folder_at, not_found
-from evalcore.web import markdown
 
 router = APIRouter()
 
@@ -91,8 +90,9 @@ def _text_of(store: Store, folder_id: str, path: str) -> str:
 
 
 @router.get("/folders/{folder_id}/files/{path:path}")
-def file_page(request: Request, folder_id: str, path: str):
-    """A file of the folder as a person would read it. Hidden files may hold keys, so they aren't shown."""
+def file_page(request: Request, folder_id: str, path: str, test: str | None = None):
+    """A file of the folder as a person would read it, with the rule that this test failed for. Hidden files may hold
+    keys, so they aren't shown."""
     store = request.app.state.store
     folder = folder_at(store, folder_id)
     root = store.path("versions", folders.current_version(store, folder_id)["hash"])
@@ -101,11 +101,16 @@ def file_page(request: Request, folder_id: str, path: str):
     guide = standing.guide.get(store, folder_id)
     skill = guide.skill(path)
     known = skill or next((one for one in guide.files if one["path"] == path), None)
-    paper = papers.read(path, root / path)
+    failed = next((one for one in standing.of(store, folder_id).failed if one.slug == test), None) if test else None
+    rule = ((failed.case["doc"].get("shown") or {}).get("rule") or {}) if failed else {}
+    quote = sentences.without_signs(rule["quote"]) if rule.get("path") == path else None
+    paper = papers.read(path, root / path, [quote] if quote else [])
     if skill:
         _, body = folders.split_front_matter(_text_of(store, folder_id, path))
-        paper = papers.Paper(path, paper.title, "page", [papers.Part("html", html=markdown.to_html(body, under=1))])
+        paper = papers.Paper(path, paper.title, "page", [papers.Part("html", html=papers.prose(body))])
     back = (skill["title"], to.skill(folder_id, path)) if skill else (folder["name"], to.folder(folder_id))
     return rendering.page(request, "file.html", active=folder_id, folder=folder, paper=paper, back=back,
+                          failed=failed, quote=quote, is_found=papers.has_marks(paper),
+                          is_uploaded=uploads.is_uploaded(store, folder),
                           title="The whole text" if skill else known["title"] if known else paper.title,
                           about=known["about"] if known and not skill else "")  # fmt: skip

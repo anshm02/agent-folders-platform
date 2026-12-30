@@ -34,6 +34,7 @@ from evalcore.store import Store, now
 
 TASK, ADDING, REWRITING = "Generating tests", "Writing a test", "Rewriting a test"
 PLAN_EFFORT = "medium"
+CHANGED_MEANWHILE = "The test was changed or removed meanwhile, so it was left as it is."
 AT_ONCE = 5  # questions to the AI
 TOGETHER = 2  # tests in one question
 MOST_TYPED = 2_000  # characters that describe a situation or say what is wrong
@@ -92,17 +93,23 @@ def add(store: Store, folder_id: str, situation: str, rule: dict | None = None) 
 
 def write_again(store: Store, folder_id: str, brief_id: int) -> None:
     """After it failed or was stopped."""
-    brief = store.one("SELECT * FROM briefs WHERE id = ? AND folder_id = ?", (brief_id, folder_id))
-    if brief is None or brief["case_id"]:
-        raise ValueError("This test is not waiting any more. Open the folder again.")
     with store.transaction():
+        _check_is_idle(store, folder_id, brief_id)
         store.execute("UPDATE briefs SET problem = NULL WHERE id = ?", (brief_id,))
         _start_added(store, folder_id, brief_id)
 
 
 def drop(store: Store, folder_id: str, brief_id: int) -> None:
     """Give up a test that couldn't be written."""
-    store.execute("DELETE FROM briefs WHERE id = ? AND folder_id = ? AND case_id IS NULL", (brief_id, folder_id))
+    with store.transaction():
+        _check_is_idle(store, folder_id, brief_id)
+        store.execute("DELETE FROM briefs WHERE id = ?", (brief_id,))
+
+
+def _check_is_idle(store: Store, folder_id: str, brief_id: int) -> None:
+    states = {brief["id"]: brief["state"] for brief in unwritten(store, folder_id)}
+    if states.get(brief_id, "writing") == "writing":
+        raise ValueError("This test is not waiting any more. Open the folder again.")
 
 
 def rewrite(store: Store, case_id: int, why: str) -> int:
@@ -133,8 +140,8 @@ def unwritten(store: Store, folder_id: str) -> list[dict]:
 
 def order(store: Store, folder_id: str) -> dict[int, int]:
     """By case id, the place that the test had when the situations were chosen."""
-    return {row["case_id"]: row["id"]
-            for row in store.all("SELECT id, case_id FROM briefs WHERE folder_id = ?", (folder_id,)) if row["case_id"]}  # fmt: skip
+    rows = store.all("SELECT id, case_id FROM briefs WHERE folder_id = ? AND case_id IS NOT NULL", (folder_id,))
+    return {row["case_id"]: row["id"] for row in rows}
 
 
 def _start_added(store: Store, folder_id: str, brief_id: int) -> None:
@@ -155,13 +162,23 @@ def _add_brief(store: Store, folder_id: str, group_id, title: str, situation: st
 
 
 def _generate(store: Store, folder_id: str) -> None:
-    guide = guides.make_if_missing(store, folder_id)
-    if not store.one("SELECT 1 FROM briefs WHERE folder_id = ? AND group_id IS NOT NULL", (folder_id,)):
+    guide = guides.make_if_old(store, folder_id)
+    if not _is_planned(store, folder_id):
         _choose(store, read_folder(store, folder_id), guide)
     job = background.latest(store, place(folder_id))
-    waiting = "folder_id = ? AND case_id IS NULL AND group_id IS NOT NULL"
-    store.execute(f"UPDATE briefs SET job_id = ?, problem = NULL WHERE {waiting}", (job["id"], folder_id))
-    _write_all(store, folder_id, [row["id"] for row in store.all(f"SELECT id FROM briefs WHERE {waiting}", (folder_id,))])
+    with store.transaction():
+        waiting = [brief["id"] for brief in unwritten(store, folder_id) if brief["state"] != "writing"]
+        for brief_id in waiting:
+            store.execute("UPDATE briefs SET job_id = ?, problem = NULL WHERE id = ?", (job["id"], brief_id))
+    _write_all(store, folder_id, waiting)
+
+
+def _is_planned(store: Store, folder_id: str) -> bool:
+    """Whether situations were chosen, and not all of their tests were removed since."""
+    return bool(store.one(
+        "SELECT 1 FROM briefs b LEFT JOIN cases c ON c.id = b.case_id WHERE b.folder_id = ? "
+        "AND b.group_id IS NOT NULL AND (b.case_id IS NULL OR c.status != 'retired')", (folder_id,),
+    ))  # fmt: skip
 
 
 def _choose(store: Store, folder: Folder, guide: Guide) -> None:
@@ -256,6 +273,9 @@ def _write_some(store: Store, folder: Folder, guide: Guide, briefs: list[dict]) 
             _note_problem(store, [brief], bad.get(number) or "The AI left this one out.")
             continue
         with store.transaction():
+            latest = store.one("SELECT case_id FROM briefs WHERE id = ?", (brief["id"],))
+            if latest is None or latest["case_id"]:  # somebody left it out, or it was written meanwhile
+                continue
             case = store_draft(store, folder, _as_draft(good[number], brief, folder))
             store.execute("UPDATE briefs SET case_id = ? WHERE id = ?", (case["id"], brief["id"]))
 
@@ -310,9 +330,15 @@ def _rewrite(store: Store, case_id: int, why: str) -> None:
     with store.transaction():
         latest = cases.get(store, case_id)
         if latest["version"] != case["version"] or latest["status"] == "retired":
-            raise DraftingError("The test was changed or removed meanwhile, so it was left as it is.")
+            raise DraftingError(CHANGED_MEANWHILE)
         doc = stored_doc(store, folder, _as_draft(item.written, brief, folder))
-        cases.replace(store, case_id, doc)
+        cases.replace(store, case_id, {**case["doc"], **doc, "files": [*_not_shown(case["doc"], doc), *doc["files"]]})
+
+
+def _not_shown(before: dict, after: dict) -> list[dict]:
+    """The files of the old test that the AI never saw, such as those that it takes from the folder. They stay."""
+    written = {entry["path"] for entry in after["files"]}
+    return [entry for entry in before.get("files") or [] if "sha256" not in entry and entry["path"] not in written]
 
 
 def _as_written(store: Store, doc: dict) -> dict:

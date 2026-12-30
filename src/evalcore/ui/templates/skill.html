@@ -8,18 +8,7 @@
   {% if skill.about %}<p class="lead">{{ skill.about | typeset }}.</p>{% endif %}
 </header>
 {% if failed %}
-<section class="next" aria-label="Next step"><div class="next-row">
-  <div class="next-text">
-    <h2>The agent didn’t follow {{ "the highlighted rule" if is_found else "this skill" }}</h2>
-    {% if quote %}<p class="guess"><mark>{{ quote | typeset }}</mark></p>{% endif %}
-    <p>{{ "Make it clearer in your folder, then add the folder here again." if is_uploaded else "Make it clearer in your folder, then run the tests again." }}</p>
-  </div>
-  <div class="buttons">
-    <a class="button" href="{{ to.test(folder.id, failed.slug) }}">Back to the test</a>
-    {% if is_uploaded %}<a class="button main" href="{{ to.folder(folder.id, 'update') }}">Update folder</a>
-    {% else %}<form method="post" action="{{ to.folder(folder.id, 'run') }}"><input type="hidden" name="key" value="{{ new_key() }}"><button class="button main">Run again</button></form>{% endif %}
-  </div>
-</div></section>
+{{ parts.fix(folder, failed, quote, is_found, is_uploaded) }}
 {% endif %}
 {% for title, rules in sections %}
 <section>

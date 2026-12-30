@@ -32,7 +32,7 @@ def group(page, title):
 
 
 def test_without_a_folder_the_first_page_is_where_you_connect_one(desk):
-    says(desk.opens("/"), "Connect a folder", "Drop your folder here", "We only read it", "AI generates 20 tests")
+    says(desk.opens("/"), "Connect a folder", "Drop your folder here", "We never change your folder", "AI generates 20 tests")
 
 
 def test_a_connected_folder_is_explained_in_plain_words(desk):
@@ -64,7 +64,7 @@ def test_the_guess_counts_if_nobody_answers(desk):
 def test_a_folder_that_could_not_be_read_can_be_read_again(desk):
     desk.ai.troubles = ["Not logged in", "Not logged in"]
     page = desk.connects().opens()
-    says(next_card(page), "We couldn’t read your folder".replace("’", "'"), "Not logged in")
+    says(next_card(page), "We couldn't read your folder", "Claude isn't logged in on this computer")
     says(page, "Match to purchase order")  # what its files say is there all the same
 
     desk.presses(page, "Try again")
@@ -191,7 +191,7 @@ def test_a_failed_rewrite_leaves_the_test_and_says_so(desk):
     desk.ai.troubles = ["Claude is overloaded", "Claude is overloaded"]
     desk.presses(desk.opens(f"/folders/{FOLDER}/tests/{VENDOR}?wrong=1"), "Rewrite test", why="Other amounts.")
     desk.waits()
-    says(desk.opens(f"/folders/{FOLDER}/tests/{VENDOR}"), "couldn't be rewritten", "overloaded", "Approve")
+    says(desk.opens(f"/folders/{FOLDER}/tests/{VENDOR}"), "couldn't be rewritten", "Claude couldn't be reached", "Approve")
 
 
 def test_a_removed_test_is_gone_but_stays_on_record(desk):
@@ -378,7 +378,7 @@ def test_a_rewritten_test_runs_alone(desk):
 def test_tests_that_could_not_run_say_why(desk):
     desk.presses(desk.has_approved().opens(), "Run tests")
     desk.finishes_runs(status="infra_error", error="Not logged in. Run `claude` once.")
-    says(next_card(desk.opens()), "20 tests couldn't run", "Not logged in", "Try again")
+    says(next_card(desk.opens()), "20 tests couldn't run", "Claude isn't logged in", "Try again")
 
 
 def test_a_wrong_mark_can_be_changed_with_a_reason(desk):

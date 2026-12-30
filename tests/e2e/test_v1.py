@@ -143,6 +143,42 @@ def press_until_at(person, name):
     raise AssertionError(f"the keyboard never came to {name!r}")
 
 
+def test_another_folder_replaces_this_one_only_after_a_question(new_app, person_at, example, tmp_path):
+    ansh = person_at(new_app)
+    ansh.opens("/")
+    connects(ansh, example)
+    sees(ansh, "Generate 20 tests", SOON_MS)
+    other = tmp_path / "shop" / "skills" / "pay"
+    other.mkdir(parents=True)
+    (other / "SKILL.md").write_text("---\nname: pay\ndescription: Pays.\n---\nNever pay twice.\n")
+
+    ansh.opens("/folders/invoice-review/update")
+    with ansh.expecting_trouble():  # the answer is a 409
+        connects(ansh, tmp_path / "shop")
+        sees(ansh, "aren’t in the folder you chose. Is it the right one?")
+    assert ansh.page.url.endswith("/update")
+    presses(ansh, "Yes, use this folder")
+    ansh.page.wait_for_url("**/folders/invoice-review?said=updated")
+
+
+def test_a_page_that_changes_by_itself_keeps_the_place_of_the_keyboard(app, person_at, example):
+    app.pages = []
+    app.claude_plays({"agents": [], "judges": {}, "drafting_s": 1.5})
+    ansh = person_at(app.start())
+    ansh.opens("/")
+    connects(ansh, example)
+    sees(ansh, "Generate 20 tests", SOON_MS)
+    presses(ansh, "Generate tests")
+    sees(ansh, "Generating your tests")
+
+    ansh.page.locator("summary", has_text="Everyday requests").focus()
+    ansh.page.evaluate("document.querySelector('[data-live]').dataset.seen = 'before'")
+    sees(ansh, "20 tests to review", SOON_MS)  # the page was replaced several times
+    assert not ansh.page.locator("[data-seen]").count()
+    assert "Everyday requests" in ansh.page.evaluate("document.activeElement.innerText")
+    expect(ansh.page.locator("#announce")).to_have_text("20 tests to review")
+
+
 def test_what_cannot_be_connected_says_why_and_the_page_goes_on(new_app, person_at, example, tmp_path):
     ansh = person_at(new_app)
     empty = tmp_path / "notes"

@@ -2,9 +2,12 @@
 // The pages work by themselves. This adds: following what is going on, sending a folder, and copying a link.
 
 const EVERY = 2500; // milliseconds
-const SKIPPED = /^(node_modules|__pycache__|venv|dist|build|target)$/;
-const HIDDEN_BUT_WANTED = /(^|\/)(\.claude-plugin\/plugin\.json|\.claude\/(skills|agents|commands)\/.+)$/;
+const SKIPPED = /^(node_modules|__pycache__|venv)$/;
+const MADE_BY_PROGRAMS = /^(dist|build|target)$/; // at the top of a folder; further down they can be anything
+const HIDDEN_BUT_WANTED = /(^|\/)(\.claude-plugin\/plugin\.json|\.claude\/(skills|agents|commands)(\/[^/.][^/]*)+)$/;
 const MOST_BYTES = 19_000_000;
+const MOST_FILES = 2000;
+const TOO_MANY = "This folder has more than 2,000 files. Choose only the one with your agent.";
 const TOO_LARGE = "This folder is too large. Choose only the one with your agent’s skills.";
 
 // --- following
@@ -27,9 +30,10 @@ function follow() {
   }, EVERY);
 }
 
+// Somebody is typing, or has typed something that isn't sent yet.
 function isBusy(part) {
-  const active = document.activeElement;
-  return part.contains(active) && active.matches("input, textarea");
+  const fields = [...part.querySelectorAll("input:not([type=hidden]), textarea")];
+  return fields.some((one) => one === document.activeElement || one.value !== one.defaultValue);
 }
 
 async function refresh(part) {
@@ -47,10 +51,29 @@ async function refresh(part) {
     same.open = now.open;
     same.dataset.touched = "yes";
   }
-  const place = placeOf(document.activeElement, part);
+  const before = nameOf(document.activeElement, part);
+  const said = headline(part);
   part.replaceWith(document.adoptNode(fresh));
-  if (place) fresh.querySelectorAll("a, button, summary")[place.number]?.focus({ preventScroll: true });
+  if (before) controls(fresh).find((one) => nameOf(one, fresh) === before)?.focus({ preventScroll: true });
   document.title = page.title;
+  if (headline(fresh) !== said) announce(headline(fresh));
+}
+
+function headline(part) {
+  return (part.querySelector(".next h2") ?? part.querySelector("h1"))?.textContent.trim() ?? "";
+}
+
+// For people who don't see that the page has changed.
+function announce(text) {
+  let place = document.getElementById("announce");
+  if (!place) {
+    place = document.createElement("p");
+    place.id = "announce";
+    place.className = "unseen";
+    place.setAttribute("role", "status");
+    document.body.append(place);
+  }
+  setTimeout(() => (place.textContent = text), 100); // it is read only if it changes after it is there
 }
 
 function withoutKeys(part) {
@@ -63,9 +86,15 @@ function withoutKeys(part) {
   return copy.innerHTML;
 }
 
-function placeOf(element, part) {
-  const number = [...part.querySelectorAll("a, button, summary")].indexOf(element);
-  return number < 0 ? null : { number };
+function controls(part) {
+  return [...part.querySelectorAll("a, button, summary")];
+}
+
+// What a control is, wherever it stands on the new page.
+function nameOf(element, part) {
+  if (!controls(part).includes(element)) return null;
+  const group = element.matches("summary") && element.parentElement.dataset.keep;
+  return group || element.getAttribute("href") || element.getAttribute("aria-label") || element.textContent.trim();
 }
 
 // --- sending a folder
@@ -74,6 +103,7 @@ const drop = document.querySelector("[data-drop]");
 if (drop) {
   const files = drop.querySelector("[data-files]");
   drop.querySelector("[data-choose]").addEventListener("click", () => files.click());
+  drop.querySelector("[data-sure]").addEventListener("click", () => send(lastChosen, true));
   files.addEventListener("change", () => {
     const chosen = [...files.files].map((file) => ({ file, path: file.webkitRelativePath }));
     files.value = "";
@@ -104,8 +134,9 @@ if (drop) {
 }
 
 function isWanted(path) {
-  const parts = path.split("/").slice(1);
+  const [root, ...parts] = path.split("/");
   if (parts.slice(0, -1).some((part) => SKIPPED.test(part))) return false;
+  if (parts.length > 1 && root !== "skills" && MADE_BY_PROGRAMS.test(parts[0])) return false;
   // `.claude` itself can be the chosen folder, so the whole path counts here.
   return HIDDEN_BUT_WANTED.test(path) || !parts.some((part) => part.startsWith("."));
 }
@@ -129,8 +160,13 @@ async function filesIn(directory) {
   return found;
 }
 
-async function send(chosen) {
+let lastChosen = null;
+
+async function send(chosen, isSure = false) {
+  lastChosen = chosen;
+  drop.querySelector("[data-doubt]").hidden = true;
   if (!chosen.length) return complain("This folder is empty.");
+  if (chosen.length > MOST_FILES) return complain(TOO_MANY);
   if (chosen.reduce((sum, one) => sum + one.file.size, 0) > MOST_BYTES) return complain(TOO_LARGE);
   const body = new FormData();
   body.append("paths", JSON.stringify(chosen.map((one) => one.path)));
@@ -139,10 +175,11 @@ async function send(chosen) {
   drop.dataset.sending = "yes";
   drop.querySelector("[data-choose]").disabled = true;
   try {
-    const answer = await fetch(drop.action, { method: "POST", body });
+    const answer = await fetch(drop.action + (isSure ? "?sure=1" : ""), { method: "POST", body });
     if (answer.status === 413) return complain(TOO_LARGE);
     const said = await answer.json();
     if (said.go) location.assign(said.go);
+    else if (said.question) ask(said.question);
     else complain(said.problem);
   } catch {
     complain("The app didn’t answer. Is it still running?");
@@ -160,7 +197,14 @@ function complain(text) {
   drop.querySelector("[data-choose]").disabled = false;
   const problem = drop.querySelector("[data-problem]");
   problem.textContent = text;
-  problem.hidden = false;
+  problem.hidden = !text;
+}
+
+function ask(question) {
+  complain("");
+  const doubt = drop.querySelector("[data-doubt]");
+  doubt.querySelector("p").textContent = question;
+  doubt.hidden = false;
 }
 
 // --- copying a link

@@ -27,7 +27,7 @@
     <h1>{{ sheet.title | typeset }}</h1>
     <p class="lead">{% if state == "failed" and story and story.told %}{{ story.told | typeset }}{% else %}{{ sheet.why | typeset }}{% endif %}</p>
     {% if state == "rewriting" %}<p class="said" role="status">You see it again in a few minutes, to check.{% if history %} {{ history[0].person }} said: “{{ history[0].why }}”{% endif %}</p>
-    {% elif state == "review" and rewrite_problem %}<p class="said" role="status">This test couldn’t be rewritten, so it is as it was. {{ rewrite_problem }}</p>
+    {% elif state == "review" and rewrite_problem %}<p class="said" role="status">This test couldn’t be rewritten, so it is as it was. {{ rewrite_problem | plain }}</p>
     {% elif state == "review" and history and history[0].verdict == "rewrite" %}<p class="said" role="status">Rewritten. {{ history[0].person }} said: “{{ history[0].why }}”</p>{% endif %}
   </header>
   <div class="columns">
@@ -46,7 +46,7 @@
         <ol class="did">
           {% for one in story.first %}<li><span>{{ one.what }}{% if one.about %}<span class="about">{{ one.about }}</span>{% endif %}</span></li>{% endfor %}
           {% if story.rest %}<li class="more"><details data-keep="more-steps"><summary>{{ count(story.rest | length, "more step") }}{{ icon.chevron() }}</summary><ul>{% for one in story.rest %}<li>{{ one.what }}{% if one.about %}<span class="about">{{ one.about }}</span>{% endif %}</li>{% endfor %}</ul></details></li>{% endif %}
-          {% if story.error %}<li><span>Stopped before it was done<span class="about">{{ story.error }}</span></span></li>
+          {% if story.error %}<li><span>Stopped before it was done<span class="about">{{ story.error | plain }}</span></span></li>
           {% else %}<li><span>Answered<span class="about">{% if story.is_wrong %}<mark>“{{ story.answer | typeset }}”</mark>{% elif story.answer %}“{{ story.answer | typeset }}”{% else %}Nothing{% endif %}</span></span></li>{% endif %}
         </ol>
         {% if story.whole_answer or story.files %}
@@ -88,14 +88,15 @@
 {% elif marks %}
   <form class="say" method="post" action="{{ here }}/marks">
     <input type="hidden" name="key" value="{{ new_key() }}"><input type="hidden" name="version" value="{{ test.case.version }}">
-    <fieldset><legend>Which mark is wrong?</legend>
+    <fieldset{% if problem and not chosen %} aria-describedby="hint"{% endif %}><legend>Which mark is wrong?</legend>
       {% for one in sheet.should + sheet.should_not if one.grade_id and one.verdict %}
       <label class="choice"><input type="radio" name="grade" value="{{ one.grade_id }}"{% if chosen == one.grade_id | string %} checked{% endif %}><span>{{ "Should not: " if one.avoid }}{{ one.text | typeset }}<span class="small">{{ "Marked as right" if one.verdict == "passed" else "Marked as wrong" }}{% if one.reason %}. {{ one.reason | typeset }}{% endif %}</span></span></label>
       {% endfor %}
     </fieldset>
+    {% if problem and not chosen %}<p class="problem" id="hint" role="alert">{{ problem }}</p>{% endif %}
     <label for="why">Why?</label>
-    <textarea id="why" name="why" rows="2" aria-describedby="hint">{{ typed }}</textarea>
-    {{ reason(problem, "The mark changes, and your reason is kept with this test.") }}
+    <textarea id="why" name="why" rows="2"{% if chosen or not problem %} aria-describedby="hint"{% endif %}>{{ typed }}</textarea>
+    {% if chosen or not problem %}{{ reason(problem, "The mark changes, and your reason is kept with this test.") }}{% endif %}
     <div class="buttons"><a class="button quiet" href="{{ here }}">Cancel</a><span class="space"></span><button class="button main">Change mark</button></div>
   </form>
 {% elif state == "review" %}
@@ -107,7 +108,8 @@
   <div class="two">
     <a class="button" href="{{ here }}?wrong=1#say">Fix the test</a>
     {% if sheet.rule and sheet.rule.address %}<a class="button main" href="{{ sheet.rule.address }}?test={{ test.slug }}">Fix the skill</a>
-    {% elif now.guide.skills %}<a class="button main" href="{{ to.skill(folder.id, now.guide.skills[0].path, test=test.slug) }}">Fix the skill</a>{% endif %}
+    {% elif now.guide.skills | length == 1 %}<a class="button main" href="{{ to.skill(folder.id, now.guide.skills[0].path, test=test.slug) }}">Fix the skill</a>
+    {% else %}<a class="button main" href="{{ to.folder(folder.id, said='skill') }}#inside">Fix the skill</a>{% endif %}
   </div>
 {% else %}
   <div class="two">

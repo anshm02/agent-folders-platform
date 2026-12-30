@@ -2,7 +2,7 @@
 {% block title %}A link for {{ sent.person }}{% endblock %}
 {% block main %}
 <header><h1>Here is the link for {{ sent.person }}</h1>
-<p>It opens {{ "this test" if sent.tests | length == 1 else "these " ~ sent.tests | length ~ " tests" }} and nothing else. What {{ sent.person }} says is saved under that name.</p></header>
+<p>It opens {{ "this test" if sent.tests | length == 1 else "these " ~ sent.tests | length ~ " tests" }}. What {{ sent.person }} says is saved under that name.</p></header>
 <div class="stack">
   <label for="link">Link</label>
   <div class="copy"><input id="link" readonly value="{{ link }}" data-link><button type="button" class="button" data-copy>Copy link</button></div>

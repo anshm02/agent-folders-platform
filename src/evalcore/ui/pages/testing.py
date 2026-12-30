@@ -10,7 +10,6 @@ from evalcore.store import Store
 from evalcore.ui import addresses as to
 from evalcore.ui import papers, rendering, story, wording
 from evalcore.ui.pages import folder_at, person_of, test_at
-from evalcore.web import markdown
 from evalcore.web.posting import Landing, Refused, SentFields, go_to, once
 
 router = APIRouter()
@@ -54,7 +53,7 @@ def sheet_of(store: Store, now: Standing, case: dict, grades: list[dict] | None 
         should_not=[check for check in checks if check.avoid],
         rule=_rule(now, seen.get("rule"), is_guest),
         full_request=doc["prompt"] if doc["prompt"].strip() != ask.strip() else "",
-        expected=markdown.to_html(doc["expected"], under=1),
+        expected=papers.prose(doc["expected"]),
         data=_data_of(doc),
         exactly=[criterion["text"] for criterion in doc["criteria"] if criterion["text"] != criterion.get("says")],
     )
@@ -89,8 +88,10 @@ def _rule(now: Standing, rule: dict | None, is_guest: bool) -> dict | None:
     if not rule:
         return None
     skill = now.guide.skill(rule["path"])
-    address = None if is_guest or not skill else to.skill(now.folder["id"], rule["path"])
-    return {"quote": sentences.without_signs(rule["quote"]), "title": skill["title"] if skill else "", "address": address}
+    known = skill or next((one for one in now.guide.files if one["path"] == rule["path"]), None)
+    title = known["title"] if known else sentences.readable(rule["path"].rpartition("/")[2].rpartition(".")[0])
+    address = (to.skill if skill else to.file)(now.folder["id"], rule["path"])
+    return {"quote": sentences.without_signs(rule["quote"]), "title": title, "address": None if is_guest else address}
 
 
 # --- the page
@@ -155,7 +156,8 @@ def review(request: Request, folder_id: str):
     now = standing.of(store, folder_id)
     if test := next_to_review(now.tests):
         return go_to(to.test(folder_id, test.slug))
-    return rendering.bare("reviewed.html", now=now, folder=now.folder, card=wording.card(now), person=person_of(request),
+    return rendering.bare("reviewed.html", now=now, folder=now.folder, person=person_of(request),
+                          run=wording.run_button(now, "Run tests" if len(now.not_run) > 1 else "Run test"),
                           is_live=bool(now.writing) or bool(now.having(State.REWRITING)))  # fmt: skip
 
 
@@ -181,9 +183,8 @@ def approve(request: Request, folder_id: str, slug: str, fields: SentFields):
 
     def work() -> Landing:
         case = _seen(store, folder_id, slug, fields)
-        if approvals.is_being_rewritten(store, case["id"]):
-            raise Refused("Somebody asked for another version of this test. You can check it in a few minutes.")
-        approvals.approve(store, case, person_of(request))
+        if case["status"] != "approved":  # in another tab, or by somebody else
+            approvals.approve(store, case, person_of(request))
         return Landing(_go_on(store, folder_id, case["id"]))
 
     return once(store, fields, to.test(folder_id, slug), work)
@@ -211,6 +212,8 @@ def say_whats_wrong(store: Store, case: dict, person: str, fields) -> None:
     act = {"rewrite": approvals.rewrite, "remove": approvals.remove}.get(fields.one("do"))
     if act is None:
         raise Refused("This is not one of our forms.", 400)
+    if approvals.is_being_rewritten(store, case["id"]):  # the form is no longer shown, so its answer can't be either
+        raise Refused(approvals.BEING_REWRITTEN)
     act(store, case, person, fields.one("why"))
 
 

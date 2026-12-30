@@ -6,6 +6,7 @@ from datetime import datetime
 from evalcore import shown, standing
 from evalcore.standing import ENOUGH_TRIES, Next, Standing, State, Test
 from evalcore.ui import addresses as to
+from evalcore.ui.reasons import plain
 
 
 def count(number: int, one: str, many: str | None = None) -> str:
@@ -98,7 +99,7 @@ def _generate_button(now: Standing, text: str) -> Button:
     return Button(text, to.folder(now.folder["id"], "generate"), is_main=True, sends=True)
 
 
-def _run_button(now: Standing, text: str, is_main: bool = True) -> Button:
+def run_button(now: Standing, text: str, is_main: bool = True) -> Button:
     return Button(text, to.folder(now.folder["id"], "run"), is_main=is_main, sends=True)
 
 
@@ -123,7 +124,7 @@ def _generate(now: Standing) -> Card:
 
 def _reading_failed(now: Standing) -> Card:
     again = Button("Try again", to.folder(now.folder["id"], "read"), is_main=True, sends=True)
-    return Card("We couldn’t read your folder", now.problem or "It was stopped before it was done.", [again])
+    return Card("We couldn’t read your folder", plain(now.problem), [again])
 
 
 def _generating(now: Standing) -> Card:
@@ -135,11 +136,17 @@ def _generating(now: Standing) -> Card:
 
 def _generating_stopped(now: Standing) -> Card:
     left = len(now.unfinished)
-    title = f"{count(left, 'test')} couldn’t be written" if left else "We couldn’t generate your tests"
+    if not left:
+        return Card("We couldn’t generate your tests", plain(now.problem), [_generate_button(now, "Try again")])
     buttons = [_generate_button(now, "Try again")]
     if now.to_review:
         buttons.insert(0, Button("Start review", to.folder(now.folder["id"], "review")))
-    return Card(title, now.problem or "It was stopped before it was done.", buttons)
+    elif now.to_run:
+        buttons.insert(0, run_button(now, f"Run {count(len(now.to_run), 'test')}", is_main=False))
+    about = plain(now.problem)
+    if now.passed and not now.to_run and not now.to_review:
+        about = f"The others passed. Try again, or leave {'it' if left == 1 else 'them'} out in the list below."
+    return Card(f"{count(left, 'test')} couldn’t be written", about, buttons)
 
 
 def _review(now: Standing) -> Card:
@@ -157,34 +164,38 @@ def _rewriting(now: Standing) -> Card:
 
 
 def _run(now: Standing) -> Card:
-    left = len(now.not_run)
+    left = len(now.to_run) or len(now.reviewed)
     if now.problem:
-        return Card(f"{count(left, 'test')} couldn’t run", now.problem, [_run_button(now, "Try again")])
+        return Card(f"{count(left, 'test')} couldn’t run", plain(now.problem), [run_button(now, "Try again")])
     if now.was_changed:
         title, about = "Your folder changed", f"Run all {left} tests again to see if your agent still does its job."
-        return Card(title, about, [_run_button(now, "Run tests")])
+        return Card(title, about, [run_button(now, "Run tests")])
     if len(now.reviewed) > left:
-        return Card(f"{count(left, 'test')} to run", "The others passed already.", [_run_button(now, "Run" if left > 1 else "Run test")])
+        again = run_button(now, "Run tests" if left > 1 else "Run test")
+        return Card(f"{count(left, 'test')} to run", "The others passed already.", [again])
     title = f"All {left} tests reviewed" if left > 1 else "Your test is reviewed"
     about = "Run them once to see how your agent does." if left > 1 else "Run it once to see how your agent does."
-    return Card(title, about, [_run_button(now, "Run tests" if left > 1 else "Run test")])
+    return Card(title, about, [run_button(now, "Run tests" if left > 1 else "Run test")])
 
 
 def _running(now: Standing) -> Card:
     stop = Button("Stop", to.folder(now.folder["id"], "stop"), sends=True)
     share = now.tries_done / max(now.tries_total, 1)
     if now.waiting_until:
-        when = datetime.fromtimestamp(now.waiting_until).strftime("%H:%M")
-        return Card("Waiting for your Claude plan", f"Its usage limit is reached. We go on at {when} by ourselves.",
-                    [stop], share=share)  # fmt: skip
+        about = f"Its usage limit is reached. We go on by ourselves {_when(datetime.fromtimestamp(now.waiting_until))}."
+        return Card("Waiting for your Claude plan", about, [stop], share=share)
     return Card("Running your tests", "Your agent works on each one, with practice copies of its tools. You can leave "
                 "this page.", [stop], share=share)  # fmt: skip
+
+
+def _when(at: datetime) -> str:
+    return f"at {at:%H:%M}" if at.date() == datetime.now().date() else f"on {at:%A, %b} {at.day}, at {at:%H:%M}"
 
 
 def _failed(now: Standing) -> Card:
     first = now.failed[0]
     look = Button("See what went wrong", to.test(now.folder["id"], first.slug), is_main=True)
-    buttons = [_run_button(now, f"Run {count(len(now.not_run), 'other test')}", is_main=False)] if now.not_run else []
+    buttons = [run_button(now, f"Run {count(len(now.not_run), 'other test')}", is_main=False)] if now.not_run else []
     about = "See what the agent did, then fix the skill or the test."
     return Card(f"{count(len(now.failed), 'test')} failed", about, [*buttons, look], icon="failed")
 
@@ -198,13 +209,13 @@ def _run_more(now: Standing) -> Card:
         "Agents don’t answer the same way every time. "
         f"Run {'each test' if len(now.passed) > 1 else 'it'} {again} before people rely on this."
     )
-    return Card(title, about, [_run_button(now, f"Run {again}")])
+    return Card(title, about, [run_button(now, f"Run {again}")])
 
 
 def _ready(now: Standing) -> Card:
     tests = f"All {len(now.passed)} tests" if len(now.passed) > 1 else "Your test"
     about = f"{tests} passed {now.fewest_passes} times. If the folder changes, run them again."
-    return Card("Ready to use", about, [_run_button(now, "Run again", is_main=False)], icon="passed")
+    return Card("Ready to use", about, [run_button(now, "Run again", is_main=False)], icon="passed")
 
 
 _CARDS = {
@@ -320,7 +331,8 @@ def _row(now: Standing, test: Test, why_failed: dict) -> Row:
 def _brief_row(brief: dict) -> Row:
     if brief["state"] == "writing":
         return Row(brief["title"], "working", "Being written", word="Being written")
-    return Row(brief["title"], "todo", WHY_NOT[brief["state"]], about=WHY_NOT[brief["state"]], brief_id=brief["id"])
+    why = f"{WHY_NOT['failed']}. {plain(brief['problem'])}" if brief["state"] == "failed" else WHY_NOT["stopped"]
+    return Row(brief["title"], "todo", WHY_NOT[brief["state"]], about=why, brief_id=brief["id"])
 
 
 # --- small words

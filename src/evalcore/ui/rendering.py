@@ -8,6 +8,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from evalcore import approvals, folders, shown
 from evalcore.ui import addresses, papers, person, wording
+from evalcore.ui.reasons import plain
 from evalcore.web import posting
 
 HERE = Path(__file__).parent
@@ -29,7 +30,7 @@ _templates.globals |= {
     "SAID": wording.SAID,
     "USUAL_NUMBER": shown.USUAL_NUMBER,
 }
-_templates.filters |= {"day": wording.day, "typeset": papers.typeset}
+_templates.filters |= {"day": wording.day, "typeset": papers.typeset, "plain": plain}
 
 
 def bare(template: str, *, status: int = 200, headers: dict | None = None, **values) -> HTMLResponse:

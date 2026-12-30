@@ -28,12 +28,17 @@ _reader = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethro
 _reader.add_render_rule("image", _picture)
 
 
-def to_html(text: str, link_to: Callable[[str], str | None] = no_link, *, under: int = 0) -> Markup:
+def to_html(
+    text: str, link_to: Callable[[str], str | None] = no_link, *, under: int = 0, has_links: bool = True
+) -> Markup:
     """`link_to` gives the address for a link to a file beside this one, or None if there is nothing to open.
 
     Pictures are named, never loaded. `under` is the level of the page's heading above the text: its own come below.
     """
     tokens = _reader.parse(text.encode(errors="replace").decode())  # half an emoji would stop the cleaning
+    if not has_links:
+        for token in tokens:
+            _show_addresses(token.children or [])
     for token in (inner for outer in tokens for inner in outer.children or []):
         if token.type == "link_open":
             address = _address(str(token.attrGet("href") or ""), link_to)
@@ -45,6 +50,19 @@ def to_html(text: str, link_to: Callable[[str], str | None] = no_link, *, under:
             token.attrs = {"class": "right"} if token.attrGet("style") == "text-align:right" else {}
     html = _reader.renderer.render(tokens, _reader.options, {})
     return Markup(nh3.clean(html, tags=TAGS, attributes=ATTRIBUTES, allowed_classes=CLASSES, url_schemes=SCHEMES))
+
+
+def _show_addresses(tokens: list) -> None:
+    """Links become their text, followed by the address in brackets if that is something else."""
+    start, address = 0, ""
+    for place, token in enumerate(tokens):
+        if token.type == "link_open":
+            start, address = place, str(token.attrGet("href") or "")
+            token.type, token.tag, token.nesting, token.content = "text", "", 0, ""
+        elif token.type == "link_close":
+            said = "".join(inner.content for inner in tokens[start:place])
+            known = said in address.removeprefix("mailto:") or not address
+            token.type, token.tag, token.nesting, token.content = "text", "", 0, "" if known else f" ({address})"
 
 
 def _address(href: str, link_to: Callable[[str], str | None]) -> str | None:

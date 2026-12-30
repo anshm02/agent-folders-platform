@@ -7,5 +7,6 @@
   <h1>{{ title }}</h1>
   {% if about %}<p class="lead">{{ about | typeset }}.</p>{% endif %}
 </header>
+{% if failed %}{{ parts.fix(folder, failed, quote, is_found, is_uploaded) }}{% endif %}
 <div class="reading">{{ parts.paper(paper) }}</div>
 {% endblock %}

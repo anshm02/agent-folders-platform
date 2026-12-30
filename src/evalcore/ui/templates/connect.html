@@ -4,7 +4,7 @@
 <header>
   {% if folder %}
   <a class="back" href="{{ to.folder(folder.id) }}">{{ icon.back() }}{{ folder.name }}</a>
-  <h1>Update folder</h1><p class="lead">Drop the changed folder here. Your tests stay, and you run them again.</p>
+  <h1>Update folder</h1><p class="lead">Drop the changed folder here, or only the skill that you changed. Your tests stay, and you run them again.</p>
   {% else %}
   <h1>Connect a folder</h1><p class="lead">Pick the folder that holds your agent’s skills.</p>
   {% endif %}
@@ -14,8 +14,9 @@
   <p class="drop-title" data-say role="status">Drop your folder here</p>
   <button type="button" class="button main" data-choose>Choose a folder</button>
   <input type="file" webkitdirectory multiple hidden data-files aria-label="Folder" tabindex="-1">
-  <p class="small">We only read it. Nothing in your folder changes.</p>
+  <p class="small">We never change your folder. We keep a copy on this computer, and Claude reads it. Files that hold keys or passwords, such as .env, are left out.</p>
   <p class="problem" data-problem role="alert" hidden></p>
+  <div class="doubt" data-doubt role="alert" hidden><p></p><button type="button" class="button" data-sure>Yes, use this folder</button></div>
 </form>
 {% if not folder %}
 <ol class="what-next">

@@ -13,6 +13,8 @@ from evalcore.store import Store, now
 APPROVED, REWRITE, REMOVED, MARK = "approved", "rewrite", "removed", "mark"
 NEEDS_REASON = "Say what’s wrong first."
 NEEDS_PERSON = "Write their name first."
+STOPPED_EARLY = "It was stopped, probably because the app was closed."
+BEING_REWRITTEN = "Somebody asked for another version of this test. You can check it in a few minutes."
 MOST_TYPED = suite.MOST_TYPED
 NAME_LENGTH = 80
 
@@ -20,6 +22,8 @@ NAME_LENGTH = 80
 def approve(store: Store, case: dict, person: str) -> None:
     """The version that the person saw, if it is still the current one."""
     with store.transaction():
+        if is_being_rewritten(store, case["id"]):
+            raise ValueError(BEING_REWRITTEN)
         cases.approve(store, case["id"], person, case["version"])
         _note(store, case, person, APPROVED, None)
 
@@ -28,6 +32,8 @@ def rewrite(store: Store, case: dict, person: str, why: str) -> None:
     """The AI writes the test again from the person's words. It waits for approval again."""
     why = _reason(why)
     with store.transaction():
+        if is_being_rewritten(store, case["id"]):
+            raise ValueError(BEING_REWRITTEN)
         suite.rewrite(store, case["id"], why)  # first, because it may be refused; it begins once this is committed
         cases.send_back(store, case["id"])
         _note(store, case, person, REWRITE, why)
@@ -83,7 +89,7 @@ def failed_rewrite(store: Store, case: dict) -> str | None:
     last = next(iter(history(store, case["id"])), None)
     if not last or last["verdict"] != REWRITE:
         return None
-    return job["reason"] or "It was stopped, probably because the app was closed."
+    return job["reason"] or STOPPED_EARLY
 
 
 # --- asking somebody else
@@ -107,12 +113,33 @@ def ask(store: Store, folder_id: str, person: str, note: str, asked_by: str) -> 
 
 
 def request(store: Store, token: str) -> dict | None:
-    """{token, folder_id, person, note, asked_by, tests: the ones that were asked about and still exist}"""
+    """{token, folder_id, person, note, asked_by, tests: the ones that it still holds for}"""
     row = store.one("SELECT * FROM review_requests WHERE token = ?", (token,))
-    if row is None:
-        return None
+    return row and _with_tests(store, row)
+
+
+def requests(store: Store, folder_id: str) -> list[dict]:
+    """Those that still lead somewhere, the newest first."""
+    rows = store.all("SELECT * FROM review_requests WHERE folder_id = ? ORDER BY rowid DESC", (folder_id,))
+    return [_with_tests(store, row) for row in rows]
+
+
+def end_request(store: Store, folder_id: str, token: str) -> None:
+    """From now on its link leads nowhere. What the person said stays."""
+    store.execute("DELETE FROM review_requests WHERE token = ? AND folder_id = ?", (token, folder_id))
+
+
+def _with_tests(store: Store, row: dict) -> dict:
+    """A test that was approved since and then sent back is another matter, so an old link doesn't hold for it."""
+    settled = store.all(
+        "SELECT DISTINCT case_id FROM test_reviews WHERE folder_id = ? AND verdict = ? AND created_at >= ?",
+        (row["folder_id"], APPROVED, row["created_at"]),
+    )
+    settled = {one["case_id"] for one in settled}
     found = [cases.get(store, case_id) for case_id in json.loads(row.pop("case_ids_json"))]
-    return {**row, "tests": [case for case in found if case and case["status"] != "retired"]}
+    tests = [case for case in found if case and (
+        case["status"] == "approved" or (case["status"] == "draft" and case["id"] not in settled))]  # fmt: skip
+    return {**row, "tests": tests}
 
 
 # --- who is at this computer

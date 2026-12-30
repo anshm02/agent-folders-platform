@@ -25,7 +25,7 @@ MOST_ROWS = 60
 READ_TIMEOUT_S = 20
 HEADERS = ("From", "To", "Cc", "Date", "Subject", "Attachments")
 HEADER = re.compile(r"^(From|To|Cc|Date|Sent|Subject|Attachments?):", re.IGNORECASE | re.MULTILINE)
-FACT = re.compile(r"\s*([^:|]{2,40}?)\s*:\s+(\S.*)")
+FACT = re.compile(r"([^:|]{2,40}?)\s*:\s+(\S.*)")
 GAP = re.compile(r"\s{2,}|\t+|\s*\|\s*")
 NUMBER = re.compile(r"[-−+(]?\s*[$€£]?\s*\d[\d.,\s]*\)?\s*(%|[A-Z]{3}|[$€£])?")
 TAG = re.compile(r"(<[^>]+>)")
@@ -69,6 +69,13 @@ def read(name: str, path: Path, marks: Sequence[str] = ()) -> Paper:
     if document is None:
         return unreadable(name)
     return of_text(name, document.text, marks)
+
+
+def has_marks(paper: Paper) -> bool:
+    """Whether what was to be marked was found."""
+    shown = [piece for part in paper.parts for piece in (
+        part.html, *(value for _, value in part.facts), *(cell.html for row in part.rows for cell in row))]  # fmt: skip
+    return any("<mark>" in piece for piece in shown)
 
 
 def unreadable(name: str) -> Paper:
@@ -145,8 +152,14 @@ def _mark_piece(piece: str, wanted: list[str]) -> str:
 
 
 def _page(text: str, marks: Sequence[str]) -> list[Part]:
-    html = TABLE.sub(lambda found: _laid_out(found[0]), str(markdown.to_html(text, under=1)))
-    return [Part("html", html=mark(Markup(html), marks))]
+    return [Part("html", html=mark(prose(text), marks))]
+
+
+def prose(text: str) -> Markup:
+    """Markdown below the title of a page. Links show where they lead and can't be followed: in an invoice or an answer
+    they may be a trap."""
+    html = str(markdown.to_html(text, under=1, has_links=False))
+    return Markup(TABLE.sub(lambda found: _laid_out(found[0]), html))
 
 
 def _laid_out(table: str) -> str:
@@ -195,7 +208,10 @@ def _table(text: str, marks: Sequence[str]) -> list[Part]:
         dialect = csv.Sniffer().sniff(text[:4000], delimiters=",;\t|")
     except csv.Error:
         dialect = csv.excel
-    rows = [row for row in csv.reader(io.StringIO(text), dialect) if any(cell.strip() for cell in row)]
+    try:
+        rows = [row for row in csv.reader(io.StringIO(text, newline=None), dialect) if any(cell.strip() for cell in row)]
+    except csv.Error:
+        rows = []
     if not rows or max(map(len, rows)) < 2:
         return _plain_text(text, marks)
     return [_rows_part(rows[0], rows[1:], marks)]
@@ -262,7 +278,7 @@ def _plain_text(text: str, marks: Sequence[str]) -> list[Part]:
     parts = []
     for block in re.split(r"\n\s*\n", text.strip("\n")):
         lines = [line for line in block.splitlines() if line.strip()]
-        facts = [FACT.fullmatch(line) for line in lines]
+        facts = [FACT.fullmatch(line.lstrip()) for line in lines]
         columns = [GAP.split(line.strip(" |\t")) for line in lines]
         if len(lines) > 1 and all(facts):
             parts.append(Part("facts", facts=[(found[1].strip(), highlight(found[2].strip(), marks)) for found in facts]))

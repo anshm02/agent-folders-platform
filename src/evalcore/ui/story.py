@@ -12,7 +12,6 @@ from evalcore.drafting.guide import Guide
 from evalcore.store import Store
 from evalcore.trace import Step
 from evalcore.ui import papers
-from evalcore.web import markdown
 from evalcore.web.run_view import RunView
 
 ANSWER_LENGTH = 260  # what is shown of the agent's answer, unless somebody opens it
@@ -79,7 +78,7 @@ def tell(store: Store, folder: dict, guide: Guide, found: dict) -> Story:
         lines=lines,
         answer=answer,
         is_wrong=bool(quote),
-        whole_answer=markdown.to_html(final, under=1) if final and len(readable) > len(answer) + 1 else None,
+        whole_answer=papers.prose(final) if final and len(readable) > len(answer) + 1 else None,
         files=[papers.read(name, path) for name, path in made[:MOST_FILES] if not folders.is_hidden(name)],
         error=sentences.first_sentence(found["error"] or "") if found["status"] == "error" else None,
         told=_start(_as_text(found["summary"]["action"])) if found["summary"] else "",

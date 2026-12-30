@@ -476,7 +476,7 @@ def list_runs(store: Store, folder_id: str, show: str = "all", page: int = 1) ->
 def open_batches(store: Store, folder_id: str) -> list[dict]:
     """The batches that still have something to run or to grade. `jobs.progress` says how far each is."""
     rows = store.all(
-        "SELECT b.id, b.models_json, v.number AS version_number FROM batches b "
+        "SELECT b.id, b.models_json, b.version_id, v.number AS version_number FROM batches b "
         "JOIN folder_versions v ON v.id = b.version_id WHERE b.folder_id = ? AND b.finished_at IS NULL ORDER BY b.id",
         (folder_id,),
     )

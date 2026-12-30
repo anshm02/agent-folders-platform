@@ -6,6 +6,7 @@ the test or to the folder starts it over, and one failed try can't be made good 
 
 from dataclasses import dataclass, field
 from enum import StrEnum
+from pathlib import Path
 
 from evalcore import approvals, background, cases, folders, jobs, results, runqueue, shown, starting
 from evalcore.drafting import guide, suite
@@ -104,6 +105,9 @@ class Standing:
     briefs: list[dict]  # tests that are still to be written
     next: Next
     problem: str | None = None  # why reading, generating or running stopped
+    reading: str | None = None  # working | failed, if the guide is not about the folder as it is now
+    reading_problem: str | None = None
+    is_newer_on_disk: bool = False  # the folder on this computer was changed and nobody has looked yet
     waiting_until: float | None = None  # the usage limit, in seconds since 1970
     has_older_results: bool = False  # of another version of the folder
     tries_done: int = 0  # of what runs now
@@ -133,6 +137,11 @@ class Standing:
         return self.having(State.NOT_RUN)
 
     @property
+    def to_run(self) -> list[Test]:
+        """Without a result yet, or whose last try gave none."""
+        return [test for test in self.having(State.NOT_RUN, State.PASSED) if not test.counted or test.problem]
+
+    @property
     def writing(self) -> list[dict]:
         return [brief for brief in self.briefs if brief["state"] == "writing"]
 
@@ -158,7 +167,7 @@ class Standing:
     @property
     def was_changed(self) -> bool:
         """The folder is newer than its last results."""
-        return self.has_older_results and not any(test.counted for test in self.tests)
+        return self.is_newer_on_disk or (self.has_older_results and not any(test.counted for test in self.tests))
 
 
 def of(store: Store, folder_id: str) -> Standing:
@@ -180,9 +189,22 @@ def of(store: Store, folder_id: str) -> Standing:
         (folder_id, version["id"]),
     )
     standing = Standing(folder, guide.get(store, folder_id), tests, briefs, Next.READY, has_older_results=bool(older))
-    standing.next = _next(standing, reading, generating)
-    _add_progress(store, standing)
+    if standing.guide.version_id != version["id"] and (reading or standing.guide.is_read):
+        is_working = bool(reading) and reading["state"] == background.WORKING
+        standing.reading = "working" if is_working else "failed"
+        standing.reading_problem = reading["reason"] if reading and not is_working else None
+    standing.next = _next(standing, generating)
+    if standing.next in (Next.RUN_MORE, Next.READY) and _is_newer_on_disk(folder, version):
+        standing.is_newer_on_disk, standing.next = True, Next.RUN
+    _add_progress(store, standing, version)
     return standing
+
+
+def _is_newer_on_disk(folder: dict, version: dict) -> bool:
+    try:
+        return Path(folder["path"]).is_dir() and folders.hash_folder(folder["path"]) != version["hash"]
+    except OSError:
+        return False
 
 
 def model_of(store: Store, folder_id: str) -> str:
@@ -206,58 +228,83 @@ def _test(store: Store, case: dict, tries: list[dict]) -> Test:
     return test
 
 
-def _next(standing: Standing, reading: dict | None, generating: dict | None) -> Next:
-    if not standing.tests and not standing.guide.is_read and reading:
-        if reading["state"] == background.WORKING:
-            return Next.READING
-        if reading["state"] != background.DONE and not generating:
-            standing.problem = reading["reason"]
-            return Next.READING_FAILED
+def _next(standing: Standing, generating: dict | None) -> Next:
+    if not standing.tests and standing.reading and not generating:
+        standing.problem = standing.reading_problem
+        return Next.READING if standing.reading == "working" else Next.READING_FAILED
     if generating and generating["state"] == background.WORKING:
         return Next.GENERATING
-    from_start = [brief for brief in standing.unfinished if brief["group_id"]]
-    if generating and generating["state"] != background.DONE and (from_start or not standing.tests):
-        standing.problem = generating["reason"]
-        return Next.GENERATING_STOPPED
+    was_stopped = bool(generating) and generating["state"] != background.DONE
+    if was_stopped or standing.unfinished:
+        standing.problem = (generating["reason"] if was_stopped else None) or _first(standing.unfinished)
     if not standing.tests:
+        if was_stopped or standing.unfinished:
+            return Next.GENERATING_STOPPED
         return Next.GENERATING if standing.writing else Next.GENERATE
     if standing.having(State.RUNNING):
         return Next.RUNNING
+    if was_stopped and any(brief["group_id"] for brief in standing.unfinished) and not standing.failed:
+        return Next.GENERATING_STOPPED
     if standing.to_review:
         return Next.REVIEW
     if standing.having(State.REWRITING) or standing.writing:
         return Next.REWRITING
     if standing.failed:
         return Next.FAILED
-    if standing.not_run:
-        standing.problem = next((test.problem for test in standing.not_run if test.problem), None)
+    if standing.to_run:
+        standing.problem = _first([vars(test) for test in standing.to_run])
         return Next.RUN
+    if standing.unfinished:  # a test that somebody wanted is missing, so this is not the end
+        return Next.GENERATING_STOPPED
     return Next.READY if standing.fewest_passes >= ENOUGH_TRIES else Next.RUN_MORE
 
 
-def _add_progress(store: Store, standing: Standing) -> None:
+def _first(some: list[dict]) -> str | None:
+    return next((one["problem"] for one in some if one["problem"]), None)
+
+
+def _add_progress(store: Store, standing: Standing, version: dict) -> None:
     for batch in results.open_batches(store, standing.folder["id"]):
+        if batch["version_id"] != version["id"]:
+            continue
         progress = jobs.progress(store, batch["id"])
         standing.tries_done += progress["done"]
         standing.tries_total += progress["total"]
         standing.waiting_until = progress["waiting_until"] or standing.waiting_until
 
 
+def take_up_change(store: Store, folder_id: str) -> None:
+    """After a new version was stored: what still runs on an older one ends, and the AI reads the new one."""
+    with store.transaction():
+        version = folders.current_version(store, folder_id)
+        for batch in results.open_batches(store, folder_id):
+            if batch["version_id"] != version["id"]:
+                runqueue.cancel(store, batch["id"])
+        guide.start(store, folder_id)
+
+
 # --- running
 
 
 def run(store: Store, folder_id: str) -> int:
-    """Run each approved test as often as it needs next: once if it has no result yet, or else what is missing to
-    ENOUGH_TRIES. A test that failed is left alone, because another try wouldn't change that. Returns how many tests."""
+    """Run what has no result yet, or else each test as often as it is missing to ENOUGH_TRIES. A test that failed is
+    left alone, because another try wouldn't change that. Returns how many tests."""
     with store.transaction():
-        standing = of(store, folder_id)
-        needs = {FIRST_TRIES: standing.not_run} if standing.not_run else {}
-        if not needs:
-            for test in standing.passed:
-                if test.counted < ENOUGH_TRIES:
-                    needs.setdefault(ENOUGH_TRIES - test.counted, []).append(test)
+        needs = _needed(of(store, folder_id))
         _start(store, folder_id, needs)
         return sum(map(len, needs.values()))
+
+
+def _needed(standing: Standing) -> dict[int, list[Test]]:
+    """By number of tries, the tests that need them. Nothing while others run, which an older page may not know."""
+    if standing.having(State.RUNNING):
+        return {}
+    needs = {}
+    for test in standing.to_run or ([] if standing.failed else standing.passed):
+        tries = max(1, ENOUGH_TRIES - test.counted) if test.counted else FIRST_TRIES
+        if test.counted < ENOUGH_TRIES or test.problem:
+            needs.setdefault(tries, []).append(test)
+    return needs
 
 
 def run_again(store: Store, folder_id: str) -> int:

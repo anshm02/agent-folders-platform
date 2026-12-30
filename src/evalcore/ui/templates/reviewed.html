@@ -25,6 +25,6 @@
 </main>
 <footer class="actions"><div class="two">
   <a class="button{{ ' main' if not now.not_run or coming or again }}" href="{{ to.folder(folder.id) }}">Back to folder</a>
-  {% if now.not_run and not coming and not again %}{% for one in card.buttons if one.is_main %}{{ parts.button(one) }}{% endfor %}{% endif %}
+  {% if now.not_run and not coming and not again %}{{ parts.button(run) }}{% endif %}
 </div></footer>
 {% endblock %}

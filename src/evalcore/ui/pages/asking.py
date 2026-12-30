@@ -29,7 +29,8 @@ def ask_page(request: Request, folder_id: str, asked: str | None = None):
 
 def _ask_form(store: Store, folder_id: str, name: str = "", note: str = "", problem: str | None = None):
     now = standing.of(store, folder_id)
-    return rendering.bare("ask.html", status=422 if problem else 200, now=now, name=name, note=note, problem=problem,
+    links = [sent for sent in approvals.requests(store, folder_id) if sent["tests"]]
+    return rendering.bare("ask.html", status=422 if problem else 200, now=now, links=links, name=name, note=note, problem=problem,
                           back=to.folder(folder_id))  # fmt: skip
 
 
@@ -47,6 +48,19 @@ def ask(request: Request, folder_id: str, fields: SentFields):
         return Landing(to.folder(folder_id, "ask", asked=token))
 
     return once(store, fields, to.folder(folder_id, "ask"), work)
+
+
+@router.post("/folders/{folder_id}/ask/stop")
+def stop_link(request: Request, folder_id: str, fields: SentFields):
+    store = request.app.state.store
+    folder_at(store, folder_id)
+    page = to.folder(folder_id, "ask")
+
+    def work() -> Landing:
+        approvals.end_request(store, folder_id, fields.one("token"))
+        return Landing(page)
+
+    return once(store, fields, page, work)
 
 
 # --- what the person sees who was asked

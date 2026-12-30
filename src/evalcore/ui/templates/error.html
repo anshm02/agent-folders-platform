@@ -2,5 +2,5 @@
 {% block title %}{{ title }}{% endblock %}
 {% block main %}
 <header><h1>{{ title }}</h1><p>{{ message }}</p></header>
-<div class="buttons end"><a class="button main" href="{{ back or to.HOME }}">{{ "Go back" if back else "All folders" }}</a></div>
+{% if back %}<div class="buttons end"><a class="button main" href="{{ back }}">{{ "All folders" if back == to.HOME else "Go back" }}</a></div>{% endif %}
 {% endblock %}

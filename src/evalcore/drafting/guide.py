@@ -5,7 +5,7 @@ are checked in code: a rule whose words don't stand in the folder is dropped, an
 """
 
 import json
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from evalcore import adding, asking, background, folders, sentences
@@ -21,6 +21,9 @@ MOST_RULES, MOST_QUESTIONS = 12, 2  # of one skill, of a folder
 EFFECTS = ("reads", "sends", "changes")
 NOT_FOR_PEOPLE = (".py", ".sh", ".js", ".ts", ".json", ".yaml", ".yml", ".toml", ".lock", ".gitignore")
 NOTHING_GIVEN = "None. Define those that the folder needs."
+THESE_ARE_ALL = "The owner made these. They are all: add none."
+MORE_ARE_FINE = "If the folder needs another one by now, add it with its full `definition`."
+MOST_ROUNDS = 3  # of reading, if the folder is changed meanwhile
 
 TEXT = {"type": "string"}
 NAMED = {"title": TEXT, "about": TEXT}
@@ -45,6 +48,7 @@ class Guide:
     tools: list[dict]  # {server, name, title, about, effect}
     files: list[dict]  # {path, title, about}
     questions: list[dict]  # {question, guess, answer}
+    drafted: list[str] = field(default_factory=list)  # the tools whose practice copies are ours: "server.name"
     version_id: int | None = None  # None: nobody has read the folder yet, so this is only what its files say
 
     @property
@@ -52,8 +56,8 @@ class Guide:
         return self.version_id is not None
 
     @property
-    def open_questions(self) -> list[tuple[int, dict]]:
-        return [(number, one) for number, one in enumerate(self.questions) if one["answer"] is None]
+    def open_questions(self) -> list[dict]:
+        return [one for one in self.questions if one["answer"] is None]
 
     def skill(self, name: str) -> dict | None:
         """By its name, or by its file."""
@@ -83,20 +87,39 @@ def get(store: Store, folder_id: str) -> Guide:
     return Guide(**json.loads(row["guide_json"]), version_id=row["version_id"])
 
 
+def is_current(store: Store, folder_id: str, guide: Guide) -> bool:
+    """Whether it is about the folder as it is now."""
+    return guide.version_id == folders.current_version(store, folder_id)["id"]
+
+
 def make(store: Store, folder_id: str) -> Guide:
     """Ask the AI and store what it says. Raises DraftingError or RateLimited."""
-    folder = read_folder(store, folder_id)
+    for _ in range(MOST_ROUNDS):
+        guide = _make(store, folder_id)
+        if guide and is_current(store, folder_id, guide):
+            return guide
+    raise DraftingError("The folder was changed again and again while it was read.")
+
+
+def _make(store: Store, folder_id: str) -> Guide | None:
+    """None if somebody else changed the tools meanwhile."""
+    folder, before = read_folder(store, folder_id), get(store, folder_id)
+    is_ours = bool(before.drafted) or not folder.catalogue  # what a person set up by hand stays as it is
     about = folders.describe(folder.root)
-    answer = _ask(folder)
-    problems = [] if folder.catalogue else _tool_problems(answer["tools"])
+    answer = _ask(folder, is_ours)
+    problems = _tool_problems(_new_tools(folder, answer)) if is_ours else []
     if problems:
         listed = "\n".join(f"- {problem}" for problem in problems)
-        answer = _ask(folder, f"An earlier answer could not be used, because of these practice tools:\n{listed}\n"
+        answer = _ask(folder, is_ours, f"An earlier answer could not be used, because of these practice tools:\n{listed}\n"
                               "Give the whole answer again, with this put right.")  # fmt: skip
-    catalogue = folder.catalogue or _catalogue(answer["tools"])
-    guide = _checked(folder, about, answer, catalogue)
+    catalogue = _with_new(folder.catalogue, _new_tools(folder, answer)) if is_ours else folder.catalogue
+    guide = _checked(folder, about, answer, catalogue, before)
+    if is_ours:
+        guide = replace(guide, drafted=[f"{server}.{name}" for server, tools in catalogue.items() for name in tools])
     with store.transaction():
-        if not folder.catalogue and catalogue:
+        if (folders.get(store, folder_id)["config"].get("tools") or {}) != folder.catalogue:
+            return None
+        if catalogue != folder.catalogue:
             folders.change_config(store, folder_id, tools=catalogue)
         _save(store, folder_id, folder.version_id, guide)
         known = folders.get(store, folder_id)
@@ -106,32 +129,34 @@ def make(store: Store, folder_id: str) -> Guide:
     return replace(guide, version_id=folder.version_id)
 
 
-def make_if_missing(store: Store, folder_id: str) -> Guide:
+def make_if_old(store: Store, folder_id: str) -> Guide:
     found = get(store, folder_id)
-    return found if found.is_read else make(store, folder_id)
+    return found if is_current(store, folder_id, found) else make(store, folder_id)
 
 
-def answer_question(store: Store, folder_id: str, number: int, answer: str) -> None:
+def answer_question(store: Store, folder_id: str, question: str, answer: str) -> None:
     """What the person says about a tool. The guess counts if they agree with it."""
     with store.transaction():
         guide = get(store, folder_id)
-        if not guide.is_read or not 0 <= number < len(guide.questions):
+        if question not in [one["question"] for one in guide.questions]:
             raise ValueError("This question is not asked any more. Open the folder again.")
-        questions = [{**one, "answer": answer} if place == number else one
-                     for place, one in enumerate(guide.questions)]  # fmt: skip
+        questions = [{**one, "answer": answer} if one["question"] == question else one for one in guide.questions]
         _save(store, folder_id, guide.version_id, replace(guide, questions=questions))
 
 
 def _save(store: Store, folder_id: str, version_id: int, guide: Guide) -> None:
-    parts = {name: getattr(guide, name) for name in ("summary", "skills", "tools", "files", "questions")}
+    parts = {name: getattr(guide, name) for name in ("summary", "skills", "tools", "files", "questions", "drafted")}
     store.execute(
         "INSERT OR REPLACE INTO guides (folder_id, version_id, guide_json, created_at) VALUES (?, ?, ?, ?)",
         (folder_id, version_id, json.dumps(parts, ensure_ascii=False), now()),
     )
 
 
-def _ask(folder: Folder, again: str = "") -> dict:
-    tools = block("input", json.dumps(folder.catalogue, ensure_ascii=False)) if folder.catalogue else NOTHING_GIVEN
+def _ask(folder: Folder, is_ours: bool, again: str = "") -> dict:
+    tools = NOTHING_GIVEN
+    if folder.catalogue:
+        given = block("input", json.dumps(folder.catalogue, ensure_ascii=False))
+        tools = f"{given}\n\n{MORE_ARE_FINE if is_ours else THESE_ARE_ALL}"
 
     def problem_with(answer) -> str | None:
         if not isinstance(answer, dict) or set(answer) != set(SCHEMA["properties"]):
@@ -149,7 +174,7 @@ def _ask(folder: Folder, again: str = "") -> dict:
 # --- checking what it says
 
 
-def _checked(folder: Folder, about: dict, answer: dict, catalogue: dict) -> Guide:
+def _checked(folder: Folder, about: dict, answer: dict, catalogue: dict, before: Guide) -> Guide:
     names = {one["path"]: one for kind in ("skills", "agents") for one in about[kind]}
     texts = {path: folders.read_file(folder.root, path).decode("utf-8", errors="replace") for path in names}
     told = {one["path"]: one for one in answer["skills"] if one["path"] in names}
@@ -157,14 +182,17 @@ def _checked(folder: Folder, about: dict, answer: dict, catalogue: dict) -> Guid
     skills += [_skill_without_ai(one) for path, one in names.items() if path not in told]
     known = {(one["server"], one["name"]): one for one in answer["tools"]}
     others = set(folders.files(folder.root)) - set(names)
+    answered = [one for one in before.questions if one["answer"] is not None]  # they stay
+    asked = [{"question": one["question"].strip(), "guess": one["guess"].strip(), "answer": None}
+             for one in answer["questions"] if one["question"].strip() and one["guess"].strip()
+             and one["question"].strip() not in [known["question"] for known in answered]]  # fmt: skip
     return Guide(
         summary=answer["summary"].strip(),
         skills=skills,
         tools=[_tool(server, name, tool, known.get((server, name)))
                for server, tools in catalogue.items() for name, tool in tools.items()],
         files=[_named(one, path=one["path"]) for one in answer["files"] if one["path"] in others],
-        questions=[{"question": one["question"].strip(), "guess": one["guess"].strip(), "answer": None}
-                   for one in answer["questions"][:MOST_QUESTIONS] if one["question"].strip() and one["guess"].strip()],
+        questions=[*answered, *asked[: max(0, MOST_QUESTIONS - len(answered))]],
     )  # fmt: skip
 
 
@@ -210,17 +238,21 @@ def _problem_with(tool: dict) -> str | None:
         return " ".join(str(error).split())
 
 
-def _catalogue(tools: list[dict]) -> dict:
-    """Of the tools that can work."""
-    catalogue = {}
+def _new_tools(folder: Folder, answer: dict) -> list[dict]:
+    return [tool for tool in answer["tools"] if tool["name"] not in folder.catalogue.get(tool["server"], {})]
+
+
+def _with_new(catalogue: dict, tools: list[dict]) -> dict:
+    """The practice tools with those of the new ones that can work. None is taken away, because tests may use it."""
+    found = {server: dict(known) for server, known in catalogue.items()}
     for tool in tools:
         if not _problem_with(tool):
-            catalogue.setdefault(tool["server"], {})[tool["name"]] = tool["definition"]
+            found.setdefault(tool["server"], {})[tool["name"]] = tool["definition"]
     try:
-        adding.check_tools(catalogue)
+        adding.check_tools(found)
     except ValueError:  # two servers whose names differ only in letter case
-        return {}
-    return catalogue
+        return catalogue
+    return found
 
 
 # --- without the AI

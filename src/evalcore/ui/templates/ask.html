@@ -1,9 +1,10 @@
 {% extends "dialog.html" %}
 {% block title %}Ask someone to review{% endblock %}
 {% block main %}
-<header><h1>Ask someone to review</h1>
 {% set left = now.to_review | length %}
-<p>Pick a person who knows the work. They see {{ "this test" if left == 1 else "these " ~ left ~ " tests" }} and nothing else.</p></header>
+{% if left %}
+<header><h1>Ask someone to review</h1>
+<p>Pick a person who knows the work. They get a link to {{ "this test" if left == 1 else "these " ~ left ~ " tests" }}.</p></header>
 <form method="post" class="stack">
   <input type="hidden" name="key" value="{{ new_key() }}">
   <label for="name">Their name</label>
@@ -13,4 +14,19 @@
   <textarea id="note" name="note" rows="3">{{ note }}</textarea>
   <div class="buttons end"><a class="button quiet" href="{{ back }}">Cancel</a><button class="button main">Create link</button></div>
 </form>
+{% else %}
+<header><h1>Nothing to review</h1><p>No test is waiting for review right now.</p></header>
+<div class="buttons end"><a class="button main" href="{{ back }}">Back to folder</a></div>
+{% endif %}
+{% if links %}
+<section class="links"><h2 class="list-title">Links you made</h2>
+  <ul class="rows">
+    {% for one in links %}
+    {% set done = one.tests | selectattr("status", "equalto", "approved") | list | length %}
+    <li class="row"><span class="row-text"><a href="{{ to.folder(now.folder.id, 'ask', asked=one.token) }}">{{ one.person }}</a><span>{{ done }} of {{ one.tests | length }} approved</span></span>
+      <form method="post" action="{{ to.folder(now.folder.id, 'ask', 'stop') }}"><input type="hidden" name="key" value="{{ new_key() }}"><input type="hidden" name="token" value="{{ one.token }}"><button class="button quiet small-button" aria-label="Stop the link for {{ one.person }}">Stop link</button></form></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
 {% endblock %}

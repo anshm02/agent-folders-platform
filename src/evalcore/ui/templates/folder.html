@@ -21,7 +21,7 @@
 {{ parts.steps(steps) }}
 {{ parts.next_step(card) }}
 
-{% for number, question in questions[:1] %}
+{% for question in questions[:1] %}
 <section class="question" aria-label="One question" id="question">
   <div class="next-text">
     <h2>{{ question.question | typeset }}</h2>
@@ -33,11 +33,11 @@
   {% if change is none %}
   <div class="buttons">
     <a class="button" href="{{ to.folder(folder.id, change=1) }}#question">Change</a>
-    <form method="post" action="{{ to.folder(folder.id, 'questions') }}"><input type="hidden" name="key" value="{{ new_key() }}"><input type="hidden" name="number" value="{{ number }}"><input type="hidden" name="answer" value="{{ question.guess }}"><button class="button">That’s right</button></form>
+    <form method="post" action="{{ to.folder(folder.id, 'questions') }}"><input type="hidden" name="key" value="{{ new_key() }}"><input type="hidden" name="question" value="{{ question.question }}"><input type="hidden" name="answer" value="{{ question.guess }}"><button class="button">That’s right</button></form>
   </div>
   {% else %}
   <form class="stack" method="post" action="{{ to.folder(folder.id, 'questions') }}">
-    <input type="hidden" name="key" value="{{ new_key() }}"><input type="hidden" name="number" value="{{ number }}">
+    <input type="hidden" name="key" value="{{ new_key() }}"><input type="hidden" name="question" value="{{ question.question }}">
     <input name="answer" aria-label="Your answer" value="{{ question.guess }}" required autofocus>
     <div class="buttons"><a class="button quiet" href="{{ to.folder(folder.id) }}">Cancel</a><button class="button main">Save</button></div>
   </form>
@@ -72,8 +72,15 @@
 {% endif %}
 
 {% if guide.skills or guide.tools or guide.files %}
-<section>
+<section id="inside">
   <div class="section-head"><h2>What’s in this folder</h2>{% if is_uploaded %}<a class="button quiet small-button" href="{{ to.folder(folder.id, 'update') }}">Update folder</a>{% else %}<form method="post" action="{{ to.folder(folder.id, 'look') }}"><input type="hidden" name="key" value="{{ new_key() }}"><button class="button quiet small-button">Look for changes</button></form>{% endif %}</div>
+  {% if now.reading and not is_new %}
+  <div class="quiet-note" role="status">
+    {% if now.reading == "working" %}<p>We’re reading the new version of your folder.</p>
+    {% else %}<p>We haven’t read the new version of your folder yet, so this list may be out of date. {{ now.reading_problem | plain if now.reading_problem }}</p>
+    <form method="post" action="{{ to.folder(folder.id, 'read') }}"><input type="hidden" name="key" value="{{ new_key() }}"><button class="button small-button">Read it again</button></form>{% endif %}
+  </div>
+  {% endif %}
   {% if guide.skills %}
   {% call group("skills", "Skills", "What the agent knows how to do", guide.skills | length, is_new) %}
   <ul class="rows">{% for one in guide.skills %}{{ item(one.title, one.about, address=to.skill(folder.id, one.path)) }}{% endfor %}</ul>

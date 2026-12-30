@@ -41,4 +41,4 @@ Tests never touch the real systems. Each tool gets a practice copy that answers 
   - For a tool that only reads: `answer`, with `table` (the name of the table that it reads), `where` (which input is compared with which column, such as `{"order_id": "order_id"}`; the row must have exactly this value), and for a search by words `search` (an input with the list of columns to look in, such as `{"query": ["vendor", "memo"]}`). Every input that you name there must be in `properties`. Tools that read the same thing share a table.
   - For a tool that sends or changes something: `writes: true`, and no `answer`.
 
-If the practice tools are given already, use exactly their servers and names, one entry for each, with an empty `definition`.
+If practice tools are given already, use exactly their servers and names, one entry for each, with an empty `definition`.

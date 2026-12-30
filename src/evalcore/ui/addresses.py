@@ -20,8 +20,8 @@ def skill(folder_id: str, path: str, **query) -> str:
     return address("folders", folder_id, "skills", path, **query)
 
 
-def file(folder_id: str, path: str) -> str:
-    return address("folders", folder_id, "files", path)
+def file(folder_id: str, path: str, **query) -> str:
+    return address("folders", folder_id, "files", path, **query)
 
 
 def request(token: str, *page: str, **query) -> str:
