@@ -20,7 +20,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent / "fast")]
 
 shared = Path(f"/tmp/claude-{os.getuid()}").resolve()
 if Path(tempfile.gettempdir()).resolve().is_relative_to(shared):  # inside a Claude session; no run may work there
-    os.environ["TMPDIR"] = tempfile.tempdir = os.confstr("CS_DARWIN_USER_TEMP_DIR")
+    os.environ["TMPDIR"] = tempfile.tempdir = os.confstr(65537)  # DARWIN_USER_TEMP_DIR
 
 from evalcore_app import App  # noqa: E402
 from parts import HAIKU, OPUS, three_tests  # noqa: E402

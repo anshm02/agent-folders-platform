@@ -37,6 +37,7 @@ class App:
         self.data, self.samples = root / "data", data_of.samples if data_of else root / "samples"
         self.store = Store(self.data)
         self.process, self.port, self.extra_env = None, 0, {}
+        self.pages = ["--workbench"]  # or none, for the app that people use
         self.cast_path = root / "claude" / "cast.json"
         python, player = shlex.quote(sys.executable), shlex.quote(str(HERE / "acting_claude.py"))
         self.claude = shell_program(root / "claude" / "claude", (
@@ -90,7 +91,7 @@ class App:
         """On a free port, and on the same one again after `close`."""
         with open(self.root / "serve.out", "wb") as out, open(self.root / "serve.err", "wb") as err:
             self.process = subprocess.Popen(
-                [EVALCORE, "serve", "--no-open", "--port", str(self.port)], env=self.env, cwd=self.root / "home",
+                [EVALCORE, "serve", "--no-open", "--port", str(self.port), *self.pages], env=self.env, cwd=self.root / "home",
                 stdin=subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=True,
             )  # fmt: skip
 

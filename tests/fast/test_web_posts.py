@@ -320,7 +320,7 @@ def drafting_server(site, ai, tmp_path):
     out, err = tmp_path / "serve.out", tmp_path / "serve.err"
     with open(out, "wb") as said, open(err, "wb") as problems:
         server = subprocess.Popen(
-            [sys.executable, "-c", CODE, "serve", "--no-open", "--port", "0"], env=env, cwd=tmp_path,
+            [sys.executable, "-c", CODE, "serve", "--workbench", "--no-open", "--port", "0"], env=env, cwd=tmp_path,
             stdin=subprocess.DEVNULL, stdout=said, stderr=problems, start_new_session=True,
         )  # fmt: skip
     try:

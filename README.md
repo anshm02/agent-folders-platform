@@ -1,8 +1,6 @@
-# Agent folder platform: evaluation core
+# Agent folder platform
 
-Tests a skill folder by running it for real with Claude Code, in a sealed throwaway folder with fake tools. Grades each run with rules and an AI grader, and shows what failed and why in a local web page.
-
-*Draft: written during the build, checked against the finished product before it is called done.*
+Turns a folder with an agent's skills into tests that people have read and approved. Then it runs them with Claude Code, in a sealed throwaway folder with practice copies of the agent's tools, and says when the agent is ready to use.
 
 ## You need
 - macOS, [uv](https://docs.astral.sh/uv/), and Claude Code logged in with your subscription. No API key is used.
@@ -10,10 +8,16 @@ Tests a skill folder by running it for real with Claude Code, in a sealed throwa
 ## Start
 ```
 scripts/setup.sh          # once
-uv run evalcore samples   # once: adds the five sample folders, their tests as drafts
 uv run evalcore serve     # then open http://127.0.0.1:8300
 ```
-Then open a folder, go to **Tests**, approve the drafts and run them. Nothing runs before you approve it.
+Drop in a folder with skills. `examples/invoice-review` is one to try. The app leads you from there: generate 20 tests, review them, run them. Nothing runs before you approve it. What the app does and why: [V1](docs/V1.md).
+
+## The technical pages
+```
+uv run evalcore samples             # once: adds the five sample folders, their tests as drafts
+uv run evalcore serve --workbench   # runs, grades, versions and the grader's quality
+```
+Both show the same data. The rest of this page is about the technical side.
 
 ## Add your own folder
 ```

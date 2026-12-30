@@ -4,6 +4,7 @@ import pytest
 from fake_programs import real_program
 from grading_kit import ai, lab  # noqa: F401 (fixtures)
 from sample_folder import sample  # noqa: F401 (a fixture)
+from ui_kit import acting, desk  # noqa: F401 (fixtures)
 from web_kit import grader_versions, site  # noqa: F401 (fixtures)
 
 started = []

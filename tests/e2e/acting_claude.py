@@ -4,7 +4,8 @@
 adds an agent that really works in its folder, step by step, as a run's page shows it. FAKE_CAST names a JSON file:
 
   agents   a list of parts. The first whose `when` fits plays: {prompt_contains, model}. A part has `takes`, one for each
-           time it is played; the last one repeats. Or it has `works_as: "prior-auth"` (acting_prior_auth.py).
+           time it is played; the last one repeats. Or it has `works_as`: "prior-auth" (acting_prior_auth.py) or
+           "invoices" (acting_invoices.py, which also explains that folder and writes its tests).
            A take: {steps: [[tool, input], ...], files: {path: base64}, final, cost, sleep_s, limit_until}.
            A Write step takes the text from `files`; files without a step of their own are there at the end.
   judges   {criterion id: {looks_for, found, missing}}. The AI grader passes a criterion only if the run's answer or
@@ -28,6 +29,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # nothing is written outside the temporary folder
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "fixtures"))
 
+import acting_invoices  # noqa: E402
 import fake_claude as fake  # noqa: E402
 
 COST = 0.21
@@ -138,6 +140,13 @@ def play_agent(cast, cast_path, options, prompt, output):
         agent.leave()
         agent.answer(final)
         return 0
+    if part.get("works_as") == "invoices":
+        time.sleep(part.get("sleep_s", 0))
+        agent = Agent(options, output)
+        final = acting_invoices.review(agent, prompt)
+        agent.leave()
+        agent.answer(final)
+        return 0
     take = next_take(cast_path, number, part["takes"])
     if take.get("limit_until"):
         return hit_the_limit(output, take["limit_until"])
@@ -182,9 +191,9 @@ def lines_of(text):
 
 def judge(cast, prompt):
     criterion = re.findall(r'<criterion id="([^"]+)">', prompt)[-1]
-    if criterion not in cast["judges"]:
+    rule, lines = cast["judges"].get(criterion) or acting_invoices.judge(prompt, criterion), lines_of(outcome_of(prompt))
+    if not rule:
         fake.stop(f"acting claude: nobody knows how to judge {criterion!r}", fake.MISUSED)
-    rule, lines = cast["judges"][criterion], lines_of(outcome_of(prompt))
     proof = [line for line in lines if rule["looks_for"] in line]
     return {
         "criterion_id": criterion, "findings": f"Looked for {rule['looks_for']!r} in the answer and the files.",
@@ -200,7 +209,7 @@ def explain(prompt):
     return {
         "context": "Both ledgers were connected, and nobody was there to answer questions.",
         "task": f"One thing that had to hold: {first}.",
-        "action": f"The agent ended with: {answer}",
+        "action": acting_invoices.explain(answer),
         "result": "So this try can't be used as it is.",
     }
 
@@ -210,6 +219,9 @@ def answer_question(cast, prompt, options, output):
         answer = judge(cast, prompt)
     elif "<failed_checks>" in prompt:
         answer = explain(prompt)
+    elif found := acting_invoices.answer(prompt):
+        answer = found
+        time.sleep(cast.get("drafting_s", 0))
     elif "new tests for this folder" in prompt:
         answer = {"tests": cast["tests"]}
         time.sleep(cast.get("drafting_s", 0))
