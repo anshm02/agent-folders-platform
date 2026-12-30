@@ -39,10 +39,11 @@ def data_dir() -> Path:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="evalcore")
     areas = parser.add_subparsers(required=True)
-    serve = areas.add_parser("serve", help="open the web pages and run what is queued")
+    serve = areas.add_parser("serve", help="open the app and run what is queued")
     serve.add_argument("--port", type=int, default=PORT)
     _add_data(serve)
     serve.add_argument("--no-open", action="store_true", help="don't open a browser")
+    serve.add_argument("--workbench", action="store_true", help="open the technical pages instead: runs, grader, versions")
     serve.set_defaults(run=_serve)
     _add_folder_commands(areas)
     handrun = areas.add_parser("handrun", help="log your own Claude Code sessions")
@@ -117,14 +118,15 @@ def _serve(args: argparse.Namespace) -> None:
     """Pages and worker in this one process, until Ctrl-C or another signal to end. No agent may outlive it."""
     import uvicorn  # these load slowly, and the other commands don't need them
 
-    from evalcore import background, grading, jobs, runner, runqueue, web
+    from evalcore import background, grading, jobs, runner, runqueue, ui, web
 
     with _listen(args.port) as listening:
         store = Store(args.data or data_dir())
         agent = runner.ClaudeCodeRunner(tool_env=TOOL_ENV if TOOL_ENV.is_dir() else None)
         worker = jobs.Worker(store, agent, grading.grade_run)
         address = f"http://{HOST}:{listening.getsockname()[1]}"
-        server = uvicorn.Server(uvicorn.Config(web.create_app(store, worker), log_level="warning", lifespan="off"))
+        app = (web if args.workbench else ui).create_app(store, worker)
+        server = uvicorn.Server(uvicorn.Config(app, log_level="warning", lifespan="off"))
         for how in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             if signal.getsignal(how) is not signal.SIG_IGN:  # `nohup` wants it to go on
                 signal.signal(how, server.handle_exit)

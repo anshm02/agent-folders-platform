@@ -1,0 +1,26 @@
+{# Every icon that the pages use. A name for screen readers makes it an image; without one it is decoration. #}
+{% macro line(path, size=16, width=1.8, class="") %}
+<svg class="icon {{ class }}" width="{{ size }}" height="{{ size }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="{{ width }}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ path }}"/></svg>
+{%- endmacro %}
+{% macro chevron() %}{{ line("m9 6 6 6-6 6", 14, 2.2, "chevron") }}{% endmacro %}
+{% macro go() %}{{ line("m9 6 6 6-6 6", 14, 2.2, "faint") }}{% endmacro %}
+{% macro back() %}{{ line("m15 6-6 6 6 6", 14, 2.2) }}{% endmacro %}
+{% macro close() %}{{ line("M6 6l12 12M18 6 6 18", 20) }}{% endmacro %}
+{% macro plus() %}{{ line("M12 6v12M6 12h12", 18) }}{% endmacro %}
+{% macro menu() %}{{ line("M4 6.500h16M4 12h16M4 17.500h16", 16, 1.8, "faint") }}{% endmacro %}
+{% macro yes() %}{{ line("m5 12.500 4.500 4.500L19 7", 18, 2.2) }}{% endmacro %}
+{% macro no() %}{{ line("M7 7l10 10M17 7 7 17", 18, 2.2) }}{% endmacro %}
+{% macro folder(size) %}
+<svg class="icon" width="{{ size }}" height="{{ size }}" viewBox="0 0 40 40" aria-hidden="true"><path d="M4 10.500A3.500 3.500 0 0 1 7.500 7h8.200c1 0 1.900.400 2.500 1.100L20.600 11h11.900a3.500 3.500 0 0 1 3.500 3.500V20H4z" fill="#EDBE2B"/><rect x="4" y="14.500" width="32" height="19" rx="3.500" fill="#FFD84F"/></svg>
+{%- endmacro %}
+{% macro _named(name) %}{% if name %}role="img" aria-label="{{ name }}"{% else %}aria-hidden="true"{% endif %}{% endmacro %}
+{% macro state(kind, name="") %}
+{% if kind in ("todo", "working") %}
+<svg class="icon state-{{ kind }}" width="18" height="18" viewBox="0 0 18 18" {{ _named(name) }}><circle cx="9" cy="9" r="8" fill="none" stroke-width="1.600"/></svg>
+{%- else %}
+<svg class="icon state-{{ kind }}" width="18" height="18" viewBox="0 0 18 18" {{ _named(name) }}><circle cx="9" cy="9" r="9"/><path d="{{ 'm6.300 6.300 5.400 5.400M11.700 6.300l-5.400 5.400' if kind == 'failed' else 'm5.400 9.300 2.500 2.500 4.800-5.300' }}" fill="none" stroke="#fff" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round"/></svg>
+{%- endif %}
+{% endmacro %}
+{% macro bar(share, class="") %}
+<svg class="bar {{ class }} {{ 'full' if share >= 1 else 'part' if share > 0 else 'none' }}" width="100%" height="6" aria-hidden="true"><rect class="track" width="100%" height="6" rx="3"/>{% if share > 0 %}<rect class="done" width="{{ [share * 100, 100] | min | round(1) }}%" height="6" rx="3"/>{% endif %}</svg>
+{%- endmacro %}

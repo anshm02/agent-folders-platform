@@ -1,0 +1,17 @@
+{% extends "shell.html" %}
+{% block title %}Add a test{% endblock %}
+{% block main %}
+<header class="folder-head">
+  <a class="back" href="{{ to.folder(folder.id) }}">{{ icon.back() }}{{ folder.name }}</a>
+  <h1>Add a test</h1>
+  <p class="lead">Describe a situation your agent should handle. AI writes the test, and you check it.</p>
+</header>
+<form method="post" class="stack">
+  <input type="hidden" name="key" value="{{ new_key() }}">
+  <label for="situation">What happens?</label>
+  <textarea id="situation" name="situation" rows="4" autofocus{% if problem %} aria-describedby="problem"{% endif %}>{{ situation }}</textarea>
+  {% if problem %}<p class="problem" id="problem" role="alert">{{ problem }}</p>{% endif %}
+  <p class="small">For example what someone asks, what is odd about it, and what the agent should do.</p>
+  <div class="buttons end"><a class="button quiet" href="{{ to.folder(folder.id) }}">Cancel</a><button class="button main">Write the test</button></div>
+</form>
+{% endblock %}

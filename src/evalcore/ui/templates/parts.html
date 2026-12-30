@@ -1,0 +1,71 @@
+{% import "icons.html" as icon %}
+{# One button: a link, or a form with its one-time key if it does something. #}
+{% macro button(one) %}
+{% if one.sends %}
+<form method="post" action="{{ one.address }}"><input type="hidden" name="key" value="{{ new_key() }}"><button class="button{{ ' main' if one.is_main }}">{{ one.text }}</button></form>
+{% else %}
+<a class="button{{ ' main' if one.is_main }}" href="{{ one.address }}">{{ one.text }}</a>
+{% endif %}
+{% endmacro %}
+
+{% macro next_step(card) %}
+<section class="next" aria-label="Next step">
+  <div class="next-row">
+    <div class="next-text">
+      <h2>{% if card.icon %}{{ icon.state(card.icon) }}{% endif %}{{ card.title }}</h2>
+      <p>{{ card.text }}</p>
+    </div>
+    {% if card.buttons %}<div class="buttons">{% for one in card.buttons %}{{ button(one) }}{% endfor %}</div>{% endif %}
+  </div>
+  {% if card.share is not none %}{{ icon.bar(card.share, "running") }}{% endif %}
+</section>
+{% endmacro %}
+
+{% macro steps(all) %}
+<ol class="steps" aria-label="Progress">
+  {% for one in all %}
+  <li class="{{ 'part' if 0 < one.share < 1 else 'full' if one.share else 'none' }}">{{ icon.bar(one.share) }}<span>{{ one.text }}</span></li>
+  {% endfor %}
+</ol>
+{% endmacro %}
+
+{# A document as it would look on paper. #}
+{% macro facts(rows) %}
+<dl class="facts">{% for name, value in rows %}<div><dt>{{ name }}</dt><dd>{{ value }}</dd></div>{% endfor %}</dl>
+{% endmacro %}
+{% macro part(one) %}
+{% if one.title %}<h3 class="part-title">{{ one.title }}</h3>{% endif %}
+{% if one.kind == "facts" %}{{ facts(one.facts) }}
+{% elif one.kind == "text" %}<p class="typed">{{ one.html }}</p>
+{% elif one.kind == "html" %}<div class="prose">{{ one.html }}</div>
+{% else %}
+<div class="wide-table" tabindex="0" role="region" aria-label="{{ one.title or 'Table' }}"><table>
+  <thead><tr>{% for cell in one.header %}<th{% if cell.is_number %} class="right"{% endif %}>{{ cell.html }}</th>{% endfor %}</tr></thead>
+  <tbody>{% for row in one.rows %}<tr>{% for cell in row %}<td{% if cell.is_number %} class="right"{% endif %}>{{ cell.html }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+</table></div>
+{% if one.left_out %}<p class="small">And {{ count(one.left_out, "more row") }}.</p>{% endif %}
+{% endif %}
+{% endmacro %}
+{% macro paper(one, is_named=False) %}
+<article class="paper {{ one.kind }}" aria-label="{{ one.title }}">
+  {% if is_named %}<p class="paper-name">{{ one.title }}</p>{% endif %}
+  {% if one.kind == "unreadable" %}<p>This file can’t be shown here.</p>{% endif %}
+  {% for each in one.parts %}{{ part(each) }}{% endfor %}
+</article>
+{% endmacro %}
+
+{% macro checks(title, all) %}
+{% if all %}
+<section>
+  <h2 class="list-title">{{ title }}</h2>
+  <ul class="checks">
+    {% for one in all %}
+    <li>
+      <span class="mark-icon">{% if one.verdict %}{{ icon.state(one.verdict, "Right" if one.verdict == "passed" else "Wrong") }}{% elif one.avoid %}{{ icon.no() }}{% else %}{{ icon.yes() }}{% endif %}</span>
+      <span>{{ one.text | typeset }}{% if one.verdict == "failed" %} <span class="didnt">{{ ("It did" if one.avoid else "It didn’t") if one.is_plain else "Not met" }}</span>{% endif %}{% if one.was_changed %} <span class="small">Changed by a person</span>{% endif %}</span>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endmacro %}

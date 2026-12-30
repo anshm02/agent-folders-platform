@@ -1,0 +1,12 @@
+{% extends "dialog.html" %}
+{% block title %}A link for {{ sent.person }}{% endblock %}
+{% block main %}
+<header><h1>Here is the link for {{ sent.person }}</h1>
+<p>It opens {{ "this test" if sent.tests | length == 1 else "these " ~ sent.tests | length ~ " tests" }} and nothing else. What {{ sent.person }} says is saved under that name.</p></header>
+<div class="stack">
+  <label for="link">Link</label>
+  <div class="copy"><input id="link" readonly value="{{ link }}" data-link><button type="button" class="button" data-copy>Copy link</button></div>
+  <p class="small">For now it opens only on this computer, because the app isn’t online yet.</p>
+  <div class="buttons end"><a class="button" href="{{ to.request(sent.token) }}">Open it</a><a class="button main" href="{{ back }}">Done</a></div>
+</div>
+{% endblock %}

@@ -1,0 +1,11 @@
+{% extends "shell.html" %}
+{% block title %}Your name{% endblock %}
+{% block main %}
+<header><h1>Your name</h1><p class="lead">Every test you review is saved with it.</p></header>
+<form method="post" class="stack">
+  <input type="hidden" name="key" value="{{ new_key() }}">
+  <label for="name">Name</label>
+  <input id="name" name="name" value="{{ name }}" maxlength="80" required autocomplete="name">
+  <div class="buttons end"><a class="button quiet" href="{{ to.HOME }}">Cancel</a><button class="button main">Save</button></div>
+</form>
+{% endblock %}

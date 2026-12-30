@@ -1,0 +1,23 @@
+{% extends "dialog.html" %}
+{% block title %}Review for {{ sent.asked_by }}{% endblock %}
+{% block main %}
+<div{% if is_live %} data-live{% endif %} id="guest">
+<header>
+{% if waiting %}
+<h1>{{ sent.asked_by }} asks for your help</h1>
+<p>An AI agent does this work: {{ guide.summary | typeset }}</p>
+<p>Look at {{ "one situation" if waiting | length == 1 else waiting | length ~ " situations" }} it could meet, and say if we got {{ "it" if waiting | length == 1 else "them" }} right.</p>
+{% elif rewriting %}
+<h1>{{ count(rewriting | length, "test") }} {{ "is" if rewriting | length == 1 else "are" }} being rewritten</h1>
+<p>You see {{ "it" if rewriting | length == 1 else "them" }} again in a few minutes, to check.</p>
+{% else %}
+<h1>Thank you, {{ sent.person }}</h1>
+<p>Everything is reviewed. You can close this page.</p>
+{% endif %}
+</header>
+{% if waiting %}
+{% if sent.note %}<blockquote>{{ sent.note }}</blockquote>{% endif %}
+<div class="buttons end"><a class="button main" href="{{ to.request(sent.token, first.slug) }}">Start review</a></div>
+{% endif %}
+</div>
+{% endblock %}

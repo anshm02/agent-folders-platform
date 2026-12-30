@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% import "parts.html" as parts %}
+{% block title %}Review{% endblock %}
+{% block look %}sheet-page{% endblock %}
+{% set again = now.having("rewriting") | length %}
+{% set coming = now.writing | length %}
+{% block body %}
+<header class="topbar">
+  <a class="icon-button" href="{{ to.folder(folder.id) }}" aria-label="Back to {{ folder.name }}">{{ icon.close() }}</a>
+  <span class="where"><strong>{{ "Up to date" if again or coming else "Done" }}</strong></span>
+</header>
+<main class="test" id="main"{% if is_live %} data-live{% endif %}>
+  <header>
+    {{ icon.state("approved") }}
+    {% if coming or again %}
+    <h1>{{ count(now.reviewed | length, "test") }} reviewed</h1>
+    <p class="lead">{% if again %}{{ again }} sent back, which you will see again in a few minutes.{% endif %}{% if coming %} {{ count(coming, "more test") }} {{ "is" if coming == 1 else "are" }} being written.{% endif %}</p>
+    {% elif now.tests %}
+    <h1>{{ "All " ~ now.tests | length ~ " tests reviewed" if now.tests | length > 1 else "Your test is reviewed" }}</h1>
+    <p class="lead">{{ "You can run them now." if now.not_run else "There is nothing left to check." }}</p>
+    {% else %}
+    <h1>No tests to review</h1><p class="lead">This folder has no tests yet.</p>
+    {% endif %}
+  </header>
+</main>
+<footer class="actions"><div class="two">
+  <a class="button{{ ' main' if not now.not_run or coming or again }}" href="{{ to.folder(folder.id) }}">Back to folder</a>
+  {% if now.not_run and not coming and not again %}{% for one in card.buttons if one.is_main %}{{ parts.button(one) }}{% endfor %}{% endif %}
+</div></footer>
+{% endblock %}

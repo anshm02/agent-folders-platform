@@ -1,0 +1,6 @@
+{# One small question on a page of its own. #}
+{% extends "base.html" %}
+{% block look %}dialog-page{% endblock %}
+{% block body %}
+<main class="dialog" id="main">{% block main %}{% endblock %}</main>
+{% endblock %}

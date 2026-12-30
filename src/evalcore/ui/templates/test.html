@@ -1,0 +1,119 @@
+{# One test: to review it, to see what went wrong, or to read it. A guest sees the first of these. #}
+{% extends "base.html" %}
+{% import "parts.html" as parts %}
+{% block title %}{{ sheet.title }}{% endblock %}
+{% block look %}sheet-page{% endblock %}
+{% block body %}
+<header class="topbar">
+  <a class="icon-button" href="{{ back }}" aria-label="Back to {{ 'the start' if guest else folder.name }}">{{ icon.close() }}</a>
+  {% if state == "review" %}
+  <span class="where"><strong>{{ position }} of {{ total }}</strong><span class="where-bar only-wide">{{ icon.bar(share, "plain") }}</span></span>
+  <span class="small only-wide">Reviewing as {{ person }}</span>
+  {% elif state == "failed" %}
+  <span class="where"><strong>{{ failed_place }} of {{ count(now.failed | length, "failed test") }}</strong></span>
+  {% if next_failed %}<a class="button quiet" href="{{ to.test(folder.id, next_failed.slug) }}">Next</a>{% endif %}
+  {% else %}
+  <span class="where"><strong>{{ folder.name }}</strong></span>
+  {% endif %}
+</header>
+<main class="test" id="main"{% if is_live %} data-live{% endif %}>
+  <header>
+    {% if state == "failed" %}<p class="label is-failed">{{ icon.state("failed") }}Failed{% if test.counted > 1 %} {{ test.counted - test.passes }} of {{ test.counted }} times{% endif %}</p>
+    {% elif test.state == "passed" %}<p class="label">{{ icon.state("passed") }}Passed{% if test.passes > 1 %} {{ test.passes }} times{% endif %}</p>
+    {% elif test.state == "running" %}<p class="label">{{ icon.state("working") }}Running now</p>
+    {% elif state == "rewriting" %}<p class="label">{{ icon.state("working") }}Being rewritten</p>
+    {% elif state == "read" %}<p class="label">{{ icon.state("approved") }}Approved, not run yet</p>
+    {% else %}<p class="label">{{ sheet.group }}</p>{% endif %}
+    <h1>{{ sheet.title | typeset }}</h1>
+    <p class="lead">{% if state == "failed" and story and story.told %}{{ story.told | typeset }}{% else %}{{ sheet.why | typeset }}{% endif %}</p>
+    {% if state == "rewriting" %}<p class="said" role="status">You see it again in a few minutes, to check.{% if history %} {{ history[0].person }} said: “{{ history[0].why }}”{% endif %}</p>
+    {% elif state == "review" and rewrite_problem %}<p class="said" role="status">This test couldn’t be rewritten, so it is as it was. {{ rewrite_problem }}</p>
+    {% elif state == "review" and history and history[0].verdict == "rewrite" %}<p class="said" role="status">Rewritten. {{ history[0].person }} said: “{{ history[0].why }}”</p>{% endif %}
+  </header>
+  <div class="columns">
+    <div class="situation">
+      <section><h2 class="label">Someone asks</h2><p class="bubble">{{ sheet.ask | typeset }}</p></section>
+      {% for one in sheet.papers %}{{ parts.paper(one, sheet.papers | length > 1) }}{% endfor %}
+      {% if sheet.lookups %}
+      <section><h2 class="label">When it looks things up, it finds</h2>
+        <dl class="lookups">{% for one in sheet.lookups %}<div><dt>{{ one.what | typeset }}</dt><dd>{% if one.mark %}<mark>{{ one.finds | typeset }}</mark>{% else %}{{ one.finds | typeset }}{% endif %}</dd></div>{% endfor %}</dl>
+      </section>
+      {% endif %}
+    </div>
+    <div class="outcome">
+      {% if story %}
+      <section><h2 class="list-title">What the agent did</h2>
+        <ol class="did">
+          {% for one in story.first %}<li><span>{{ one.what }}{% if one.about %}<span class="about">{{ one.about }}</span>{% endif %}</span></li>{% endfor %}
+          {% if story.rest %}<li class="more"><details data-keep="more-steps"><summary>{{ count(story.rest | length, "more step") }}{{ icon.chevron() }}</summary><ul>{% for one in story.rest %}<li>{{ one.what }}{% if one.about %}<span class="about">{{ one.about }}</span>{% endif %}</li>{% endfor %}</ul></details></li>{% endif %}
+          {% if story.error %}<li><span>Stopped before it was done<span class="about">{{ story.error }}</span></span></li>
+          {% else %}<li><span>Answered<span class="about">{% if story.is_wrong %}<mark>“{{ story.answer | typeset }}”</mark>{% elif story.answer %}“{{ story.answer | typeset }}”{% else %}Nothing{% endif %}</span></span></li>{% endif %}
+        </ol>
+        {% if story.whole_answer or story.files %}
+        <details class="quiet-details" data-keep="answer"><summary>{{ icon.chevron() }}{{ "The whole answer" if story.whole_answer else "What it made" }}</summary>
+          {% if story.whole_answer %}<div class="prose boxed">{{ story.whole_answer }}</div>{% endif %}
+          {% for one in story.files %}{{ parts.paper(one, True) }}{% endfor %}
+        </details>
+        {% endif %}
+      </section>
+      {% endif %}
+      {{ parts.checks("It should" if story else "The agent should", sheet.should) }}
+      {{ parts.checks("It should not", sheet.should_not) }}
+      {% if sheet.rule %}<p class="rule">Your folder says: “{{ sheet.rule.quote | typeset }}”{% if sheet.rule.address %} <a href="{{ sheet.rule.address }}">See {{ sheet.rule.title }}</a>{% endif %}</p>{% endif %}
+      {% if story and not marks and not guest %}<a class="button quiet small-button" href="{{ here }}?marks=1#say">Disagree with a mark?</a>{% endif %}
+      <details class="quiet-details" data-keep="everything"><summary>{{ icon.chevron() }}See everything in this test</summary>
+        <div class="everything">
+          {% if sheet.full_request %}<h3>The full request</h3><p class="typed">{{ sheet.full_request }}</p>{% endif %}
+          <h3>The right outcome</h3><div class="prose">{{ sheet.expected }}</div>
+          {% if sheet.exactly %}<h3>Exactly what we check</h3><ul class="bullets">{% for one in sheet.exactly %}<li>{{ one }}</li>{% endfor %}</ul>{% endif %}
+          {% if sheet.data %}<h3>What the practice tools know</h3>{% for one in sheet.data %}{{ parts.part(one) }}{% endfor %}{% endif %}
+          {% if history %}<h3>History</h3><ul class="bullets">{% for one in history %}<li>{{ one.person }} {{ SAID[one.verdict] }}, {{ one.created_at | day }}{% if one.why %}: “{{ one.why }}”{% endif %}</li>{% endfor %}</ul>{% endif %}
+        </div>
+      </details>
+    </div>
+  </div>
+</main>
+<footer class="actions" id="say">
+{% macro reason(problem, hint) %}
+<p class="{{ 'problem' if problem else 'small' }}" id="hint"{% if problem %} role="alert"{% endif %}>{{ problem or hint }}</p>
+{% endmacro %}
+{% if wrong %}
+  <form class="say" method="post" action="{{ here }}/not-right">
+    <input type="hidden" name="key" value="{{ new_key() }}"><input type="hidden" name="version" value="{{ test.case.version }}">
+    <label for="why">What’s wrong with this test?</label>
+    <textarea id="why" name="why" rows="2" autofocus aria-describedby="hint">{{ typed }}</textarea>
+    {{ reason(problem, "AI rewrites it from your words, and you check it again.") }}
+    <div class="buttons"><a class="button quiet" href="{{ here }}">Cancel</a><span class="space"></span><button class="button" name="do" value="remove">Remove test</button><button class="button main" name="do" value="rewrite">Rewrite test</button></div>
+  </form>
+{% elif marks %}
+  <form class="say" method="post" action="{{ here }}/marks">
+    <input type="hidden" name="key" value="{{ new_key() }}"><input type="hidden" name="version" value="{{ test.case.version }}">
+    <fieldset><legend>Which mark is wrong?</legend>
+      {% for one in sheet.should + sheet.should_not if one.grade_id and one.verdict %}
+      <label class="choice"><input type="radio" name="grade" value="{{ one.grade_id }}"{% if chosen == one.grade_id | string %} checked{% endif %}><span>{{ "Should not: " if one.avoid }}{{ one.text | typeset }}<span class="small">{{ "Marked as right" if one.verdict == "passed" else "Marked as wrong" }}{% if one.reason %}. {{ one.reason | typeset }}{% endif %}</span></span></label>
+      {% endfor %}
+    </fieldset>
+    <label for="why">Why?</label>
+    <textarea id="why" name="why" rows="2" aria-describedby="hint">{{ typed }}</textarea>
+    {{ reason(problem, "The mark changes, and your reason is kept with this test.") }}
+    <div class="buttons"><a class="button quiet" href="{{ here }}">Cancel</a><span class="space"></span><button class="button main">Change mark</button></div>
+  </form>
+{% elif state == "review" %}
+  <div class="two">
+    <a class="button" href="{{ here }}?wrong=1#say">Not right</a>
+    <form method="post" action="{{ here }}/approve"><input type="hidden" name="key" value="{{ new_key() }}"><input type="hidden" name="version" value="{{ test.case.version }}"><button class="button main">Approve</button></form>
+  </div>
+{% elif state == "failed" %}
+  <div class="two">
+    <a class="button" href="{{ here }}?wrong=1#say">Fix the test</a>
+    {% if sheet.rule and sheet.rule.address %}<a class="button main" href="{{ sheet.rule.address }}?test={{ test.slug }}">Fix the skill</a>
+    {% elif now.guide.skills %}<a class="button main" href="{{ to.skill(folder.id, now.guide.skills[0].path, test=test.slug) }}">Fix the skill</a>{% endif %}
+  </div>
+{% else %}
+  <div class="two">
+    {% if state != "rewriting" %}<a class="button" href="{{ here }}?wrong=1#say">Not right</a>{% endif %}
+    <a class="button main" href="{{ back }}">Back to folder</a>
+  </div>
+{% endif %}
+</footer>
+{% endblock %}

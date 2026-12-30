@@ -1,0 +1,20 @@
+{# A page beside the list of folders. #}
+{% extends "base.html" %}
+{% block look %}shell{% endblock %}
+{% block body %}
+<a class="skip" href="#main">Skip to the page</a>
+<nav class="sidebar" aria-label="Main">
+  <a class="brand" href="{{ to.HOME }}">Agent folders</a>
+  <a class="nav{{ ' here' if active == 'home' }}" href="{{ to.HOME }}"{% if active == "home" %} aria-current="page"{% endif %}>{{ icon.menu() }}<span>All folders</span></a>
+  <div class="nav-folders only-wide">
+    {% for one in all_folders %}
+    <a class="nav{{ ' here' if active == one.id }}" href="{{ to.folder(one.id) }}"{% if active == one.id %} aria-current="page"{% endif %}>{{ icon.folder(18) }}<span>{{ one.name }}</span></a>
+    {% endfor %}
+    <a class="nav quiet{{ ' here' if active == 'connect' }}" href="{{ to.CONNECT }}"{% if active == "connect" %} aria-current="page"{% endif %}>{{ icon.plus() }}<span>Connect folder</span></a>
+  </div>
+  <a class="nav quiet you only-wide" href="{{ to.PERSON }}"><span>{{ person }}</span></a>
+</nav>
+<main id="main" class="{% block width %}{% endblock %}"{% if is_live is defined and is_live %} data-live{% endif %}>
+{% block main %}{% endblock %}
+</main>
+{% endblock %}

@@ -1,0 +1,44 @@
+{% extends "shell.html" %}
+{% import "parts.html" as parts %}
+{% block title %}{{ skill.title }}{% endblock %}
+{% block main %}
+<header class="folder-head">
+  <a class="back" href="{{ to.folder(folder.id) }}">{{ icon.back() }}{{ folder.name }}</a>
+  <h1>{{ skill.title }}</h1>
+  {% if skill.about %}<p class="lead">{{ skill.about | typeset }}.</p>{% endif %}
+</header>
+{% if failed %}
+<section class="next" aria-label="Next step"><div class="next-row">
+  <div class="next-text">
+    <h2>The agent didn’t follow {{ "the highlighted rule" if is_found else "this skill" }}</h2>
+    {% if quote %}<p class="guess"><mark>{{ quote | typeset }}</mark></p>{% endif %}
+    <p>{{ "Make it clearer in your folder, then add the folder here again." if is_uploaded else "Make it clearer in your folder, then run the tests again." }}</p>
+  </div>
+  <div class="buttons">
+    <a class="button" href="{{ to.test(folder.id, failed.slug) }}">Back to the test</a>
+    {% if is_uploaded %}<a class="button main" href="{{ to.folder(folder.id, 'update') }}">Update folder</a>
+    {% else %}<form method="post" action="{{ to.folder(folder.id, 'run') }}"><input type="hidden" name="key" value="{{ new_key() }}"><button class="button main">Run again</button></form>{% endif %}
+  </div>
+</div></section>
+{% endif %}
+{% for title, rules in sections %}
+<section>
+  <h2>{{ title }}</h2>
+  <ul class="rules">
+    {% for one in rules %}
+    <li><span class="rule-text">{% if one.is_marked %}<mark>{{ one.text | typeset }}</mark>{% else %}{{ one.text | typeset }}{% endif %}</span>
+      <span class="rule-tests">
+      {% if one.tests %}<a class="{{ 'is-failed' if one.failed else '' }}" href="{{ to.test(folder.id, one.first.slug) }}">{{ count(one.tests | length, "test") }}{% if one.failed %}, {{ (one.failed | length ~ " ") if one.tests | length > 1 }}failed{% endif %}</a>
+      {% elif one.is_being_written %}<span class="small">A test is being written</span>
+      {% else %}<strong>No test yet</strong>
+      <form method="post" action="{{ to.folder(folder.id, 'add-test') }}"><input type="hidden" name="key" value="{{ new_key() }}"><input type="hidden" name="situation" value="{{ one.text }}"><input type="hidden" name="path" value="{{ skill.path }}"><input type="hidden" name="quote" value="{{ one.quote }}"><button class="button small-button" aria-label="Add a test for: {{ one.text }}">Add one</button></form>{% endif %}
+      </span>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% else %}
+<p class="lead">We haven’t worked out the rules of this skill yet. You can read its whole text.</p>
+{% endfor %}
+<p><a class="quiet-link" href="{{ to.file(folder.id, skill.path) }}">Read the whole text</a></p>
+{% endblock %}

@@ -1,0 +1,16 @@
+{% extends "dialog.html" %}
+{% block title %}Ask someone to review{% endblock %}
+{% block main %}
+<header><h1>Ask someone to review</h1>
+{% set left = now.to_review | length %}
+<p>Pick a person who knows the work. They see {{ "this test" if left == 1 else "these " ~ left ~ " tests" }} and nothing else.</p></header>
+<form method="post" class="stack">
+  <input type="hidden" name="key" value="{{ new_key() }}">
+  <label for="name">Their name</label>
+  <input id="name" name="name" value="{{ name }}" autocomplete="off" autofocus{% if problem %} aria-describedby="problem"{% endif %}>
+  {% if problem %}<p class="problem" id="problem" role="alert">{{ problem }}</p>{% endif %}
+  <label for="note">Note <span class="optional">optional</span></label>
+  <textarea id="note" name="note" rows="3">{{ note }}</textarea>
+  <div class="buttons end"><a class="button quiet" href="{{ back }}">Cancel</a><button class="button main">Create link</button></div>
+</form>
+{% endblock %}

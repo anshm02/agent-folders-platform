@@ -1,0 +1,16 @@
+{% extends "shell.html" %}
+{% import "parts.html" as parts %}
+{% block title %}Folders{% endblock %}
+{% block width %}wide{% endblock %}
+{% block main %}
+<header class="with-button"><h1>Folders</h1><a class="button main" href="{{ to.CONNECT }}">Connect folder</a></header>
+<ul class="folders">
+  {% for row in rows %}
+  <li><a class="row" href="{{ to.folder(row.now.folder.id) }}">
+    {{ icon.folder(32) }}
+    <span class="row-text"><strong>{{ row.now.folder.name }}</strong><span>{{ row.now.guide.summary | typeset }}</span></span>
+    <span class="row-state"><span class="mini">{% for step in row.steps %}{{ icon.bar(step.share) }}{% endfor %}</span><span class="is-{{ row.state[1] }}">{{ row.state[0] }}</span></span>
+  </a></li>
+  {% endfor %}
+</ul>
+{% endblock %}

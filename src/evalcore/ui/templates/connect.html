@@ -1,0 +1,27 @@
+{% extends "shell.html" %}
+{% block title %}{{ "Update " ~ folder.name if folder else "Connect a folder" }}{% endblock %}
+{% block main %}
+<header>
+  {% if folder %}
+  <a class="back" href="{{ to.folder(folder.id) }}">{{ icon.back() }}{{ folder.name }}</a>
+  <h1>Update folder</h1><p class="lead">Drop the changed folder here. Your tests stay, and you run them again.</p>
+  {% else %}
+  <h1>Connect a folder</h1><p class="lead">Pick the folder that holds your agent’s skills.</p>
+  {% endif %}
+</header>
+<form class="drop" data-drop action="{{ to.folder(folder.id, 'update') if folder else to.CONNECT }}">
+  {{ icon.folder(96) }}
+  <p class="drop-title" data-say role="status">Drop your folder here</p>
+  <button type="button" class="button main" data-choose>Choose a folder</button>
+  <input type="file" webkitdirectory multiple hidden data-files aria-label="Folder" tabindex="-1">
+  <p class="small">We only read it. Nothing in your folder changes.</p>
+  <p class="problem" data-problem role="alert" hidden></p>
+</form>
+{% if not folder %}
+<ol class="what-next">
+  <li><strong>1. We explain it</strong><span>What your agent does and which tools it uses, in plain words.</span></li>
+  <li><strong>2. AI generates {{ USUAL_NUMBER }} tests</strong><span>Everyday requests and the awkward ones too.</span></li>
+  <li><strong>3. You approve them</strong><span>Or ask someone who knows the work.</span></li>
+</ol>
+{% endif %}
+{% endblock %}

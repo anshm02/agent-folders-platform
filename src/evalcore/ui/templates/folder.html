@@ -1,0 +1,95 @@
+{% extends "shell.html" %}
+{% import "parts.html" as parts %}
+{% block title %}{{ folder.name }}{% endblock %}
+{% macro group(id, title, about, summary, is_open=False, is_failed=False) %}
+<details class="group" data-keep="{{ id }}"{% if is_open %} open{% endif %}>
+  <summary class="row">{{ icon.chevron() }}<span class="row-text"><strong>{{ title }}</strong><span>{{ about }}</span></span><span class="group-state{{ ' is-failed' if is_failed }}">{{ summary }}</span></summary>
+  {{ caller() }}
+</details>
+{% endmacro %}
+{% macro item(title, about, note="", address="") %}
+{% set text %}<span class="row-text"><span class="item-title">{{ title | typeset }}</span>{% if about %}<span>{{ about | typeset }}</span>{% endif %}</span>{% endset %}
+<li>{% if address %}<a class="row" href="{{ address }}">{{ text }}{{ icon.go() }}</a>{% else %}<div class="row">{{ text }}<span class="small">{{ note }}</span></div>{% endif %}</li>
+{% endmacro %}
+{% block main %}
+<header class="folder-head">
+  {{ icon.folder(44) }}
+  <h1>{{ folder.name }}</h1>
+  <p class="lead">{{ guide.summary | typeset }}</p>
+</header>
+{% if said %}<p class="said" role="status">{{ said }}</p>{% endif %}
+{{ parts.steps(steps) }}
+{{ parts.next_step(card) }}
+
+{% for number, question in questions[:1] %}
+<section class="question" aria-label="One question" id="question">
+  <div class="next-text">
+    <h2>{{ question.question | typeset }}</h2>
+    {% if change is none %}
+    <p>Your folder doesn’t say. Our guess:</p>
+    <p class="guess"><mark>{{ question.guess | typeset }}</mark></p>
+    {% endif %}
+  </div>
+  {% if change is none %}
+  <div class="buttons">
+    <a class="button" href="{{ to.folder(folder.id, change=1) }}#question">Change</a>
+    <form method="post" action="{{ to.folder(folder.id, 'questions') }}"><input type="hidden" name="key" value="{{ new_key() }}"><input type="hidden" name="number" value="{{ number }}"><input type="hidden" name="answer" value="{{ question.guess }}"><button class="button">That’s right</button></form>
+  </div>
+  {% else %}
+  <form class="stack" method="post" action="{{ to.folder(folder.id, 'questions') }}">
+    <input type="hidden" name="key" value="{{ new_key() }}"><input type="hidden" name="number" value="{{ number }}">
+    <input name="answer" aria-label="Your answer" value="{{ question.guess }}" required autofocus>
+    <div class="buttons"><a class="button quiet" href="{{ to.folder(folder.id) }}">Cancel</a><button class="button main">Save</button></div>
+  </form>
+  {% endif %}
+</section>
+{% endfor %}
+
+{% if groups %}
+<section>
+  <div class="section-head"><h2>Tests</h2><a class="button quiet small-button" href="{{ to.folder(folder.id, 'add-test') }}">Add a test</a></div>
+  {% for one in groups %}
+  {% call group("tests-" ~ one.id, one.title, one.about, one.summary, one.is_open, one.is_failed) %}
+  <ul class="rows">
+    {% for test in one.rows %}
+    <li>
+      {% if test.address %}
+      <a class="row" href="{{ test.address }}">{{ icon.state(test.icon, test.icon_text) }}<span class="row-text"><span>{{ test.title | typeset }}</span>{% if test.about %}<span>{{ test.about | typeset }}</span>{% endif %}</span>{% if test.word %}<span class="word{{ ' is-failed' if test.icon == 'failed' }}">{{ test.word }}</span>{% endif %}</a>
+      {% else %}
+      <div class="row">{{ icon.state(test.icon, test.icon_text) }}<span class="row-text"><span class="faded">{{ test.title | typeset }}</span>{% if test.about %}<span>{{ test.about }}</span>{% endif %}</span>
+        {% if test.brief_id %}
+        <form method="post" action="{{ to.folder(folder.id, 'briefs', test.brief_id | string, 'drop') }}"><input type="hidden" name="key" value="{{ new_key() }}"><button class="button quiet small-button" aria-label="Leave out: {{ test.title }}">Leave out</button></form>
+        <form method="post" action="{{ to.folder(folder.id, 'briefs', test.brief_id | string, 'again') }}"><input type="hidden" name="key" value="{{ new_key() }}"><button class="button small-button" aria-label="Try again: {{ test.title }}">Try again</button></form>
+        {% else %}<span class="word">{{ test.word }}</span>{% endif %}
+      </div>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endcall %}
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if guide.skills or guide.tools or guide.files %}
+<section>
+  <div class="section-head"><h2>What’s in this folder</h2>{% if is_uploaded %}<a class="button quiet small-button" href="{{ to.folder(folder.id, 'update') }}">Update folder</a>{% else %}<form method="post" action="{{ to.folder(folder.id, 'look') }}"><input type="hidden" name="key" value="{{ new_key() }}"><button class="button quiet small-button">Look for changes</button></form>{% endif %}</div>
+  {% if guide.skills %}
+  {% call group("skills", "Skills", "What the agent knows how to do", guide.skills | length, is_new) %}
+  <ul class="rows">{% for one in guide.skills %}{{ item(one.title, one.about, address=to.skill(folder.id, one.path)) }}{% endfor %}</ul>
+  {% endcall %}
+  {% endif %}
+  {% if guide.tools %}
+  {% call group("tools", "Tools", "What it uses to get the job done", guide.tools | length, is_new) %}
+  <ul class="rows">{% for one in guide.tools %}{{ item(one.title, one.about, EFFECTS[one.effect]) }}{% endfor %}</ul>
+  <p class="small note">Tests use practice copies of these tools. Your real systems are never touched.</p>
+  {% endcall %}
+  {% endif %}
+  {% if guide.files %}
+  {% call group("files", "Files", "What it looks things up in", guide.files | length, is_new) %}
+  <ul class="rows">{% for one in guide.files %}{{ item(one.title, one.about, address=to.file(folder.id, one.path)) }}{% endfor %}</ul>
+  {% endcall %}
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}
